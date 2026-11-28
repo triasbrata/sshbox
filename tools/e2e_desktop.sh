@@ -454,7 +454,7 @@ case "$target" in
     # Only after a whole run, as above.
     [ -z "$JEANSH_E2E_PHASES" ] || window_phases "$target" || rc=1
     [ -z "$JEANSH_E2E_PHASES" ] || [ "$target" != windows ] || mw_phases_windows || rc=1
-    [ -z "$JEANSH_E2E_PHASES" ] || [ "$target" != macos ] || mw_phases_macos || rc=1
+    [ -z "$JEANSH_E2E_PHASES" ] || [ "$target" != macos ] || [ -n "${E2E_NO_MW:-}" ] || mw_phases_macos || rc=1
     exit $rc
     ;;
   *)
