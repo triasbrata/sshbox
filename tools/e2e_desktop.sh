@@ -70,7 +70,7 @@ window_phases() {
     defaults delete "$domain" "$frame" 2>/dev/null || true
     defaults delete "$domain" "$full" 2>/dev/null || true
   fi
-  for phase in move restore maximized offscreen; do
+  for phase in ${E2E_WP_PHASES:-move restore maximized offscreen}; do
     if [ "$phase" = offscreen ]; then
       case "$target" in
         linux) printf '%s\n' '-5000 -5000 760 520 0 0' \
