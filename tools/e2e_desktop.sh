@@ -346,6 +346,11 @@ mw_phases_macos() {
         fi ;;
     esac
   done
+  # What the phases left in the app's defaults (the windows the last of them
+  # saved, the first-run flag) is not left for the tests that follow: a second
+  # saved window shows a second Home in the keychain test.
+  defaults delete "$domain" >/dev/null 2>&1
+  rm -f "$runner_log"
   rm -rf "$data"
   return $rc
 }

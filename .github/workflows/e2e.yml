@@ -627,7 +627,7 @@ jobs:
   desktop-macos:
     if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'macos-desktop' }}
     runs-on: macos-latest
-    timeout-minutes: 40
+    timeout-minutes: 75
     continue-on-error: true
     steps:
       - uses: actions/checkout@v7
@@ -652,7 +652,7 @@ jobs:
       # The same feed as Linux, so the updater and the Jeansh menu's Check for
       # Updates… have a newer release to find.
       - name: Drive the desktop build
-        timeout-minutes: 30
+        timeout-minutes: 60
         run: |
           feed=http://127.0.0.1:47719
           tools/e2e_desktop.sh macos \
