@@ -532,6 +532,8 @@ final class Windows {
       backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.isRestorable = false
+    // Never a tab of another window: a tab group holds its windows.
+    window.tabbingMode = .disallowed
     window.title = "Jeansh"
     window.contentViewController = controller
     window.minSize = NSSize(width: 300, height: 200)
@@ -624,7 +626,11 @@ final class Windows {
               + "\(CFGetRetainCount(held)), visible \(held.isVisible), "
               + "content \(held.contentView == nil ? "nil" : "set"), "
               + "delegate \(held.delegate == nil ? "nil" : "set"), "
-              + "titlebars \(TitleBar.count)")
+              + "titlebars \(TitleBar.count), app windows \(NSApp.windows.count), "
+              + "tab group \(held.tabGroup == nil ? "none" : "set"), "
+              + "parent \(held.parent == nil ? "none" : "set"), "
+              + "children \(held.childWindows?.count ?? 0), "
+              + "in app list \(NSApp.windows.contains(held))")
         } else {
           RunnerLog.write("window id \(id): NSWindow released after \(Int(delay)) s")
         }
