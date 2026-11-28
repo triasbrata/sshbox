@@ -42,6 +42,7 @@ void main() {
     skip: _phase.isEmpty,
     (tester) async {
       await _launch(tester);
+      await _windowUp(tester);
       final screen = await _screen();
       switch (_phase) {
         case 'move':
@@ -50,6 +51,7 @@ void main() {
           final rect = await _rect();
           expect(rect.size, _moved.size, reason: 'the OS resized it to $rect');
           _note(rect);
+          await _persisted(tester, rect);
         case 'restore':
           expect(
             await _rect(),
@@ -112,6 +114,55 @@ Future<void> _until(
     await Future<void>.delayed(const Duration(milliseconds: 200));
     await tester.pump();
   }
+}
+
+/// On a Mac, until the app has a window: right after a relaunch System Events
+/// has none to answer for yet, and asking it then is an error, not a no.
+Future<void> _windowUp(WidgetTester tester) async {
+  if (!Platform.isMacOS) return;
+  await _until(
+    tester,
+    () async => await _mac('count of windows') != '0',
+    'the app to have a window',
+  );
+}
+
+/// On a Mac, until what the window was moved to is in the app's defaults,
+/// where the next launch reads it from, and how long that took: the run ends
+/// with the app killed, so a place written after that is a place lost. The
+/// key is AppKit's own frame autosave of the window, `NSWindow Frame Jeansh`.
+Future<void> _persisted(WidgetTester tester, Rect rect) async {
+  if (!Platform.isMacOS) return;
+  final started = DateTime.now();
+  String kept = '';
+  for (var i = 0; i < 75; i++) {
+    final result = await Process.run('defaults', [
+      'read',
+      'dev.triasbrata.sshbox',
+      'NSWindow Frame Jeansh',
+    ]);
+    kept = '${result.stdout}'.trim();
+    final n = _numbers(kept);
+    // AppKit's x, y, width, height, from the bottom left; x and the size are
+    // the same in both.
+    if (n.length >= 4 &&
+        n[0] == rect.left &&
+        n[2] == rect.width &&
+        n[3] == rect.height) {
+      debugPrint(
+        'window place: the moved frame was in the defaults after '
+        '${DateTime.now().difference(started).inMilliseconds} ms more '
+        '(kept "$kept")',
+      );
+      return;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await tester.pump();
+  }
+  fail(
+    'the moved frame $rect was not in the defaults 15 s after the settle: '
+    'kept "$kept"',
+  );
 }
 
 /// Past the half second the app waits before it writes, and some.
@@ -277,6 +328,8 @@ Future<Rect> _screen() async {
 /// window tells; full screen on a Mac, read off AppKit.
 Future<bool> _maximized() async {
   if (Platform.isMacOS) {
+    // No window yet is not full screen.
+    if (await _mac('count of windows') == '0') return false;
     return await _mac('get value of attribute "AXFullScreen" of window 1') ==
         'true';
   }
