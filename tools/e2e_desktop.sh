@@ -365,6 +365,16 @@ case "$target" in
       mw_phases_windows
       exit $?
     fi
+    # E2E_WP_REPEAT=N: the window-place phases alone, N times over.
+    if [ -n "${E2E_WP_REPEAT:-}" ] && [ "$target" = macos ]; then
+      rc=0
+      set +e
+      for i in $(seq "$E2E_WP_REPEAT"); do
+        echo "window place round $i of $E2E_WP_REPEAT"
+        window_phases macos || { echo "❌ window place round $i failed"; rc=1; }
+      done
+      exit $rc
+    fi
     rc=0
     flutter test "$tests" -d "$target" "$@" || rc=1
     # Only after a whole run, as above.
