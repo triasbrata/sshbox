@@ -969,6 +969,30 @@ Future<Rect> _windowRect() async {
   );
 }
 
+/// openbox has taken the display and framed Jeansh's window, which the test's
+/// clicks are measured from: a window manager started two seconds earlier was
+/// not always done, and a click worked out from where the window was before
+/// its frame went on landed beside the Maximize button (run 46149960895). It
+/// owns _NET_SUPPORTING_WM_CHECK once it is up, and the window has been
+/// framed when its place stops changing.
+Future<void> _windowManagerReady(WidgetTester tester) async {
+  Rect? last;
+  var steady = 0;
+  final end = DateTime.now().add(const Duration(seconds: 20));
+  while (steady < 4) {
+    if (DateTime.now().isAfter(end)) {
+      fail('the window manager did not settle: $last');
+    }
+    final wm = await Process.run('xprop', ['-root', '_NET_SUPPORTING_WM_CHECK']);
+    final up = wm.exitCode == 0 && '${wm.stdout}'.contains('window id');
+    final rect = up ? await _windowRect() : null;
+    steady = rect != null && rect == last ? steady + 1 : 0;
+    last = rect;
+    await tester.pump(const Duration(milliseconds: 300));
+  }
+  debugPrint('the window manager settled, the window at $last');
+}
+
 /// The real pointer on Windows, moved and pressed as a hand would: each
 /// step `move x y` in the client area's physical pixels, `moveby dx dy` on
 /// the screen, `down`, `up`, `restore` (the window, from minimized) or
@@ -4669,6 +4693,22 @@ touch '${done.path}'
         'packed scrollback: tmux fill $packed of '
         '${terminal.buffer.lines.length} lines packed',
       );
+      if (packed <= 100) {
+        // Which lines, as runs from the oldest: P packed, . not.
+        final runs = StringBuffer();
+        final all = terminal.buffer.lines;
+        var from = 0;
+        for (var i = 1; i <= all.length; i++) {
+          if (i == all.length || all[i].isPacked != all[from].isPacked) {
+            runs.write('${all[from].isPacked ? 'P' : '.'}${i - from} ');
+            from = i;
+          }
+        }
+        debugPrint(
+          'PROBE unpacked fill: runs $runs, view ${terminal.viewWidth}x'
+          '${terminal.viewHeight}, scrollBack ${terminal.buffer.scrollBack}',
+        );
+      }
       expect(
         packed,
         greaterThan(100),
@@ -4777,22 +4817,24 @@ touch '${done.path}'
         return shells.contains((await _paneCommand()).replaceFirst('-', ''));
       }, 'the pane to be at a shell');
       await Clipboard.setData(const ClipboardData(text: 'sentinel-before'));
+      // The toast is up for a second, and a frame on a loaded runner can take
+      // that long (this test took 66 s instead of 9 in the runs that missed
+      // it: 46140820222, 46150241312), so the widget is not what is read: the
+      // app log records every toast as it is shown, by type and never its
+      // text, and the share's refusal is the only warning here.
+      int warnings() => 'toast warning'.allMatches(appLog.current).length;
+      final warned = warnings();
       session.queueUploads([text]);
-      // A warning toast is up for about a second, which a slow runner's
-      // polling can miss: watched every frame until the clipboard, which
-      // stays, says the share was refused.
-      var toasted = false;
       final end = DateTime.now().add(const Duration(seconds: 20));
       while (await _clipboard() != text) {
         if (DateTime.now().isAfter(end)) fail('the share was not refused');
         await tester.pump(const Duration(milliseconds: 30));
-        toasted |= find.textContaining('Not pasted').evaluate().isNotEmpty;
       }
-      for (var i = 0; i < 60 && !toasted; i++) {
+      // The toast follows the clipboard write by a microtask or two.
+      for (var i = 0; i < 100 && warnings() == warned; i++) {
         await tester.pump(const Duration(milliseconds: 30));
-        toasted = find.textContaining('Not pasted').evaluate().isNotEmpty;
       }
-      expect(toasted, isTrue, reason: 'no refusal toast was shown');
+      expect(warnings(), warned + 1, reason: 'no refusal toast was shown');
       expect(
         (await _clipboard()),
         text,
@@ -4821,6 +4863,7 @@ touch '${done.path}'
         'the pane to run cat',
       );
       await Clipboard.setData(const ClipboardData(text: 'sentinel-after'));
+      final warnedAfter = warnings();
       session.queueUploads([text]);
       await _until(
         tester,
@@ -4837,6 +4880,7 @@ touch '${done.path}'
         reason: 'not pasted whole: ${jsonEncode(bytes)}',
       );
       expect(find.textContaining('Not pasted'), findsNothing);
+      expect(warnings(), warnedAfter, reason: 'a warning toast was shown');
       expect(
         await _clipboard(),
         'sentinel-after',
@@ -8757,13 +8801,18 @@ touch '${done.path}'
     (tester) async {
       final binding = IntegrationTestWidgetsFlutterBinding.instance;
       binding.shouldPropagateDevicePointerEvents = true;
+      // Put back whatever happens: a test that failed before the end of its
+      // body left it set, and the next test then failed on it ("The value of
+      // shouldPropagateDevicePointerEvents was changed by the test", run
+      // 46149960895). The body still puts it back itself, before the binding
+      // checks it.
+      addTearDown(() => binding.shouldPropagateDevicePointerEvents = false);
       await _launch(tester);
       if (Platform.isLinux) {
         await _window();
         final wm = await Process.start('openbox', []);
         addTearDown(wm.kill);
-        await Future<void>.delayed(const Duration(seconds: 2));
-        await tester.pump();
+        await _windowManagerReady(tester);
       }
       final ratio = tester.view.devicePixelRatio;
 
@@ -8779,6 +8828,10 @@ touch '${done.path}'
 
       Future<void> click(Offset local, {int times = 1}) async {
         final at = await real(local);
+        debugPrint(
+          'real click at ${at.dx.round()},${at.dy.round()} for $local, '
+          'window ${Platform.isWindows ? '' : await _windowRect()}',
+        );
         if (Platform.isWindows) {
           await _winMouse([
             'move ${at.dx.round()} ${at.dy.round()}',
