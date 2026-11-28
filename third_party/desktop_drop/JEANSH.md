@@ -28,3 +28,7 @@ window's drop target says its view before each event, and
 `desktop_drop_plugin_attach_view` (Linux) and `DesktopDropAttachWindow` /
 `DesktopDropDetachWindow` (Windows) put one on the view of a window the app
 opens after the first, so a file can be dropped on any window.
+
+macOS: with the engine's views on, the registrar has no view, so the plugin no
+longer looks for one only. `DesktopDropPlugin.attach(to:)` puts a drop target
+on a window's Flutter view, and the app calls it for each window.

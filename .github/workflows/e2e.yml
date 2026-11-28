@@ -658,6 +658,9 @@ jobs:
       # Updates… have a newer release to find.
       - name: Drive the desktop build
         timeout-minutes: 30
+        env:
+          # The several-windows phases are the job below.
+          E2E_NO_MW: "1"
         run: |
           feed=http://127.0.0.1:47719
           tools/e2e_desktop.sh macos \
@@ -788,6 +791,38 @@ jobs:
           grep -E '^(✅|❌)' scrub.log || true
           if [ "$status" -eq 0 ]; then echo "✅ native crash scrub: all verdicts"; else echo "❌ native crash scrub failed ($status)"; fi
           exit $status
+
+  # macOS, the several-windows phases (#344): their own job, beside the smoke
+  # tests, so neither ceiling grows. Real mouse and key events come from a
+  # small tool compiled here (tools/mw_mac_tool.swift). Report-only.
+  desktop-macos-windows:
+    if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'macos-desktop' }}
+    runs-on: macos-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Set the version
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          sed -i.orig "s/^version: .*/version: $VERSION/" pubspec.yaml && rm pubspec.yaml.orig
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: Drive the several windows
+        timeout-minutes: 30
+        run: |
+          feed=http://127.0.0.1:47719
+          E2E_MW_ONLY=1 tools/e2e_desktop.sh macos \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
 
   # Windows: the Win32 embedder in the runner's own session, as on macOS.
   # Report-only, on every release. Its Local shell is PowerShell under
