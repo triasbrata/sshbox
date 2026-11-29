@@ -328,10 +328,19 @@ Future<Rect> _screen() async {
 /// window tells; full screen on a Mac, read off AppKit.
 Future<bool> _maximized() async {
   if (Platform.isMacOS) {
-    // No window yet is not full screen.
-    if (await _mac('count of windows') == '0') return false;
-    return await _mac('get value of attribute "AXFullScreen" of window 1') ==
-        'true';
+    // A window that is not there to ask is not full screen yet: going into
+    // full screen takes it out of System Events' list for a moment, and a
+    // relaunch has none until it is up. Any other error is still an error.
+    final result = await Process.run('osascript', [
+      '-e',
+      'tell application "System Events" to tell process "Jeansh" to '
+          'get value of attribute "AXFullScreen" of window 1',
+    ]);
+    if (result.exitCode != 0) {
+      if ('${result.stderr}'.contains('Invalid index')) return false;
+      fail('osascript failed: ${result.stderr}');
+    }
+    return '${result.stdout}'.trim() == 'true';
   }
   return _named('Restore').evaluate().isNotEmpty;
 }
