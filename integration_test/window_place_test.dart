@@ -334,7 +334,10 @@ Future<bool> _maximized() async {
           'get value of attribute "AXFullScreen" of window 1',
     ]);
     if (result.exitCode != 0) {
-      if ('${result.stderr}'.contains('Invalid index')) return false;
+      // -1719 an invalid index, -1728 an attribute it cannot get: both while
+      // the window is between spaces.
+      final error = '${result.stderr}';
+      if (error.contains('-1719') || error.contains('-1728')) return false;
       fail('osascript failed: ${result.stderr}');
     }
     return '${result.stdout}'.trim() == 'true';
