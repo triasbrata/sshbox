@@ -665,12 +665,26 @@ Future<void> _p4(WidgetTester tester) async {
   );
   _trace('p4: Ctrl+Shift+Left moved the focused pane left: ${await _panes()}');
   await tester.pump(const Duration(seconds: 1));
-  await _key('ctrl+shift+Right');
-  await _until(
-    tester,
-    () async => (await _panes()).last.id == active,
-    'the pane to move right',
+  // Pressed again if nothing moved: how many presses it takes is said, since
+  // a press that does nothing the first time would be the app's model of its
+  // panes lagging behind tmux's.
+  var presses = 0;
+  while ((await _panes()).last.id != active && presses < 4) {
+    presses++;
+    await _key('ctrl+shift+Right');
+    for (var i = 0; i < 30; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await tester.pump();
+      if ((await _panes()).last.id == active) break;
+    }
+  }
+  _trace('p4: Ctrl+Shift+Right took $presses press(es)');
+  expect(
+    (await _panes()).last.id,
+    active,
+    reason: 'the pane did not move right',
   );
+  expect(presses, 1, reason: 'Ctrl+Shift+Right needed $presses presses');
   _trace('p4: Ctrl+Shift+Right moved it back: ${await _panes()}');
 
   await tester.pump(const Duration(seconds: 1));
