@@ -947,9 +947,8 @@ class _TabStripState extends State<TabStrip> {
     ({VoidCallback? close, Map<PaneDirection, VoidCallback?> move}) ops,
   ) {
     final close = ops.close;
-    if (close == null) return const [];
     return [
-      ('Close pane', close),
+      ('Close pane', close ?? disabledAction),
       for (final (label, direction) in [
         ('Move pane left', PaneDirection.left),
         ('Move pane right', PaneDirection.right),
