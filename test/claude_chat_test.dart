@@ -9210,15 +9210,26 @@ void main() {
       expect(claude.sent, hasLength(1));
       expect(chat.entries.whereType<ChatSaid>().single.delivery,
           Delivery.sending);
-      expect((await onDisk()).entries.single.text, 'own message');
+      // Written down in the background, after the chat has moved on.
+      expect(
+        (await onDiskOnce((box) => box.entries.length == 1)).entries.single.text,
+        'own message',
+      );
 
       claude.event(_said('got it'));
-      await wait();
+      await until(
+        () =>
+            chat.entries
+                .whereType<ChatSaid>()
+                .firstWhere((s) => s.mine)
+                .delivery ==
+            null,
+      );
       expect(
         chat.entries.whereType<ChatSaid>().firstWhere((s) => s.mine).delivery,
         isNull,
       );
-      expect((await onDisk()).entries, isEmpty);
+      expect((await onDiskOnce((box) => box.entries.isEmpty)).entries, isEmpty);
 
       // The next one: the process goes before it answers.
       claude.event({'type': 'result', 'subtype': 'success'});
@@ -9226,15 +9237,22 @@ void main() {
       await chat.send('lost one');
       await _settle();
       await claude.end();
-      await wait();
-      final lost = chat.entries.whereType<ChatSaid>().lastWhere((s) => s.mine);
-      expect(lost.delivery, Delivery.failed);
       // Tried again twice by itself while Claude stayed gone, then left
-      // failed with the last reason.
-      expect(lost.why, contains('Claude is not running'));
-      final entry = (await onDisk()).entries.single;
+      // failed with the last reason. attempts reads 2 from the moment the
+      // last automatic try is scheduled, while the entry is still going
+      // again; the file holds the final state only once the failure of that
+      // try is saved too, in the background, so the file is what is waited
+      // for.
+      final box = await onDiskOnce((box) {
+        final e = box.entries.singleOrNull;
+        return e != null && e.attempts == 2 && e.failed;
+      });
+      final entry = box.entries.single;
       expect(entry.failed, isTrue);
       expect(entry.attempts, 2);
+      final lost = chat.entries.whereType<ChatSaid>().lastWhere((s) => s.mine);
+      expect(lost.delivery, Delivery.failed);
+      expect(lost.why, contains('Claude is not running'));
     });
 
     test('messages sent back to back are written down and sent in the order '
