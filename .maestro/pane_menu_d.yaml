@@ -1,0 +1,22 @@
+# #385, last part: the tab closed, which ends its tmux session, and the host's
+# tmux turned off, as it was. Carries on from pane_menu_c.
+appId: cloud.brata.terminal
+env:
+  HOST_LABEL: "WSL via"
+---
+# Closing the tab ends its tmux session.
+- tapOn: "Close ${HOST_LABEL}.*"
+
+# The host as it was: tmux off.
+- tapOn: "Show menu"
+- tapOn: "Edit"
+- extendedWaitUntil:
+    visible: "Edit host"
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      text: "Use tmux"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Use tmux"
+- tapOn: "Save"
