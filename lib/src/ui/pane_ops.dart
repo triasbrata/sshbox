@@ -8,7 +8,7 @@ import 'tui.dart';
 /// Asks before a pane that is running something goes: closing it ends the
 /// program. A pane at its shell's prompt closes without a word.
 Future<bool> confirmClosePane(BuildContext context, {required bool running}) {
-  if (!running) return Future.value(true);
+  return Future.value(true);
   return showTuiConfirmDialog(
     context,
     title: 'close pane',
