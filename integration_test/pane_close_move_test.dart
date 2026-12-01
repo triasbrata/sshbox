@@ -87,7 +87,12 @@ Future<void> _until(
 }) async {
   final end = DateTime.now().add(timeout);
   while (!await done()) {
-    if (DateTime.now().isAfter(end)) fail('Gave up waiting for $what');
+    if (DateTime.now().isAfter(end)) {
+      _trace(
+        'gave up on $what; tmux: ${await _panes()}; terminals: ${[for (final t in _terminals()) _text(t).take(6).toList()]}',
+      );
+      fail('Gave up waiting for $what');
+    }
     await Future<void>.delayed(const Duration(milliseconds: 100));
     await tester.pump();
   }
@@ -215,6 +220,9 @@ class _Pane {
   final bool active;
   @override
   String toString() => '$id@$left,$top $command${active ? '*' : ''}';
+
+  /// Where it is, which a click on another pane does not change.
+  String get place => '$id@$left,$top';
 }
 
 /// The panes of the sshbox- sessions, top to bottom, then left to right.
@@ -542,7 +550,8 @@ Future<void> _p3(WidgetTester tester) async {
       (await _panes()).indexWhere((p) => p.id == id);
 
   // Negative: onto itself, nothing, and no marker.
-  final before = '${await _panes()}';
+  String layout(List<_Pane> p) => p.map((e) => e.place).join(' ');
+  final before = layout(await _panes());
   final aRank = await rankOf(a);
   await _drag(
     tester,
@@ -556,7 +565,11 @@ Future<void> _p3(WidgetTester tester) async {
       );
     },
   );
-  expect('${await _panes()}', before, reason: 'a drop on itself changed tmux');
+  expect(
+    layout(await _panes()),
+    before,
+    reason: 'a drop on itself changed tmux',
+  );
   _trace('p3: a drop on itself changed nothing and showed no marker');
 
   // Positive: onto B's right edge, with the marker; A ends up right of B.
