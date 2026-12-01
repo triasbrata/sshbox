@@ -1,0 +1,57 @@
+# #385, first third: a tmux tab's long-press menu offers the pane entries only
+# where there is more than one pane. In a tab of one pane there are none; after
+# Split right, the next flows find them. The block (tools/e2e_android.sh's
+# pane_menu) asks tmux what it holds between the flows, which are run one after
+# the other on the same running app, so the second and third carry on from
+# here.
+appId: cloud.brata.terminal
+env:
+  HOST_LABEL: "WSL via"
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 15000
+
+# The host runs its tabs in tmux for these flows; the last one turns it off.
+- tapOn: "Show menu"
+- tapOn: "Edit"
+- extendedWaitUntil:
+    visible: "Edit host"
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      text: "Use tmux"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Use tmux"
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 15000
+
+- tapOn: '(?s).*${HOST_LABEL}.*\n.*'
+- tapOn:
+    text: "Trust"
+    optional: true
+- extendedWaitUntil:
+    visible: "Upload a file to /tmp"
+    timeout: 30000
+
+# A tab of one pane: the menu has Split right, and no pane entry.
+- longPressOn: "(?s)${HOST_LABEL}.*"
+- assertVisible: "Split right"
+- assertNotVisible: "Close pane"
+- assertNotVisible: "Move pane left"
+- assertNotVisible: "Move pane right"
+- takeScreenshot: pane-menu-one-pane
+- tapOn: "Split right"
+# Time for tmux to split and the tab to draw both panes.
+- tapOn:
+    text: "never-shown-pause"
+    optional: true
+- tapOn:
+    text: "never-shown-pause"
+    optional: true

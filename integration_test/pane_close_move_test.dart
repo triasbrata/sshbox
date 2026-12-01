@@ -632,8 +632,16 @@ Future<void> _p4(WidgetTester tester) async {
   await _key('Return');
   await _until(
     tester,
+<<<<<<< HEAD
     () => _text(_focused()).any((l) => l.contains('[1;6D')),
     'the program to hear Ctrl+Shift+Left',
+=======
+    // What the terminal makes of Ctrl+Shift+W is the letter itself: cat -v
+    // gives it back as a line of its own. (It sends nothing for Ctrl+Shift
+    // with an arrow, so the arrows are checked by nothing moving, below.)
+    () => _text(_focused()).where((l) => l.trim() == 'W').length >= 2,
+    'the program to hear Ctrl+Shift+W (typed and given back)',
+>>>>>>> e2e/pane-close-move
   );
   await tester.pump(const Duration(seconds: 1));
   expect(await _panes(), hasLength(1));

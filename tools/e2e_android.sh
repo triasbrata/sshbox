@@ -36,7 +36,7 @@ UNITS=(smoke connect_and_keybar
   chat_effort chat_cwd
   folder_zip chat_outbox chat_outbox_reconnect chat_fixes
   chat_edit_previous chat_ask_watched chat_slash chat_ask chat_follow_jump
-  chat_tasks bug_button tmux_mouse_reattach text_size_home soft_backspace
+  chat_tasks bug_button tmux_mouse_reattach pane_menu text_size_home soft_backspace
   # Near the end, since they leave their session's tab open; text_size last.
   md_rich_text md_rich_caret md_rich_speed md_touch_scroll md_mermaid md_chrome editor_save file_editor text_size)
 if [ "${E2E_UNITS:-}" = list ]; then
@@ -3294,6 +3294,55 @@ tmux_mouse_expect() {
   fi
 }
 
+# #385: a tmux tab's long-press menu offers Close pane and a Move in each
+# direction only with more than one pane, and they act on tmux. Three flows on
+# one running app (.maestro/pane_menu_a, _b, _c), tmux asked between them, as
+# this user's sshbox- sessions on the host.
+pane_menu() {
+  local status=0
+  flow pane_menu_a || status=1
+  pane_menu_expect count 2 "after Split right" || status=1
+  flow pane_menu_b || status=1
+  pane_menu_expect leftmost-active "after Move pane left" || status=1
+  flow pane_menu_c || status=1
+  pane_menu_expect count 1 "after Close pane" || status=1
+  sudo -u "$SSH_USER" -H tmux list-sessions -F '#{session_name}' 2>/dev/null |
+    grep '^sshbox-' |
+    xargs -r -n1 sudo -u "$SSH_USER" -H tmux kill-session -t
+  find "$ROOT" "$HOME/.maestro" -maxdepth 6 -name 'pane-menu-*.png' \
+    -exec mv -f {} "$EVIDENCE/" \; 2>/dev/null
+  return "$status"
+}
+
+# What tmux holds: "count N" panes in sshbox- sessions, or "leftmost-active",
+# the active pane being the one with the smallest left edge.
+pane_menu_expect() {
+  local what=$1 want=$2 when=$3 panes n left active_left
+  panes=$(sudo -u "$SSH_USER" -H tmux list-panes -a \
+    -F '#{session_name} #{pane_id} #{pane_left} #{pane_active}' 2>/dev/null |
+    grep '^sshbox-')
+  n=$(printf '%s\n' "$panes" | grep -c .)
+  echo "pane_menu $when: $(printf '%s' "$panes" | tr '\n' '|')"
+  case "$what" in
+    count)
+      if [ "$n" = "$want" ]; then
+        echo "✅ pane menu: tmux holds $n pane(s) $when"
+      else
+        echo "::error::pane menu: tmux holds $n pane(s) $when, wanted $want"
+        return 1
+      fi ;;
+    leftmost-active)
+      left=$(printf '%s\n' "$panes" | awk '{print $3}' | sort -n | head -1)
+      active_left=$(printf '%s\n' "$panes" | awk '$4 == 1 {print $3}')
+      if [ "$n" = 2 ] && [ "$active_left" = "$left" ]; then
+        echo "✅ pane menu: the focused pane is at the left $when"
+      else
+        echo "::error::pane menu: $n panes, the active pane's left $active_left, the smallest $left $when"
+        return 1
+      fi ;;
+  esac
+}
+
 # #216: Home's Text size control and Settings' slider (.maestro/text_size_home).
 text_size_home() {
   local status=0
@@ -4463,7 +4512,7 @@ u_chat_fixes() { report_bare chat_fixes chat_fixes; }
 u_chat_edit_previous() { gate chat_edit_previous chat_edit_previous; }
 u_chat_follow_jump() { gate chat_follow_jump chat_follow_jump; }
 for name in chat_ask_watched chat_slash chat_ask \
-  chat_tasks bug_button tmux_mouse_reattach text_size_home soft_backspace; do
+  chat_tasks bug_button tmux_mouse_reattach pane_menu text_size_home soft_backspace; do
   eval "u_$name() { report $name $name; }"
 done
 # Not swipe_cursor, which reads the shell's working directory off the tab's

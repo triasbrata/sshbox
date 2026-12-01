@@ -1,0 +1,22 @@
+# #385, second third: in a tab of two panes the long-press menu has Close pane
+# and a Move in each direction, and Move pane left puts the focused pane (the
+# new one, at the right) at the left. Carries on from pane_menu_a with no
+# relaunch; the block reads tmux's order after it.
+appId: cloud.brata.terminal
+env:
+  HOST_LABEL: "WSL via"
+---
+- longPressOn: "(?s)${HOST_LABEL}.*"
+- assertVisible: "Close pane"
+- assertVisible: "Move pane left"
+- assertVisible: "Move pane right"
+- assertVisible: "Move pane up"
+- assertVisible: "Move pane down"
+- takeScreenshot: pane-menu-two-panes
+- tapOn: "Move pane left"
+- tapOn:
+    text: "never-shown-pause"
+    optional: true
+- tapOn:
+    text: "never-shown-pause"
+    optional: true
