@@ -427,6 +427,9 @@ if [ "$target" = pane-phases ]; then
       rc=1
     fi
     rm -rf "$home"
+    # Its tmux server gone before the next app starts one.
+    tmux kill-server 2>/dev/null
+    sleep 3
   done
   rm -rf "$data"
   kill $wm 2>/dev/null || true
