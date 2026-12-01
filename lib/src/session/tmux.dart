@@ -939,7 +939,7 @@ class TmuxSession {
 
   Future<void> closePane([TmuxPane? target]) async {
     final pane = target ?? focused;
-    if (pane != null) await _client.command('kill-pane -t %${pane.id}');
+    if (pane != null) await _client.command('kill-window -t %${pane.id}');
   }
 
   /// The pane [from] touches on [direction], as tmux's layout has them
