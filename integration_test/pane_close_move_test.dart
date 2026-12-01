@@ -25,6 +25,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/main.dart' as app;
@@ -32,6 +33,8 @@ import 'package:sshbox/src/telemetry/app_log.dart' show appLog;
 import 'package:sshbox/src/ui/settings_page.dart' show localTmux;
 import 'package:sshbox/src/ui/termul/tui_button.dart' show TuiButton;
 import 'package:xterm2/xterm.dart';
+
+import 'mac_desk.dart';
 
 const _phase = String.fromEnvironment('JEANSH_E2E_PANE');
 
@@ -53,7 +56,7 @@ void main() {
 
   testWidgets(
     'pane close and move $_phase',
-    skip: _phase.isEmpty || !Platform.isLinux,
+    skip: _phase.isEmpty || !(Platform.isLinux || Platform.isMacOS),
     (tester) async {
       try {
         switch (_phase) {
@@ -71,6 +74,10 @@ void main() {
             await _p6(tester);
           case 'p7':
             await _p7(tester);
+          case 'm1':
+            await _m1(tester);
+          case 'm2':
+            await _m2(tester);
           default:
             fail('No phase $_phase');
         }
@@ -317,7 +324,15 @@ List<String> _px(WidgetTester tester, Offset at) {
   return ['${(at.dx * ratio).round()}', '${(at.dy * ratio).round()}'];
 }
 
+/// The first window's runner id is 0.
+const _windowsChannel = MethodChannel('sshbox/windows');
+
 Future<void> _focusWindow() async {
+  if (Platform.isMacOS) {
+    await _windowsChannel.invokeMethod<void>('activate', 0);
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    return;
+  }
   await _xdo(['windowfocus', await _window()]);
   await Future<void>.delayed(const Duration(milliseconds: 300));
 }
@@ -326,6 +341,19 @@ Future<void> _focusWindow() async {
 Future<void> _click(WidgetTester tester, Offset at, {int button = 1}) async {
   _binding.shouldPropagateDevicePointerEvents = true;
   try {
+    if (Platform.isMacOS) {
+      await _focusWindow();
+      final ratio = tester.view.devicePixelRatio;
+      await macClick(
+        (await macWindows()).first,
+        at.dx,
+        at.dy,
+        tester.view.physicalSize.height / ratio,
+        button: button,
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      return;
+    }
     final id = await _window();
     await _focusWindow();
     await _xdo([
@@ -383,6 +411,10 @@ Future<void> _drag(
 
 Future<void> _key(String chord) async {
   await _focusWindow();
+  if (Platform.isMacOS) {
+    await macKey(chord);
+    return;
+  }
   await _xdo(['key', chord]);
 }
 
@@ -832,4 +864,74 @@ Future<void> _p7(WidgetTester tester) async {
     reason: 'the pane did not move back right in $presses presses',
   );
   expect(presses, 1);
+}
+
+/// m1 (macOS). ⌘W closes the window, not a pane: with one pane in a tab
+/// that runs a shell, in a window beside another, it asks to close the
+/// window and closes nothing else; ⌘⇧W and ⌘⇧← with one pane close and move
+/// nothing.
+Future<void> _m1(WidgetTester tester) async {
+  await _shell(tester);
+  // Negative: one pane, the pane chords do nothing.
+  await _key('cmd+shift+w');
+  await _key('cmd+shift+left');
+  await tester.pump(const Duration(seconds: 2));
+  expect(
+    await _panes(),
+    hasLength(1),
+    reason: 'a pane chord changed a lone pane',
+  );
+  expect(await _sessionAlive(), isTrue);
+  expect(_tabCloses, findsOneWidget);
+  expect(
+    (await macWindows()),
+    hasLength(1),
+    reason: 'a pane chord closed the window',
+  );
+  _trace('m1: with one pane ⌘⇧W and ⌘⇧← closed and moved nothing');
+
+  // ⌘N opens a second window, so closing the first leaves the app running.
+  await _key('cmd+n');
+  await _until(
+    tester,
+    () async => (await macWindows()).length == 2,
+    'a second window',
+  );
+  await _focusWindow();
+  await tester.pump(const Duration(seconds: 1));
+  await _key('cmd+w');
+  await _until(
+    tester,
+    () =>
+        _label('Close this window?').evaluate().isNotEmpty ||
+        find.textContaining('Close this window?').evaluate().isNotEmpty,
+    'the question ⌘W asks of a window with a shell',
+  );
+  expect(await _panes(), hasLength(1), reason: '⌘W closed a pane');
+  _trace('m1: ⌘W asked to close the window, and no pane went');
+}
+
+/// m2 (macOS). With two panes ⌘⇧← moves the focused pane left and ⌘⇧W
+/// closes it.
+Future<void> _m2(WidgetTester tester) async {
+  await _shell(tester);
+  await _splitVertically(tester);
+  final active = (await _panes()).firstWhere((p) => p.active).id;
+  await _key('cmd+shift+left');
+  await _until(
+    tester,
+    () async => (await _panes()).first.id == active,
+    'the focused pane to move left with ⌘⇧←',
+  );
+  _trace('m2: ⌘⇧← moved the focused pane left: ${await _panes()}');
+  await tester.pump(const Duration(seconds: 1));
+  await _key('cmd+shift+w');
+  await _until(
+    tester,
+    () async => (await _panes()).length == 1,
+    '⌘⇧W to close the pane',
+  );
+  expect(await _sessionAlive(), isTrue);
+  expect(_tabCloses, findsOneWidget);
+  _trace('m2: ⌘⇧W closed the focused pane: ${await _panes()}');
 }
