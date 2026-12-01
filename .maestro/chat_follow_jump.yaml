@@ -80,9 +80,14 @@ env:
 # 3. Back at the end by hand: the button goes, and the next turn is followed.
 # The view is six answers short of the end, and Flutter's accessibility text
 # for a whole reply counts as visible however far down its end is, so no
-# element is waited for: fast flings, more than enough, are the reader's hand.
+# answer is waited for. The reader's hand is a swipe, again and again, for as
+# long as the button says the end is not reached (the button is the app's own
+# word for it): a fixed number of swipes got no further than the fling's
+# momentum on a slow emulator took them, and stopped short of the end.
 - repeat:
-    times: 14
+    while:
+      visible: "(?s).*Jump to latest.*"
+    times: 60
     commands:
       - swipe:
           start: 50%, 45%
