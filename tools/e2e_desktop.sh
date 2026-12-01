@@ -398,6 +398,41 @@ if [ "$target" = window-phases ]; then
   exit $rc
 fi
 
+# Closing and moving panes (#385), a process each: a Local shell in tmux, real
+# X input from xdotool under a window manager, and tmux asked what it holds.
+# A phase writes "done" to a file of its own after its checks, which is read
+# here rather than flutter test's exit code, since flutter_tools sometimes
+# loses the result of a test that ran ("unhandled error during finalization").
+if [ "$target" = pane-phases ]; then
+  openbox >/dev/null 2>&1 &
+  wm=$!
+  sleep 1
+  rc=0
+  data=$(mktemp -d)
+  set +e
+  for phase in ${E2E_PANE_PHASES:-p1 p2 p3 p4 p5}; do
+    echo "experiment: pane phase: $phase"
+    # No tmux server of a phase before, and a clean app: no tab restored.
+    tmux kill-server 2>/dev/null
+    home=$(mktemp -d)
+    rm -f "$data/pane-$phase.result"
+    JEANSH_E2E_PANE_DIR=$data XDG_DATA_HOME=$home timeout 300 flutter test \
+      integration_test/pane_close_move_test.dart -d linux \
+      --dart-define=JEANSH_E2E_PANE=$phase 2>&1 | tee "$data/$phase.log"
+    if [ "$(cat "$data/pane-$phase.result" 2>/dev/null)" = done ]; then
+      echo "✅ pane-close-move: $phase passed"
+    else
+      echo "❌ pane-close-move: $phase failed: $(cat "$data/pane-$phase.result" 2>/dev/null)"
+      echo "trace: $(tr '\n' '|' <"$data/pane-trace.txt" 2>/dev/null | tail -c 3000)"
+      rc=1
+    fi
+    rm -rf "$home"
+  done
+  rm -rf "$data"
+  kill $wm 2>/dev/null || true
+  exit $rc
+fi
+
 case "$target" in
   linux)
     for tool in xvfb-run dbus-run-session gnome-keyring-daemon dunst; do
@@ -463,6 +498,8 @@ case "$target" in
         tests=$1 && shift
         # E2E_MW_ONLY=1: the several-windows phases alone, no smoke run.
         [ -z "$E2E_MW_ONLY" ] || exec "$0" mw-phases
+        # E2E_PANE_ONLY=1: the pane phases alone, no smoke run.
+        [ -z "$E2E_PANE_ONLY" ] || exec "$0" pane-phases
         rc=0
         flutter test "$tests" -d linux "$@" || rc=1
         # Only after a whole run, as above.
