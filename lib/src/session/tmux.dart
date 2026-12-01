@@ -1011,7 +1011,7 @@ class TmuxSession {
         edge == PaneDirection.left || edge == PaneDirection.right;
     final before = edge == PaneDirection.left || edge == PaneDirection.up;
     await _client.command(
-      'join-pane -d ${sideBySide ? '-h' : '-v'}${before ? ' -b' : ''} '
+      'swap-pane -d '
       '-s %${pane.id} -t %${target.id}',
     );
     _focused = pane.id;
