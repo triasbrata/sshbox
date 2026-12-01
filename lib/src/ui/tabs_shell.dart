@@ -981,7 +981,7 @@ class _TabStripState extends State<TabStrip> {
       platform: defaultTargetPlatform,
     );
     final ops = _activeOps;
-    if (chord == null || ops == null) {
+    if (chord == null || ops == null || ops.close == null) {
       return KeyEventResult.ignored;
     }
     _taken.add(event.logicalKey);
