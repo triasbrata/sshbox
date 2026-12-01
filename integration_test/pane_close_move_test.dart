@@ -28,6 +28,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/main.dart' as app;
+import 'package:sshbox/src/telemetry/app_log.dart' show appLog;
 import 'package:sshbox/src/ui/settings_page.dart' show localTmux;
 import 'package:sshbox/src/ui/termul/tui_button.dart' show TuiButton;
 import 'package:xterm2/xterm.dart';
@@ -97,11 +98,35 @@ Future<void> _until(
       _trace(
         'gave up on $what; tmux: ${await _panes()}; terminals: ${[for (final t in _terminals()) _text(t).take(6).toList()]}',
       );
+      await _environment();
       fail('Gave up waiting for $what');
     }
     await Future<void>.delayed(const Duration(milliseconds: 100));
     await tester.pump();
   }
+}
+
+/// What a run that gives up leaves to be read: the processes and the tmux
+/// sockets of this machine, and what the app's log says of tmux.
+Future<void> _environment() async {
+  final ps = await Process.run('sh', [
+    '-c',
+    "ps -eo pid,etime,args | grep -E 'tmux|jeansh' | grep -v grep | cut -c1-140",
+  ]);
+  _trace('processes: ${'${ps.stdout}'.trim().replaceAll('\n', ' | ')}');
+  final dir = Platform.environment['TMUX_TMPDIR'] ?? '/tmp';
+  final ls = await Process.run('sh', [
+    '-c',
+    'ls -laR $dir 2>&1 | grep -iE "tmux|default" | head -8',
+  ]);
+  _trace('TMUX_TMPDIR $dir: ${'${ls.stdout}'.trim().replaceAll('\n', ' | ')}');
+  final version = await Process.run('tmux', ['-V']);
+  _trace('tmux ${'${version.stdout}'.trim()} ${version.stderr}');
+  final lines = appLog.current
+      .split('\n')
+      .where((l) => l.toLowerCase().contains('tmux'))
+      .toList();
+  _trace('app log, tmux: ${lines.reversed.take(6).toList()}');
 }
 
 Finder _label(String text) => find.byWidgetPredicate(
