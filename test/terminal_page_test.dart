@@ -19,6 +19,7 @@ import 'package:sshbox/src/ui/file_browser_page.dart';
 import 'package:sshbox/src/ui/key_bar.dart';
 import 'package:sshbox/src/ui/mermaid_canvas.dart';
 import 'package:sshbox/src/ui/mermaid_view.dart';
+import 'package:sshbox/src/session/tmux.dart' show PaneDirection;
 import 'package:sshbox/src/ui/right_click.dart' show TabActions, TabMenu;
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
@@ -1188,6 +1189,13 @@ void main() {
               groupWith: log('group'),
               takeOutOfGroup: log('out'),
               swap: log('swap'),
+              closePane: log('close pane'),
+              move: {
+                PaneDirection.left: log('left'),
+                PaneDirection.right: log('right'),
+                PaneDirection.up: log('up'),
+                PaneDirection.down: log('down'),
+              },
               editSession: log('edit'),
               close: log('close'),
               restart: log('restart'),
@@ -1203,8 +1211,13 @@ void main() {
             'Move into a group…',
             'Take out of group',
             'Swap with the next pane',
+            'Move pane left',
+            'Move pane right',
+            'Move pane up',
+            'Move pane down',
+            'Close pane',
             'Edit session…',
-            'Close',
+            'Close tab',
             'Restart',
             'Duplicate session',
             'Detach',
@@ -1224,6 +1237,11 @@ void main() {
             'group',
             'out',
             'swap',
+            'left',
+            'right',
+            'up',
+            'down',
+            'close pane',
             'edit',
             'close',
             'restart',
@@ -1251,6 +1269,11 @@ void main() {
             'Move into a group…',
             'Take out of group',
             'Swap with the next pane',
+            'Move pane left',
+            'Move pane right',
+            'Move pane up',
+            'Move pane down',
+            'Close pane',
             'Copy',
             'Edit session…',
             'Restart',
@@ -1265,7 +1288,7 @@ void main() {
             'Paste',
             'Select all',
             'Clear buffer',
-            'Close',
+            'Close tab',
             'Reset terminal',
           ]) {
             expect(enabled(tester, label), isTrue, reason: label);

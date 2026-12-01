@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../data/host_repository.dart';
 import '../data/secret_store.dart';
@@ -17,6 +19,7 @@ import '../session/pane_record.dart';
 import '../session/port_forwards.dart';
 import '../session/session_manager.dart';
 import '../session/tmux.dart';
+import '../telemetry/app_log.dart';
 import 'bug_report.dart';
 import 'chat_page.dart';
 import 'connect_sheet.dart';
@@ -28,6 +31,7 @@ import 'git_page.dart';
 import 'host_edit_page.dart';
 import 'html_outside.dart';
 import 'hosts_page.dart';
+import 'pane_ops.dart';
 import 'pane_record_page.dart';
 import 'right_click.dart';
 import 'tab_groups.dart';
@@ -433,6 +437,44 @@ class _TabsShellState extends State<TabsShell> {
     pickTmux: true,
   );
 
+  void _closeTab(TabRef tab) => switch (tab.kind) {
+    TabKind.terminal => _closeShell(tab.session),
+    TabKind.chat => widget.sessions.closeChat(tab.session.id),
+    TabKind.git => widget.sessions.closeGit(tab.session.id),
+    TabKind.diff => widget.sessions.closeDiff(tab.session.id, tab.path!),
+    TabKind.file => widget.sessions.closeFile(tab.session.id, tab.path!),
+    TabKind.web => widget.sessions.closeWeb(tab.session.id, tab.web!),
+  };
+
+  /// A group's × on one pane: that pane's tab closes, the rest of the group
+  /// staying as it was (a group left with one tab is no group). Closing the
+  /// tab, rather than only taking it out of the group, is what a pane's ×
+  /// means everywhere else, and Take out of group stays for keeping the tab.
+  /// Asked first when a shell in it is running something.
+  Future<void> _closePaneOf(String id) async {
+    final tab = _tabs().where((tab) => _idOf(tab) == id).firstOrNull;
+    if (tab != null && tab.kind == TabKind.terminal) {
+      final now = tab.session.isConnected
+          ? await tab.session.foreground()
+          : null;
+      if (!mounted) return;
+      if (!await confirmClosePane(
+        context,
+        running: now != null && !now.shellInForeground,
+      )) {
+        return;
+      }
+      if (!mounted) return;
+      return _closeTab(tab);
+    }
+    if (tab != null) return _closeTab(tab);
+    final db = widget.sessions.dbTabs
+        .where((tab) => _dbIdOf(tab) == id)
+        .firstOrNull;
+    if (db != null) return _closeDatabase(db);
+    if (id == _transfersId) widget.sessions.closeTransfers();
+  }
+
   /// A shell tab's ✕. It ends the tab's tmux session, as it always has —
   /// except one Jeansh did not start, which it leaves running and says so:
   /// see [LiveSession.ownTmux].
@@ -575,23 +617,8 @@ class _TabsShellState extends State<TabsShell> {
               activeIndex: activeIndex,
               onSelect: widget.sessions.select,
               onSelectDatabase: (tab) => widget.sessions.select(null, db: tab),
-              onClose: (tab) => switch (tab.kind) {
-                TabKind.terminal => _closeShell(tab.session),
-                TabKind.chat => widget.sessions.closeChat(tab.session.id),
-                TabKind.git => widget.sessions.closeGit(tab.session.id),
-                TabKind.diff => widget.sessions.closeDiff(
-                  tab.session.id,
-                  tab.path!,
-                ),
-                TabKind.file => widget.sessions.closeFile(
-                  tab.session.id,
-                  tab.path!,
-                ),
-                TabKind.web => widget.sessions.closeWeb(
-                  tab.session.id,
-                  tab.web!,
-                ),
-              },
+              onClose: _closeTab,
+              onClosePane: _closePaneOf,
               onCloseDatabase: _closeDatabase,
               showTransfers: showTransfers,
               onSelectTransfers: () =>
@@ -636,6 +663,8 @@ class _TabsShellState extends State<TabsShell> {
                               pages: pages,
                               focused: slot == group ? active : null,
                               onFocus: (id) => selects[id]?.call(),
+                              groups: _groups,
+                              onClosePane: (id) => unawaited(_closePaneOf(id)),
                             )
                           : pages[slot]!,
                   ].indexed)
@@ -686,6 +715,7 @@ class TabStrip extends StatefulWidget {
     required this.onSelect,
     this.onSelectDatabase,
     required this.onClose,
+    this.onClosePane,
     this.onCloseDatabase,
     required this.onReconnect,
     required this.onDuplicate,
@@ -718,6 +748,10 @@ class TabStrip extends StatefulWidget {
   onSelect;
   final void Function(DbTab tab)? onSelectDatabase;
   final void Function(TabRef tab) onClose;
+
+  /// Closes the pane of the tab or group member named by id, asking first
+  /// when it runs something. Null closes none.
+  final Future<void> Function(String id)? onClosePane;
   final void Function(DbTab tab)? onCloseDatabase;
   final void Function(LiveSession session) onReconnect;
   final void Function(String hostId) onDuplicate;
@@ -776,6 +810,10 @@ class _TabStripState extends State<TabStrip> {
   /// Each terminal tab's actions, by id, for its pane's own menu.
   final Map<String, TabActions> actions = {};
 
+  /// What the pane chords do now: the showing tab's pane operations, as the
+  /// last build drew them.
+  ({VoidCallback? close, Map<PaneDirection, VoidCallback?> move})? _activeOps;
+
   /// One key per tab, so the selected one can be scrolled into view.
   final Map<String, GlobalKey> _keys = {};
   String? _shown;
@@ -789,11 +827,13 @@ class _TabStripState extends State<TabStrip> {
   void initState() {
     super.initState();
     titleBar.addListener(_onTitleBar);
+    FocusManager.instance.addEarlyKeyEventHandler(_onPaneKey);
   }
 
   @override
   void dispose() {
     titleBar.removeListener(_onTitleBar);
+    FocusManager.instance.removeEarlyKeyEventHandler(_onPaneKey);
     super.dispose();
   }
 
@@ -858,6 +898,106 @@ class _TabStripState extends State<TabStrip> {
     }
   }
 
+  /// What closing and moving a pane do for the tab or group member [id], as
+  /// the menus and the pane chords share them. A tab holding several tmux
+  /// panes acts on its focused tmux pane; otherwise a pane of a group acts as
+  /// a pane of the group. Without another pane to act on, nothing: [close]
+  /// is null and [move] empty, so the tab's own close stays the way out.
+  ({VoidCallback? close, Map<PaneDirection, VoidCallback?> move}) _paneOps(
+    String id, {
+    TabRef? tab,
+  }) {
+    final session = tab?.session;
+    final tmux = tab?.kind == TabKind.terminal && session!.isConnected
+        ? session.tmux
+        : null;
+    final focused = tmux?.focused;
+    if (tmux != null && focused != null && tmux.panes.length > 1) {
+      return (
+        close: () => unawaited(closeTmuxPane(context, tmux, focused)),
+        move: {
+          for (final direction in PaneDirection.values)
+            direction: tmux.paneToward(focused, direction) == null
+                ? null
+                : () => unawaited(
+                    runPaneCommand(context, () => tmux.movePane(direction)),
+                  ),
+        },
+      );
+    }
+    final groups = widget.groups;
+    if (groups != null && groups.of(id) != null && widget.onClosePane != null) {
+      return (
+        close: () => unawaited(widget.onClosePane!(id)),
+        move: {
+          for (final direction in PaneDirection.values)
+            direction: groups.canMove(id, direction)
+                ? () => groups.move(id, direction)
+                : null,
+        },
+      );
+    }
+    return (close: null, move: const {});
+  }
+
+  /// The pane entries of a long-press menu: Close pane, and a Move in each
+  /// direction, greyed where there is nowhere to go. Nothing when the tab
+  /// has no other pane.
+  List<(String, VoidCallback)> _paneMenu(
+    ({VoidCallback? close, Map<PaneDirection, VoidCallback?> move}) ops,
+  ) {
+    final close = ops.close;
+    if (close == null) return const [];
+    return [
+      ('Close pane', close),
+      for (final (label, direction) in [
+        ('Move pane left', PaneDirection.left),
+        ('Move pane right', PaneDirection.right),
+        ('Move pane up', PaneDirection.up),
+        ('Move pane down', PaneDirection.down),
+      ])
+        (label, ops.move[direction] ?? disabledAction),
+    ];
+  }
+
+  /// The pane chords (see [paneChord]): the focused pane closes or moves, as
+  /// from its menu. Taken only where there is another pane to act on, so a
+  /// lone terminal still gets every key it gets today.
+  KeyEventResult _onPaneKey(KeyEvent event) {
+    // The release of a key taken on its press is taken too, even once the
+    // pane it acted on has gone: the terminal below must not see half of it.
+    if (event is KeyUpEvent) {
+      return _taken.remove(event.logicalKey)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
+    final keys = HardwareKeyboard.instance;
+    final chord = paneChord(
+      event.logicalKey,
+      control: keys.isControlPressed,
+      shift: keys.isShiftPressed,
+      alt: keys.isAltPressed,
+      meta: keys.isMetaPressed,
+      platform: defaultTargetPlatform,
+    );
+    final ops = _activeOps;
+    if (chord == null || ops == null || ops.close == null) {
+      return KeyEventResult.ignored;
+    }
+    _taken.add(event.logicalKey);
+    if (event is KeyDownEvent) {
+      final action = chord.close ? ops.close : ops.move[chord.direction];
+      appLog.add(
+        chord.close ? 'action pane close key' : 'action pane move key',
+      );
+      action?.call();
+    }
+    return KeyEventResult.handled;
+  }
+
+  /// The keys whose press a pane chord took, until they are let go.
+  final Set<LogicalKeyboardKey> _taken = {};
+
   /// What a long press on a shell's tab offers. The pane entries act on the
   /// focused pane, and are there only while tmux is: a plain shell has no
   /// panes to split. An ended shell's close button has become Reconnect, so
@@ -877,8 +1017,6 @@ class _TabStripState extends State<TabStrip> {
       if (tmux != null) ...[
         ('Split right', () => _tmux(() => tmux.split(sideBySide: true))),
         ('Split down', () => _tmux(() => tmux.split(sideBySide: false))),
-        // The last pane goes with the tab, by the tab's own close button.
-        if (tmux.panes.length > 1) ('Close pane', () => _tmux(tmux.closePane)),
         // Not on a session somebody made by hand, which the app never sets
         // recording, nor where there is no file browser to read one through:
         // this machine's own shells, which keep none.
@@ -897,6 +1035,7 @@ class _TabStripState extends State<TabStrip> {
     List<Object> slots,
     Map<String, String> names,
     Map<String, VoidCallback> selects,
+    ({VoidCallback? close, Map<PaneDirection, VoidCallback?> move}) ops,
   ) {
     final session = tab.session;
     final tmux = session.isConnected ? session.tmux : null;
@@ -916,6 +1055,8 @@ class _TabStripState extends State<TabStrip> {
           : null,
       takeOutOfGroup: grouped ? () => groups!.leave(id) : null,
       swap: grouped ? () => groups!.swap(id) : null,
+      closePane: ops.close,
+      move: ops.move,
       editSession: widget.onEditHost == null || isLocalHostId(session.host.id)
           ? null
           : () => widget.onEditHost!(session),
@@ -1095,9 +1236,12 @@ class _TabStripState extends State<TabStrip> {
         _groupMenu(id, slots, names, selects);
     menus.clear();
     actions.clear();
+    _activeOps = null;
 
     for (final tab in tabs) {
       final id = _idOf(tab);
+      final ops = _paneOps(id, tab: tab);
+      if (id == active) _activeOps = ops;
       final name = names[id] = _nameOf(tab);
       final select = selects[id] = () => widget.onSelect(
         tab.session.id,
@@ -1143,15 +1287,18 @@ class _TabStripState extends State<TabStrip> {
           // offered here instead, as for a shell.
           if (tab.kind == TabKind.chat && tab.session.ended)
             ('Close tab', () => widget.onClose(tab)),
+          ..._paneMenu(ops),
           ...grouping(id),
         ],
       );
       if (tab.kind == TabKind.terminal) {
-        actions[id] = _actionsFor(tab, id, slots, names, selects);
+        actions[id] = _actionsFor(tab, id, slots, names, selects, ops);
       }
     }
     for (final tab in databases) {
       final id = _dbIdOf(tab);
+      final dbOps = _paneOps(id);
+      if (id == active) _activeOps = dbOps;
       names[id] = tab.title;
       final select = selects[id] = () => widget.onSelectDatabase?.call(tab);
       chips[id] = _TabChip(
@@ -1163,12 +1310,17 @@ class _TabStripState extends State<TabStrip> {
         expand: single,
         onTap: select,
         onClose: () => widget.onCloseDatabase?.call(tab),
-        menu: menus[id] = grouping(id),
+        menu: menus[id] = [..._paneMenu(dbOps), ...grouping(id)],
       );
     }
     if (widget.showTransfers) {
       names[_transfersId] = 'Transfers';
-      final menu = menus[_transfersId] = grouping(_transfersId);
+      final transfersOps = _paneOps(_transfersId);
+      if (_transfersId == active) _activeOps = transfersOps;
+      final menu = menus[_transfersId] = [
+        ..._paneMenu(transfersOps),
+        ...grouping(_transfersId),
+      ];
       final select = selects[_transfersId] = () =>
           widget.onSelectTransfers?.call();
       // Only this chip follows the transfers, lit while one is on its way

@@ -335,6 +335,9 @@ class TmuxClient {
   }
 }
 
+/// Where a pane moves, or sits, relative to another.
+enum PaneDirection { left, right, up, down }
+
 /// One tmux pane, drawn by a terminal of its own.
 class TmuxPane {
   TmuxPane._(this.id, this.terminal);
@@ -934,9 +937,85 @@ class TmuxSession {
   Future<void> clearHistory(TmuxPane pane) =>
       _client.command('clear-history -t %${pane.id}');
 
-  Future<void> closePane() async {
-    final pane = focused;
+  Future<void> closePane([TmuxPane? target]) async {
+    final pane = target ?? focused;
     if (pane != null) await _client.command('kill-pane -t %${pane.id}');
+  }
+
+  /// The pane [from] touches on [direction], as tmux's layout has them
+  /// placed: the one whose edge is nearest on that side and that shares the
+  /// most of [from]'s own edge. null where there is none.
+  TmuxPane? paneToward(TmuxPane from, PaneDirection direction) {
+    final a = from.cells;
+    TmuxPane? best;
+    var bestGap = 1 << 30;
+    var bestOverlap = 0;
+    for (final other in panes) {
+      if (other == from) continue;
+      final b = other.cells;
+      final int gap;
+      final int overlap;
+      switch (direction) {
+        case PaneDirection.left:
+          gap = a.x - (b.x + b.width);
+          overlap = _overlap(a.y, a.height, b.y, b.height);
+        case PaneDirection.right:
+          gap = b.x - (a.x + a.width);
+          overlap = _overlap(a.y, a.height, b.y, b.height);
+        case PaneDirection.up:
+          gap = a.y - (b.y + b.height);
+          overlap = _overlap(a.x, a.width, b.x, b.width);
+        case PaneDirection.down:
+          gap = b.y - (a.y + a.height);
+          overlap = _overlap(a.x, a.width, b.x, b.width);
+      }
+      if (gap < 0 || overlap <= 0) continue;
+      if (gap < bestGap || (gap == bestGap && overlap > bestOverlap)) {
+        best = other;
+        bestGap = gap;
+        bestOverlap = overlap;
+      }
+    }
+    return best;
+  }
+
+  static int _overlap(int a, int aSize, int b, int bSize) =>
+      math.min(a + aSize, b + bSize) - math.max(a, b);
+
+  /// Trades the focused pane's place with its neighbour on [direction]; the
+  /// pane keeps the focus. Throws [TmuxException] when tmux will not.
+  Future<void> movePane(PaneDirection direction) async {
+    final pane = focused;
+    final other = pane == null ? null : paneToward(pane, direction);
+    if (pane == null || other == null) return;
+    await _swap(pane, other);
+  }
+
+  Future<void> _swap(TmuxPane pane, TmuxPane other) async {
+    await _client.command('swap-pane -d -s %${pane.id} -t %${other.id}');
+    _focused = pane.id;
+    await _client.command('select-pane -t %${pane.id}');
+  }
+
+  /// What a drag of [pane] onto [target] does, through tmux's own commands so
+  /// its layout and the app's agree: the middle swaps the two, an edge joins
+  /// [pane] beside [target] on that side, splitting [target]'s room.
+  Future<void> dropPane(
+    TmuxPane pane,
+    TmuxPane target,
+    PaneDirection? edge,
+  ) async {
+    if (pane == target) return;
+    if (edge == null) return _swap(pane, target);
+    final sideBySide =
+        edge == PaneDirection.left || edge == PaneDirection.right;
+    final before = edge == PaneDirection.left || edge == PaneDirection.up;
+    await _client.command(
+      'join-pane -d ${sideBySide ? '-h' : '-v'}${before ? ' -b' : ''} '
+      '-s %${pane.id} -t %${target.id}',
+    );
+    _focused = pane.id;
+    await _client.command('select-pane -t %${pane.id}');
   }
 
   /// What the focused pane is running and where, as tmux sees it — the
@@ -945,8 +1024,8 @@ class TmuxSession {
   /// The shell is in the foreground when the program is the host's default
   /// shell, which is what every pane here starts, or a shell by another name.
   Future<({bool shellInForeground, String program, String cwd})?>
-  foreground() async {
-    final pane = focused;
+  foreground([TmuxPane? target]) async {
+    final pane = target ?? focused;
     if (pane == null) return null;
     try {
       final reply = await _client.command(

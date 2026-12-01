@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:xterm2/xterm.dart';
 
 import '../session/tmux.dart';
+import 'pane_chrome.dart';
+import 'pane_ops.dart';
 import 'settings_page.dart';
 
 /// A tmux window drawn the way tmux laid it out: every pane at its own cells,
@@ -109,7 +111,26 @@ class TmuxPaneLayout extends StatelessWidget {
                           // tmux's, and put right if they differ.
                           unawaited(tmux.resyncModes(each));
                         },
-                        child: pane(each, each == focused),
+                        child: PaneChrome(
+                          scope: tmux,
+                          id: '${each.id}',
+                          shown: panes.length > 1,
+                          onClose: () =>
+                              unawaited(closeTmuxPane(context, tmux, each)),
+                          onDrop: (source, edge) {
+                            final from = tmux.panes
+                                .where((p) => '${p.id}' == source)
+                                .firstOrNull;
+                            if (from == null) return;
+                            unawaited(
+                              runPaneCommand(
+                                context,
+                                () => tmux.dropPane(from, each, edge),
+                              ),
+                            );
+                          },
+                          child: pane(each, each == focused),
+                        ),
                       ),
                     ),
                   for (final border in borders) ...[

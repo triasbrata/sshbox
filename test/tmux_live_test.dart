@@ -13,7 +13,8 @@ import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/session/tmux.dart';
 import 'package:sshbox/src/telemetry/app_log.dart';
-import 'package:sshbox/src/ui/terminal_paste.dart' show isShellCommand, pastePath;
+import 'package:sshbox/src/ui/terminal_paste.dart'
+    show isShellCommand, pastePath;
 import 'package:xterm2/xterm.dart';
 
 /// Where tmux may live: Homebrew on Apple silicon puts it in /opt/homebrew/bin,
@@ -207,6 +208,99 @@ void main() {
     skip: hasTmux ? false : 'tmux is not installed here',
   );
 
+  test('a pane is closed alone, moved by tmux itself, and dropped beside '
+      'another, tmux and the tab agreeing on the layout', () async {
+    const name = 'sshbox-move';
+    final (process, channel) = await _start(name, dir);
+    final tmux = _session(name, channel);
+    expect(await tmux.attached, isTrue);
+    await _until(() => tmux.panes.length == 1);
+    await tmux.split(sideBySide: true);
+    await _until(() => tmux.panes.length == 2);
+    await tmux.split(sideBySide: false);
+    await _until(() => tmux.panes.length == 3);
+    // A on the left, B above C on the right.
+    final [a, b, c] = tmux.panes;
+    expect(a.cells.x, 0);
+    expect(b.cells.x, greaterThan(0));
+    expect(c.cells.y, greaterThan(b.cells.y));
+
+    // Neighbours as the layout has them.
+    expect(tmux.paneToward(a, PaneDirection.right), b);
+    expect(tmux.paneToward(a, PaneDirection.left), isNull);
+    expect(tmux.paneToward(a, PaneDirection.up), isNull);
+    expect(tmux.paneToward(b, PaneDirection.down), c);
+    expect(tmux.paneToward(c, PaneDirection.up), b);
+    expect(tmux.paneToward(c, PaneDirection.left), a);
+    expect(tmux.paneToward(c, PaneDirection.right), isNull);
+
+    Future<List<String>> order() async {
+      final reply = await _tmux(dir, [
+        'list-panes',
+        '-F',
+        '#{pane_id} #{pane_left} #{pane_top}',
+      ]);
+      return (reply.stdout as String)
+          .trim()
+          .split('\n')
+          .map((line) => line.trim())
+          .toList();
+    }
+
+    // Moving the focused pane (tmux focused C, the newest) up swaps it with
+    // B; C keeps the focus.
+    await _until(() => tmux.focused == c);
+    await tmux.movePane(PaneDirection.up);
+    await _until(() => c.cells.y < b.cells.y, () => '${c.cells} ${b.cells}');
+    expect(tmux.focused, c);
+    final active = await _tmux(dir, ['display', '-p', '#{pane_id}']);
+    expect((active.stdout as String).trim(), '%${c.id}');
+    // Nowhere to go: nothing happens, and tmux is not asked.
+    await tmux.movePane(PaneDirection.right);
+    expect(c.cells.y, lessThan(b.cells.y));
+
+    // Dropped on A's left edge, B goes before A, side by side, a column of
+    // its own, and the layout tmux reports is the one drawn.
+    await tmux.dropPane(b, a, PaneDirection.left);
+    await _until(() => b.cells.x < a.cells.x, () => '${b.cells} ${a.cells}');
+    expect(b.cells.height, a.cells.height);
+    expect(tmux.focused, b);
+    expect(tmux.panes.length, 3);
+
+    // The middle swaps the two.
+    final before = (b.cells.x, a.cells.x);
+    await tmux.dropPane(b, a, null);
+    await _until(() => b.cells.x == before.$2 && a.cells.x == before.$1);
+
+    // Dropped on a top edge, it stacks above.
+    await tmux.dropPane(a, c, PaneDirection.up);
+    await _until(
+      () => a.cells.x == c.cells.x && a.cells.y < c.cells.y,
+      () => '${a.cells} ${c.cells}',
+    );
+    // Onto itself: nothing.
+    await tmux.dropPane(a, a, null);
+    expect((await order()).length, 3);
+
+    // One pane closed by its own id, not the focused one, and what the
+    // tab holds follows tmux.
+    await tmux.closePane(c);
+    await _until(() => tmux.panes.length == 2);
+    expect(tmux.panes.contains(c), isFalse);
+    expect(
+      (await order()).any((line) => line.startsWith('%${c.id} ')),
+      isFalse,
+    );
+
+    // A pane at its prompt is no program running.
+    final now = await tmux.foreground(a);
+    expect(now?.shellInForeground, isTrue);
+
+    await tmux.kill();
+    await process.exitCode.timeout(const Duration(seconds: 5));
+    tmux.dispose();
+  }, skip: hasTmux ? false : 'tmux is not installed here');
+
   // A pane running a stand-in for a full-screen program that asked for the
   // mouse (or, with [mouse] false, did not) and logs what it is typed.
   Future<(Process, File)> standIn(
@@ -376,8 +470,7 @@ void main() {
     return (process, tmux, tmux.panes.single, log);
   }
 
-  String logSince(int mark) =>
-      appLog.current.split('\n').skip(mark).join('\n');
+  String logSince(int mark) => appLog.current.split('\n').skip(mark).join('\n');
 
   test('a tap puts a lost mouse mode back, so the wheel reaches the '
       'program again, and says so in the log', () async {
@@ -409,7 +502,10 @@ void main() {
     // Said, by pane and mode names, with both sides.
     final said = logSince(mark);
     expect(said, contains('tmux: pane %${pane.id} modes differed (tap)'));
-    expect(said, contains('tmux upDownScrollDrag/sgr alt, here none/normal alt'));
+    expect(
+      said,
+      contains('tmux upDownScrollDrag/sgr alt, here none/normal alt'),
+    );
     await tmux.kill();
     await process.exitCode.timeout(const Duration(seconds: 5));
     tmux.dispose();
@@ -454,10 +550,7 @@ void main() {
       'on resume, without a tap',
       () async {
         final name = 'sshbox-resync-resume-${lost ? 'lost' : 'stuck'}';
-        final (process, tmux, pane, log) = await reattached(
-          name,
-          mouse: lost,
-        );
+        final (process, tmux, pane, log) = await reattached(name, mouse: lost);
         final mark = appLog.length;
 
         if (lost) {
@@ -562,56 +655,49 @@ void main() {
   // tmux, which brackets it only for a pane that asked: [Image #N] for
   // Claude Code, a plain path for a shell.
   for (final asked in [true, false]) {
-    test(
-      'a file path pasted through pastePath into a pane that '
-      '${asked ? 'asked for' : 'never asked for'} bracketed paste is '
-      '${asked ? '' : 'not '}bracketed after a reattach',
-      () async {
-        const name = 'sshbox-pastepath';
-        final log = File('${dir.path}/pastepath.log');
-        var (process, channel) = await _start(name, dir);
-        var tmux = _session(name, channel);
-        expect(await tmux.attached, isTrue);
-        await _until(() => tmux.panes.length == 1);
-        final script = await _script(
-          '${dir.path}/pastepath.sh',
-          "printf '${asked ? r'\033[?2004h' : ''}\\033[?1049h'\n"
-              'stty raw -echo\ndd bs=1 of=${log.path} 2>/dev/null',
-        );
-        tmux.send('$script\r');
-        await _until(() => tmux.panes.single.terminal.isUsingAltBuffer);
-        tmux.dispose();
-        await process.exitCode;
+    test('a file path pasted through pastePath into a pane that '
+        '${asked ? 'asked for' : 'never asked for'} bracketed paste is '
+        '${asked ? '' : 'not '}bracketed after a reattach', () async {
+      const name = 'sshbox-pastepath';
+      final log = File('${dir.path}/pastepath.log');
+      var (process, channel) = await _start(name, dir);
+      var tmux = _session(name, channel);
+      expect(await tmux.attached, isTrue);
+      await _until(() => tmux.panes.length == 1);
+      final script = await _script(
+        '${dir.path}/pastepath.sh',
+        "printf '${asked ? r'\033[?2004h' : ''}\\033[?1049h'\n"
+            'stty raw -echo\ndd bs=1 of=${log.path} 2>/dev/null',
+      );
+      tmux.send('$script\r');
+      await _until(() => tmux.panes.single.terminal.isUsingAltBuffer);
+      tmux.dispose();
+      await process.exitCode;
 
-        (process, channel) = await _start(name, dir);
-        tmux = _session(name, channel);
-        expect(await tmux.attached, isTrue);
-        await _until(
-          () => tmux.panes.length == 1 && _text(tmux.panes.single).isNotEmpty,
-        );
-        final terminal = tmux.panes.single.terminal;
-        await _until(() => terminal.isUsingAltBuffer);
-        expect(terminal.bracketedPasteMode, isFalse, reason: 'rebuilt flag');
-        final typed = <String>[];
-        pastePath(terminal, '/tmp/shot.png', tmux: true, sendRaw: typed.add);
-        await _until(
-          () => log.existsSync() && log.readAsStringSync().contains('.png'),
-          () => 'logged ${log.existsSync() ? log.readAsStringSync() : '-'}',
-        );
-        final got = log.readAsStringSync();
-        expect(typed, isEmpty, reason: 'never typed in a tmux tab');
-        expect(got.contains('\x1b[200~'), asked, reason: got);
-        expect(got.contains('\x1b[201~'), asked, reason: got);
-        expect(
-          got.replaceAll(RegExp(r'\x1b\[20[01]~'), ''),
-          '/tmp/shot.png ',
-        );
-        await tmux.kill();
-        await process.exitCode.timeout(const Duration(seconds: 5));
-        tmux.dispose();
-      },
-      skip: hasTmux ? false : 'tmux is not installed here',
-    );
+      (process, channel) = await _start(name, dir);
+      tmux = _session(name, channel);
+      expect(await tmux.attached, isTrue);
+      await _until(
+        () => tmux.panes.length == 1 && _text(tmux.panes.single).isNotEmpty,
+      );
+      final terminal = tmux.panes.single.terminal;
+      await _until(() => terminal.isUsingAltBuffer);
+      expect(terminal.bracketedPasteMode, isFalse, reason: 'rebuilt flag');
+      final typed = <String>[];
+      pastePath(terminal, '/tmp/shot.png', tmux: true, sendRaw: typed.add);
+      await _until(
+        () => log.existsSync() && log.readAsStringSync().contains('.png'),
+        () => 'logged ${log.existsSync() ? log.readAsStringSync() : '-'}',
+      );
+      final got = log.readAsStringSync();
+      expect(typed, isEmpty, reason: 'never typed in a tmux tab');
+      expect(got.contains('\x1b[200~'), asked, reason: got);
+      expect(got.contains('\x1b[201~'), asked, reason: got);
+      expect(got.replaceAll(RegExp(r'\x1b\[20[01]~'), ''), '/tmp/shot.png ');
+      await tmux.kill();
+      await process.exitCode.timeout(const Duration(seconds: 5));
+      tmux.dispose();
+    }, skip: hasTmux ? false : 'tmux is not installed here');
   }
 
   test('the focused pane names its foreground program', () async {
@@ -625,13 +711,10 @@ void main() {
     final script = await _script('${dir.path}/cmd.sh', 'exec sleep 30');
     tmux.send('$script\r');
     String? running;
-    await _until(
-      () {
-        tmux.focusedCommand().then((c) => running = c);
-        return running == 'sleep';
-      },
-      () => 'still $running',
-    );
+    await _until(() {
+      tmux.focusedCommand().then((c) => running = c);
+      return running == 'sleep';
+    }, () => 'still $running');
     expect(isShellCommand(running), isFalse);
     await tmux.kill();
     await process.exitCode.timeout(const Duration(seconds: 5));
@@ -655,7 +738,10 @@ void main() {
     Future<(Process, CommandChannel)> start(String key) => _start(
       name,
       dir,
-      environment: {'LC_SSHBOX_NOTIFY_URL': key, 'LC_SSHBOX_NOTIFY_SECRET': 'host-1'},
+      environment: {
+        'LC_SSHBOX_NOTIFY_URL': key,
+        'LC_SSHBOX_NOTIFY_SECRET': 'host-1',
+      },
     );
     // What the focused pane's shell has, and not the line typed to ask.
     Future<void> printed(TmuxSession tmux, String values) async {
@@ -1178,7 +1264,12 @@ void main() {
       final manager = SessionManager();
       final tab = await open(manager, here);
       final plain = manager.create(
-        const HostProfile(id: 'plain', label: 'plain', host: 'plain', username: 'me'),
+        const HostProfile(
+          id: 'plain',
+          label: 'plain',
+          host: 'plain',
+          username: 'me',
+        ),
         transport: (_, _) => here,
       );
       manager.add(plain);

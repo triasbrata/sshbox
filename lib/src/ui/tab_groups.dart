@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../session/tmux.dart' show PaneDirection;
+import 'pane_chrome.dart';
 import 'tui.dart';
 import '../telemetry/app_log.dart';
 
@@ -86,6 +88,76 @@ class TabGroups extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool _along(TabGroup group, PaneDirection direction) => group.stacked
+      ? direction == PaneDirection.up || direction == PaneDirection.down
+      : direction == PaneDirection.left || direction == PaneDirection.right;
+
+  static bool _back(PaneDirection direction) =>
+      direction == PaneDirection.left || direction == PaneDirection.up;
+
+  /// Whether [id]'s pane has anywhere to go on [direction]: along the
+  /// group's own axis while there is a pane that way, and across it only for
+  /// a group of two, which turns round.
+  bool canMove(String id, PaneDirection direction) {
+    final group = of(id);
+    if (group == null) return false;
+    if (!_along(group, direction)) return group.ids.length == 2;
+    final at = group.ids.indexOf(id);
+    return _back(direction) ? at > 0 : at < group.ids.length - 1;
+  }
+
+  /// Moves [id]'s pane one place on [direction]; see [canMove].
+  void move(String id, PaneDirection direction) {
+    if (!canMove(id, direction)) return;
+    appLog.add('action pane move');
+    final group = of(id)!;
+    if (!_along(group, direction)) {
+      group.stacked = !group.stacked;
+      group.ids
+        ..remove(id)
+        ..insert(_back(direction) ? 0 : 1, id);
+    } else {
+      final at = group.ids.indexOf(id);
+      final to = _back(direction) ? at - 1 : at + 1;
+      group.ids[at] = group.ids[to];
+      group.ids[to] = id;
+    }
+    notifyListeners();
+  }
+
+  /// Whether [drop] would do anything: both panes of one group, and an edge
+  /// along the group's axis or, for a group of two, across it.
+  bool canDrop(String id, String target, PaneDirection? edge) {
+    final group = of(id);
+    if (group == null || id == target || of(target) != group) return false;
+    return edge == null || _along(group, edge) || group.ids.length == 2;
+  }
+
+  /// What a drag of [id]'s pane onto [target]'s does: the middle (a null
+  /// [edge]) trades their places, an edge puts [id] before or after [target]
+  /// when that is along the group's axis, and turns a group of two round when
+  /// it is across. Anything else leaves things as they are.
+  void drop(String id, String target, PaneDirection? edge) {
+    if (!canDrop(id, target, edge)) return;
+    final group = of(id)!;
+    if (edge == null) {
+      appLog.add('action pane drop');
+      final a = group.ids.indexOf(id);
+      final b = group.ids.indexOf(target);
+      group.ids[a] = target;
+      group.ids[b] = id;
+      notifyListeners();
+      return;
+    }
+    final along = _along(group, edge);
+    appLog.add('action pane drop');
+    if (!along) group.stacked = !group.stacked;
+    group.ids.remove(id);
+    final at = group.ids.indexOf(target);
+    group.ids.insert(_back(edge) ? at : at + 1, id);
+    notifyListeners();
+  }
+
   /// Side by side becomes stacked, and stacked side by side.
   void flip(TabGroup group) {
     group.stacked = !group.stacked;
@@ -131,9 +203,17 @@ class TabGroupView extends StatelessWidget {
     required this.pages,
     required this.focused,
     required this.onFocus,
+    this.groups,
+    this.onClosePane,
   });
 
   final TabGroup group;
+
+  /// Where dropped panes are moved; null draws no handles.
+  final TabGroups? groups;
+
+  /// Closes one pane's tab; null draws no ×.
+  final void Function(String id)? onClosePane;
 
   /// Every open tab's page, by id; the group shows its own.
   final Map<String, Widget> pages;
@@ -153,7 +233,20 @@ class TabGroupView extends StatelessWidget {
     onWeightsChanged: group.weights.addAll,
     panes: [
       for (final id in group.ids)
-        TuiSplitPane(id: id, weight: group.weightOf(id), child: pages[id]!),
+        TuiSplitPane(
+          id: id,
+          weight: group.weightOf(id),
+          child: PaneChrome(
+            scope: group,
+            id: id,
+            shown: groups != null,
+            onClose: onClosePane == null ? null : () => onClosePane!(id),
+            accepts: (source, edge) =>
+                groups?.canDrop(source, id, edge) ?? false,
+            onDrop: (source, edge) => groups?.drop(source, id, edge),
+            child: pages[id]!,
+          ),
+        ),
     ],
   );
 }
