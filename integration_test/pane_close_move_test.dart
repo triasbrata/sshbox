@@ -628,9 +628,11 @@ Future<void> _p4(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 600));
   await _key('ctrl+shift+Left');
   await _key('ctrl+shift+w');
+  // cat prints a line when it is ended.
+  await _key('Return');
   await _until(
     tester,
-    () => _text(_focused()).any((l) => l.contains('^[[1;6D')),
+    () => _text(_focused()).any((l) => l.contains('[1;6D')),
     'the program to hear Ctrl+Shift+Left',
   );
   await tester.pump(const Duration(seconds: 1));
