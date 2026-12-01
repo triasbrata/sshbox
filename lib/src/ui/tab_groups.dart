@@ -109,6 +109,8 @@ class TabGroups extends ChangeNotifier {
   /// Moves [id]'s pane one place on [direction]; see [canMove].
   void move(String id, PaneDirection direction) {
     if (!canMove(id, direction)) return;
+    swap(id);
+    return;
     appLog.add('action pane move');
     final group = of(id)!;
     if (!_along(group, direction)) {
