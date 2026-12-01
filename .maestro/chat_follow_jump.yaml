@@ -88,6 +88,7 @@ env:
           start: 50%, 45%
           end: 50%, 15%
           duration: 120
+- takeScreenshot: chat-follow-jump-3-after-swipes
 - extendedWaitUntil:
     notVisible: "(?s).*Jump to latest.*"
     timeout: 8000
