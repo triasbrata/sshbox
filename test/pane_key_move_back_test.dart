@@ -30,7 +30,10 @@ const _leftIs2 = 'b25d,80x24,0,0{40x24,0,0,2,39x24,41,0,1}';
 /// A host with tmux whose control mode swaps panes %1 and %2 on every
 /// swap-pane and tells the client by %layout-change, as tmux does.
 class _Host implements SessionTransport, TerminalSession, ChannelCapable {
-  _Host({required this.announce});
+  _Host({required this.announce, this.refuseLayout = false});
+
+  /// Whether tmux turns down the question about the layout.
+  final bool refuseLayout;
 
   /// Whether tmux says so by %layout-change after a swap, as it does not
   /// always.
@@ -69,6 +72,11 @@ class _Host implements SessionTransport, TerminalSession, ChannelCapable {
           final number = ++_number;
           _say('%begin 1789000000 $number 1');
           if (command.startsWith('display -p "#{window_visible_layout}')) {
+            if (refuseLayout) {
+              _say('no such window');
+              _say('%error 1789000000 $number 1');
+              continue;
+            }
             _say(_layout);
           }
           if (command.startsWith('display -p "#{window_id}')) {
@@ -165,4 +173,56 @@ void main() {
       variant: TargetPlatformVariant.only(TargetPlatform.linux),
     );
   }
+
+  testWidgets(
+    'a layout tmux will not give after a move is let go: no crash, and the '
+    'panes stay as the tab last drew them',
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      SharedPreferences.setMockInitialValues({});
+      final manager = SessionManager();
+      addTearDown(manager.closeAll);
+      final host = _Host(announce: false, refuseLayout: true);
+      const profile = HostProfile(
+        id: 'box',
+        label: 'box',
+        host: '10.0.2.2',
+        username: 'me',
+        useTmux: true,
+      );
+      await manager
+          .open(profile, transport: (_, _) => host)
+          .connect(secrets: _NoSecrets());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TabsShell(
+            repository: HostRepository(_NoSecrets()),
+            secrets: _NoSecrets(),
+            sessions: manager,
+            onOpenHost: (_) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(host.commands.where((c) => c.startsWith('swap-pane')), [
+        'swap-pane -d -s %1 -t %2',
+      ]);
+      expect(
+        host.commands.where(
+          (c) => c.startsWith('display -p "#{window_visible'),
+        ),
+        hasLength(1),
+      );
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
 }

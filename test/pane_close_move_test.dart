@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -5,11 +7,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/secret_store.dart';
+import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/files/file_browser.dart';
+import 'package:sshbox/src/ui/db_browser_page.dart' show DbOpener;
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
-import 'package:sshbox/src/session/tmux.dart' show PaneDirection;
+import 'package:sshbox/src/session/tmux.dart' show PaneDirection, TmuxException;
+import 'package:sshbox/src/ui/right_click.dart' show disabledAction;
 import 'package:sshbox/src/ui/pane_chrome.dart';
 import 'package:sshbox/src/ui/pane_ops.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
@@ -72,7 +77,7 @@ void main() {
   late SessionManager manager;
   late List<_Shell> shells;
 
-  Future<void> pump(WidgetTester tester) async {
+  Future<void> pump(WidgetTester tester, {DbOpener? openDatabase}) async {
     tester.view.physicalSize = const Size(1200, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -104,6 +109,7 @@ void main() {
           secrets: _NoSecrets(),
           sessions: manager,
           onOpenHost: open,
+          openDatabase: openDatabase,
         ),
       ),
     );
@@ -376,6 +382,122 @@ void main() {
       },
       variant: _linux,
     );
+  });
+
+  group('a pane that is no shell', () {
+    /// The shell's tab grouped with [chip], the tab just opened: a long
+    /// press on it, Group with…, and the shell picked.
+    Future<void> groupWithShell(WidgetTester tester, String chip) async {
+      await tester.longPress(find.text(chip).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Group with…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('box').last);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('pane close')), findsNWidgets(2));
+    }
+
+    testWidgets("a database's × and Close pane close that database tab alone", (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        openDatabase: (db, {required confirmHostKey, required onSignIn}) =>
+            Future.error(StateError('no database here')),
+      );
+      const db = DbConnection(
+        id: 'db',
+        kind: DbKind.redis,
+        hostId: 'box',
+        port: 6379,
+      );
+      manager.openDb(db, 'The DB');
+      await tester.pumpAndSettle();
+      await groupWithShell(tester, 'The DB');
+      expect(manager.dbTabs, hasLength(1));
+
+      // Its pane's × (the group's first is the shell's own, left of it).
+      await tester.tap(find.byKey(const ValueKey('pane close')).last);
+      await tester.pumpAndSettle();
+      expect(manager.dbTabs, isEmpty);
+      expect(find.byType(TerminalView), findsOneWidget);
+      expect(find.byKey(const ValueKey('pane close')), findsNothing);
+
+      manager.openDb(db, 'The DB');
+      await tester.pumpAndSettle();
+      await groupWithShell(tester, 'The DB');
+      await tester.longPress(find.text('The DB').first);
+      await tester.pumpAndSettle();
+      await tester.tap(item('Close pane'));
+      await tester.pumpAndSettle();
+      expect(manager.dbTabs, isEmpty);
+    }, variant: _linux);
+
+    testWidgets('the Transfers pane closes the Transfers tab', (tester) async {
+      await pump(tester);
+      manager.showTransfers(select: true);
+      await tester.pumpAndSettle();
+      expect(manager.transfersTab, isTrue);
+      await groupWithShell(tester, 'Transfers');
+      await tester.tap(find.byKey(const ValueKey('pane close')).last);
+      await tester.pumpAndSettle();
+      expect(manager.transfersTab, isFalse);
+      expect(find.byType(TerminalView), findsOneWidget);
+    }, variant: _linux);
+
+    testWidgets(
+      'a greyed item in the tab menu does nothing when tapped, and the menu '
+      'stays',
+      (tester) async {
+        await grouped(tester);
+        final [left, right] = terminals(tester);
+        await tester.longPress(find.text('box').last);
+        await tester.pumpAndSettle();
+        expect(enabled(tester, 'Move pane right'), isFalse);
+        await tester.tap(item('Move pane right'));
+        await tester.pumpAndSettle();
+        expect(terminals(tester), [left, right]);
+        expect(item('Move pane right'), findsOneWidget);
+        // The stand-in itself does nothing.
+        disabledAction();
+      },
+      variant: _linux,
+    );
+
+    testWidgets('a pane command tmux turns down says so in a toast, and says '
+        'nothing once the page has gone', (tester) async {
+      late BuildContext context;
+      Widget page() => MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (c) {
+              context = c;
+              return const Text('page');
+            },
+          ),
+        ),
+      );
+      await tester.pumpWidget(page());
+      await runPaneCommand(
+        context,
+        () async => throw const TmuxException('no space for another pane'),
+      );
+      await tester.pump();
+      expect(find.text('tmux: no space for another pane'), findsOneWidget);
+      await tester.pumpAndSettle(const Duration(seconds: 3));
+
+      // Gone before tmux answers: nothing is shown, nothing thrown. The
+      // question is asked under a context that is then unmounted.
+      await tester.pumpWidget(page());
+      final answer = Completer<void>();
+      final pending = runPaneCommand(context, () => answer.future);
+      await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+      answer.completeError(const TmuxException('too late'));
+      await pending;
+      await tester.pump();
+      expect(find.text('tmux: too late'), findsNothing);
+      expect(tester.takeException(), isNull);
+    }, variant: _linux);
   });
 
   group('the pieces', () {
