@@ -208,6 +208,38 @@ void main() {
     skip: hasTmux ? false : 'tmux is not installed here',
   );
 
+  test(
+    'a pane moved left by tmux can be moved right again, from the layout '
+    'tmux reports after the first move',
+    () async {
+      const name = 'sshbox-back';
+      final (process, channel) = await _start(name, dir);
+      final tmux = _session(name, channel);
+      expect(await tmux.attached, isTrue);
+      await _until(() => tmux.panes.length == 1);
+      await tmux.split(sideBySide: true);
+      await _until(() => tmux.panes.length == 2);
+      final [a, b] = tmux.panes;
+      await _until(() => tmux.focused == b);
+      await tmux.movePane(PaneDirection.left);
+      await _until(
+        () => b.cells.x < a.cells.x,
+        () => '${b.cells.x} ${a.cells.x}',
+      );
+      expect(tmux.focused, b);
+      await tmux.movePane(PaneDirection.right);
+      await _until(
+        () => a.cells.x < b.cells.x,
+        () => 'after right: a ${a.cells.x} b ${b.cells.x}',
+      );
+      expect(tmux.focused, b);
+      await tmux.kill();
+      await process.exitCode.timeout(const Duration(seconds: 5));
+      tmux.dispose();
+    },
+    skip: hasTmux ? false : 'tmux is not installed here',
+  );
+
   test('a pane is closed alone, moved by tmux itself, and dropped beside '
       'another, tmux and the tab agreeing on the layout', () async {
     const name = 'sshbox-move';
