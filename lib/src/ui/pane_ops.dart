@@ -65,7 +65,7 @@ Future<void> closeTmuxPane(
 }) {
   final mac = platform == TargetPlatform.macOS;
   if (!shift || alt) return null;
-  if (mac ? (!meta || control) : (!control || meta)) return null;
+  if (mac ? (!control || meta) : (!control || meta)) return null;
   if (key == LogicalKeyboardKey.keyW) return (close: true, direction: null);
   final direction = switch (key) {
     LogicalKeyboardKey.arrowLeft => PaneDirection.left,
