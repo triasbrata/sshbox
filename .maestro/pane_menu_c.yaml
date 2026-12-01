@@ -1,0 +1,25 @@
+# #385, third part: Close pane closes one pane and the tab stays, and the menu
+# of the tab left has no pane entry again. Carries on from pane_menu_b and
+# leaves the tab open, for the block to ask tmux; pane_menu_d closes it.
+appId: cloud.brata.terminal
+env:
+  HOST_LABEL: "WSL via"
+---
+- longPressOn: "(?s)${HOST_LABEL}.*"
+- tapOn: "Close pane"
+- tapOn:
+    text: "never-shown-pause"
+    optional: true
+- tapOn:
+    text: "never-shown-pause"
+    optional: true
+
+# The tab is still there, and its menu is that of one pane.
+- assertVisible: "(?s)Close ${HOST_LABEL}.*"
+- longPressOn: "(?s)${HOST_LABEL}.*"
+- assertVisible: "Split right"
+- assertNotVisible: "Close pane"
+- assertNotVisible: "Move pane left"
+- takeScreenshot: pane-menu-back-to-one
+- pressKey: back
+

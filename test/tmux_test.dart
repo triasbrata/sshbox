@@ -107,10 +107,7 @@ void main() {
       // Nor the push key, which is a file on the host.
       expect(command, isNot(contains('LC_SSHBOX_KEY')));
       expect(command, isNot(contains('LC_SSHBOX_HOST_ID')));
-      expect(
-        command,
-        contains('grep -q "FORCE_HYPERLINK" ||'),
-      );
+      expect(command, contains('grep -q "FORCE_HYPERLINK" ||'));
       expect(command, contains('export FORCE_HYPERLINK=1; exec "\$t"'));
       expect(command, isNot(contains('LC_SSHBOX_TOKEN')));
       // The name is an argument to the script rather than part of it.
@@ -436,10 +433,10 @@ void main() {
 
     fake.say('%session-changed \$1 sshbox-test');
     await pumpEventQueue();
-    expect(
-      fake.commands.where((c) => c.startsWith('send-keys')).toList(),
-      ['send-keys -t %1 -H 6c', 'send-keys -t %1 -H 73'],
-    );
+    expect(fake.commands.where((c) => c.startsWith('send-keys')).toList(), [
+      'send-keys -t %1 -H 6c',
+      'send-keys -t %1 -H 73',
+    ]);
   });
 
   test('what a pane writes as its history is read is drawn after it', () async {
@@ -487,36 +484,44 @@ void main() {
       return (tmux, fake, said);
     }
 
-    test('replaces a lone surrogate, which has no UTF-8, and arrives whole', () async {
-      final (tmux, fake, said) = await attach();
-      // \uD800 on its own is the character tmux refuses a chunk over.
-      tmux.panes.single.terminal.paste('a\u{d800}b');
-      await pumpEventQueue();
-      final set = fake.commands.singleWhere((c) => c.startsWith('set-buffer'));
-      expect(set, endsWith('-- "a\\ufffdb"'));
-      expect(set, isNot(contains('d800')));
-      expect(fake.commands.last, startsWith('paste-buffer -p'));
-      expect(said, isEmpty);
-    });
+    test(
+      'replaces a lone surrogate, which has no UTF-8, and arrives whole',
+      () async {
+        final (tmux, fake, said) = await attach();
+        // \uD800 on its own is the character tmux refuses a chunk over.
+        tmux.panes.single.terminal.paste('a\u{d800}b');
+        await pumpEventQueue();
+        final set = fake.commands.singleWhere(
+          (c) => c.startsWith('set-buffer'),
+        );
+        expect(set, endsWith('-- "a\\ufffdb"'));
+        expect(set, isNot(contains('d800')));
+        expect(fake.commands.last, startsWith('paste-buffer -p'));
+        expect(said, isEmpty);
+      },
+    );
 
-    test('a refused chunk stops the paste, drops the buffer and says so', () async {
-      var sets = 0;
-      final (tmux, fake, said) = await attach(
-        refuse: (c) => c.startsWith('set-buffer') && ++sets == 2,
-      );
-      // Past one chunk, so a middle one is refused.
-      tmux.panes.single.terminal.paste('x' * 20000);
-      await pumpEventQueue();
-      expect(
-        fake.commands.where((c) => c.startsWith('paste-buffer')),
-        isEmpty,
-        reason: 'a cut paste is never pasted',
-      );
-      expect(fake.commands.any((c) => c.startsWith('delete-buffer')), isTrue);
-      expect(said, hasLength(1));
-      expect(said.single, contains('did not arrive whole'));
-      expect(said.single, contains('bad buffer'));
-    });
+    test(
+      'a refused chunk stops the paste, drops the buffer and says so',
+      () async {
+        var sets = 0;
+        final (tmux, fake, said) = await attach(
+          refuse: (c) => c.startsWith('set-buffer') && ++sets == 2,
+        );
+        // Past one chunk, so a middle one is refused.
+        tmux.panes.single.terminal.paste('x' * 20000);
+        await pumpEventQueue();
+        expect(
+          fake.commands.where((c) => c.startsWith('paste-buffer')),
+          isEmpty,
+          reason: 'a cut paste is never pasted',
+        );
+        expect(fake.commands.any((c) => c.startsWith('delete-buffer')), isTrue);
+        expect(said, hasLength(1));
+        expect(said.single, contains('did not arrive whole'));
+        expect(said.single, contains('bad buffer'));
+      },
+    );
 
     test('the focused pane\'s program is asked of tmux by name', () async {
       final (tmux, fake, _) = await attach();
@@ -555,28 +560,35 @@ void main() {
       expect(refused, contains('would run each line'));
     });
 
-    test('each client has a buffer of its own, and nothing typed jumps a paste', () async {
-      final (a, fakeA, _) = await attach();
-      final (b, fakeB, _) = await attach();
-      a.panes.single.terminal.paste('one');
-      b.panes.single.terminal.paste('two');
-      await pumpEventQueue();
-      String bufferOf(_FakeTmux f) => RegExp(r'-b (\S+)').firstMatch(
-        f.commands.firstWhere((c) => c.startsWith('set-buffer')),
-      )!.group(1)!;
-      expect(bufferOf(fakeA), isNot('jeansh-paste'));
-      expect(bufferOf(fakeA), isNot(bufferOf(fakeB)));
+    test(
+      'each client has a buffer of its own, and nothing typed jumps a paste',
+      () async {
+        final (a, fakeA, _) = await attach();
+        final (b, fakeB, _) = await attach();
+        a.panes.single.terminal.paste('one');
+        b.panes.single.terminal.paste('two');
+        await pumpEventQueue();
+        String bufferOf(_FakeTmux f) => RegExp(r'-b (\S+)')
+            .firstMatch(
+              f.commands.firstWhere((c) => c.startsWith('set-buffer')),
+            )!
+            .group(1)!;
+        expect(bufferOf(fakeA), isNot('jeansh-paste'));
+        expect(bufferOf(fakeA), isNot(bufferOf(fakeB)));
 
-      // Typed straight after a paste lands after it.
-      a.panes.single.terminal.paste('y' * 20000);
-      a.send('Z');
-      await pumpEventQueue();
-      final order = fakeA.commands
-          .where((c) => c.startsWith('paste-buffer') || c.startsWith('send-keys'))
-          .toList();
-      expect(order.last, startsWith('send-keys'));
-      expect(order[order.length - 2], startsWith('paste-buffer'));
-    });
+        // Typed straight after a paste lands after it.
+        a.panes.single.terminal.paste('y' * 20000);
+        a.send('Z');
+        await pumpEventQueue();
+        final order = fakeA.commands
+            .where(
+              (c) => c.startsWith('paste-buffer') || c.startsWith('send-keys'),
+            )
+            .toList();
+        expect(order.last, startsWith('send-keys'));
+        expect(order[order.length - 2], startsWith('paste-buffer'));
+      },
+    );
   });
 
   testWidgets('two panes sit side by side, and touching one focuses it', (
@@ -646,7 +658,9 @@ void main() {
     expect(fake.commands, contains('select-pane -t %2'));
     // The tap also checks the pane's mouse modes against tmux's.
     expect(
-      fake.commands.where((c) => c.startsWith('display -p -t %2 "#{mouse_standard_flag}')),
+      fake.commands.where(
+        (c) => c.startsWith('display -p -t %2 "#{mouse_standard_flag}'),
+      ),
       hasLength(1),
     );
 
@@ -672,6 +686,137 @@ void main() {
       'refresh-client -C ${screen.width ~/ cell.width}x'
       '${screen.height ~/ cell.height}',
     );
+  });
+
+  testWidgets('a pane has a × and a handle only beside another: × kills that '
+      'pane, and a drop on its edge or middle is a join-pane or swap-pane', (
+    tester,
+  ) async {
+    const style = TerminalStyle(fontSize: 8);
+    final fake = _FakeTmux('b25d,80x24,0,0{40x24,0,0,1,39x24,41,0,2}');
+    late StateSetter rebuild;
+    final tmux = TmuxSession(
+      name: 'sshbox-test',
+      channel: fake.channel,
+      newTerminal: Terminal.new,
+      transform: (data) => data,
+      onChanged: () => rebuild(() {}),
+      onEnded: () {},
+    );
+    addTearDown(tmux.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (context, setState) {
+            rebuild = setState;
+            return TmuxPaneLayout(
+              tmux: tmux,
+              textStyle: style,
+              padding: EdgeInsets.zero,
+              pane: (pane, focused) => TerminalView(
+                pane.terminal,
+                key: ValueKey('pane ${pane.id}'),
+                autoResize: false,
+                textStyle: style,
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    fake.say('%session-changed \$1 sshbox-test');
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byKey(const ValueKey('pane close')), findsNWidgets(2));
+    final handles = find.byKey(const ValueKey('pane handle'));
+    expect(handles, findsNWidgets(2));
+    Iterable<String> sent(String verb) =>
+        fake.commands.where((c) => c.startsWith(verb));
+
+    Future<void> drag(int from, Offset to) async {
+      final gesture = await tester.startGesture(
+        tester.getCenter(handles.at(from)),
+      );
+      await gesture.moveTo(to);
+      await tester.pump();
+      await gesture.moveTo(to + const Offset(1, 0));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('pane drop marker')), findsOneWidget);
+      await gesture.up();
+      await tester.pump();
+    }
+
+    final right = tester.getRect(find.byKey(const ValueKey('pane 2')));
+    await drag(0, right.center);
+    expect(sent('swap-pane'), ['swap-pane -d -s %1 -t %2']);
+    await drag(0, right.centerRight - const Offset(5, 0));
+    await drag(0, right.centerLeft + const Offset(5, 0));
+    await drag(0, right.topCenter + const Offset(0, 5));
+    await drag(0, right.bottomCenter - const Offset(0, 5));
+    expect(sent('join-pane'), [
+      'join-pane -d -h -s %1 -t %2',
+      'join-pane -d -h -b -s %1 -t %2',
+      'join-pane -d -v -b -s %1 -t %2',
+      'join-pane -d -v -s %1 -t %2',
+    ]);
+    // A drop on itself is no command.
+    final left = tester.getRect(find.byKey(const ValueKey('pane 1')));
+    final before = fake.commands.length;
+    final self = await tester.startGesture(tester.getCenter(handles.at(0)));
+    await self.moveTo(left.center);
+    await tester.pump();
+    await self.moveTo(left.center + const Offset(1, 0));
+    await tester.pump();
+    await self.up();
+    await tester.pump();
+    expect(fake.commands.length, before);
+
+    await tester.tap(find.byKey(const ValueKey('pane close')).last);
+    await tester.pump();
+    await tester.pump();
+    expect(sent('kill-pane'), ['kill-pane -t %2']);
+  });
+
+  testWidgets('a lone tmux pane has no × and no handle', (tester) async {
+    const style = TerminalStyle(fontSize: 8);
+    final fake = _FakeTmux('b25d,80x24,0,0,1');
+    late StateSetter rebuild;
+    final tmux = TmuxSession(
+      name: 'sshbox-test',
+      channel: fake.channel,
+      newTerminal: Terminal.new,
+      transform: (data) => data,
+      onChanged: () => rebuild(() {}),
+      onEnded: () {},
+    );
+    addTearDown(tmux.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (context, setState) {
+            rebuild = setState;
+            return TmuxPaneLayout(
+              tmux: tmux,
+              textStyle: style,
+              padding: EdgeInsets.zero,
+              pane: (pane, focused) => TerminalView(
+                pane.terminal,
+                key: ValueKey('pane ${pane.id}'),
+                autoResize: false,
+                textStyle: style,
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    fake.say('%session-changed \$1 sshbox-test');
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('pane 1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('pane close')), findsNothing);
+    expect(find.byKey(const ValueKey('pane handle')), findsNothing);
   });
 
   testWidgets('dragging a border sends tmux a resize-pane, and a tap or a '

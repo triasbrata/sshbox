@@ -386,6 +386,46 @@ mw_phases_macos() {
   return $rc
 }
 
+# Closing and moving panes on macOS (#385), the ⌘ variants: a Local shell in
+# tmux (brew's, on a server of its own), real mouse and key events from
+# tools/mw_mac_tool.swift, tmux asked what it holds. A phase says "done" in a
+# file of its own, read here rather than flutter test's exit code.
+pane_phases_macos() {
+  local rc=0 data phase tool domain=dev.triasbrata.sshbox
+  set +e
+  data=$(mktemp -d)
+  tool="$data/mwtool"
+  swiftc -O "$ROOT/tools/mw_mac_tool.swift" -o "$tool" || {
+    echo "❌ pane-close-move: the mac input tool did not compile"
+    return 1
+  }
+  TMUX_TMPDIR=$(mktemp -d)
+  export TMUX_TMPDIR
+  unset TMUX TMUX_PANE
+  for phase in ${E2E_PANE_PHASES:-m1 m2}; do
+    echo "experiment: pane phase: $phase"
+    tmux kill-server 2>/dev/null
+    defaults delete "$domain" >/dev/null 2>&1
+    defaults write "$domain" flutter.sshbox.onboarding.done -bool true
+    rm -f "$data/pane-$phase.result"
+    JEANSH_E2E_PANE_DIR="$data" JEANSH_E2E_MW_TOOL="$tool" flutter test \
+      integration_test/pane_close_move_test.dart -d macos \
+      --dart-define=JEANSH_E2E_PANE=$phase 2>&1 | tee "$data/$phase.log"
+    if [ "$(cat "$data/pane-$phase.result" 2>/dev/null)" = done ]; then
+      echo "✅ pane-close-move: $phase passed"
+    else
+      echo "❌ pane-close-move: $phase failed: $(cat "$data/pane-$phase.result" 2>/dev/null)"
+      echo "trace: $(tr '\n' '|' <"$data/pane-trace.txt" 2>/dev/null | tail -c 3000)"
+      rc=1
+    fi
+    tmux kill-server 2>/dev/null
+    sleep 3
+  done
+  defaults delete "$domain" >/dev/null 2>&1
+  rm -rf "$data" "$TMUX_TMPDIR"
+  return $rc
+}
+
 # The Linux run's second half, inside its Xvfb (below), with a window
 # manager to maximize under, there from the start as on a desktop.
 if [ "$target" = window-phases ]; then
@@ -395,6 +435,44 @@ if [ "$target" = window-phases ]; then
   rc=0
   window_phases linux || rc=1
   kill $wm
+  exit $rc
+fi
+
+# Closing and moving panes (#385), a process each: a Local shell in tmux, real
+# X input from xdotool under a window manager, and tmux asked what it holds.
+# A phase writes "done" to a file of its own after its checks, which is read
+# here rather than flutter test's exit code, since flutter_tools sometimes
+# loses the result of a test that ran ("unhandled error during finalization").
+if [ "$target" = pane-phases ]; then
+  openbox >/dev/null 2>&1 &
+  wm=$!
+  sleep 1
+  rc=0
+  data=$(mktemp -d)
+  set +e
+  for phase in ${E2E_PANE_PHASES:-p1 p2 p3 p4 p5 p6 p7}; do
+    echo "experiment: pane phase: $phase"
+    # No tmux server of a phase before, and a clean app: no tab restored.
+    tmux kill-server 2>/dev/null
+    home=$(mktemp -d)
+    rm -f "$data/pane-$phase.result"
+    JEANSH_E2E_PANE_DIR=$data XDG_DATA_HOME=$home timeout 300 flutter test \
+      integration_test/pane_close_move_test.dart -d linux \
+      --dart-define=JEANSH_E2E_PANE=$phase 2>&1 | tee "$data/$phase.log"
+    if [ "$(cat "$data/pane-$phase.result" 2>/dev/null)" = done ]; then
+      echo "✅ pane-close-move: $phase passed"
+    else
+      echo "❌ pane-close-move: $phase failed: $(cat "$data/pane-$phase.result" 2>/dev/null)"
+      echo "trace: $(tr '\n' '|' <"$data/pane-trace.txt" 2>/dev/null | tail -c 3000)"
+      rc=1
+    fi
+    rm -rf "$home"
+    # Its tmux server gone before the next app starts one.
+    tmux kill-server 2>/dev/null
+    sleep 3
+  done
+  rm -rf "$data"
+  kill $wm 2>/dev/null || true
   exit $rc
 fi
 
@@ -463,6 +541,8 @@ case "$target" in
         tests=$1 && shift
         # E2E_MW_ONLY=1: the several-windows phases alone, no smoke run.
         [ -z "$E2E_MW_ONLY" ] || exec "$0" mw-phases
+        # E2E_PANE_ONLY=1: the pane phases alone, no smoke run.
+        [ -z "$E2E_PANE_ONLY" ] || exec "$0" pane-phases
         rc=0
         flutter test "$tests" -d linux "$@" || rc=1
         # Only after a whole run, as above.
@@ -478,6 +558,10 @@ case "$target" in
     fi
     if [ -n "${E2E_MW_ONLY:-}" ] && [ "$target" = macos ]; then
       mw_phases_macos
+      exit $?
+    fi
+    if [ -n "${E2E_PANE_ONLY:-}" ] && [ "$target" = macos ]; then
+      pane_phases_macos
       exit $?
     fi
     rc=0

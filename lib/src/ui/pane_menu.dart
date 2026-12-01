@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import '../session/tmux.dart' show PaneDirection;
 import 'ctrl_click.dart';
 import 'right_click.dart';
 import 'tui.dart';
@@ -125,6 +126,10 @@ List<TuiMenuEntry<VoidCallback>> paneMenuEntries(
     item('Move into a group…', tab?.groupWith),
     item('Take out of group', tab?.takeOutOfGroup),
     item('Swap with the next pane', tab?.swap),
+    item('Move pane left', tab?.move[PaneDirection.left]),
+    item('Move pane right', tab?.move[PaneDirection.right]),
+    item('Move pane up', tab?.move[PaneDirection.up]),
+    item('Move pane down', tab?.move[PaneDirection.down]),
     const TuiMenuDivider(),
     item('Copy', menu.copy),
     item('Paste', menu.paste),
@@ -133,10 +138,11 @@ List<TuiMenuEntry<VoidCallback>> paneMenuEntries(
     item('Clear buffer', menu.clearBuffer),
     const TuiMenuDivider(),
     item('Edit session…', tab?.editSession),
+    item('Close pane', tab?.closePane),
     if (tab != null)
-      menuAction('Close', tab.close, destructive: true)
+      menuAction('Close tab', tab.close, destructive: true)
     else
-      item('Close', null),
+      item('Close tab', null),
     item('Restart', tab?.restart),
     const TuiMenuDivider(),
     item('Duplicate session', tab?.duplicate),

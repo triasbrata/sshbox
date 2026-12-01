@@ -52,6 +52,7 @@ chat_follow_jump	187
 chat_tasks	93
 bug_button	36
 tmux_mouse_reattach	270
+pane_menu	200
 text_size_home	46
 soft_backspace	33
 editor_save	90

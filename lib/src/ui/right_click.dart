@@ -5,6 +5,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../platform.dart';
+import '../session/tmux.dart' show PaneDirection;
 import 'pan_zoom_heal.dart';
 import 'tui.dart';
 
@@ -162,6 +163,8 @@ class TabActions {
     this.groupWith,
     this.takeOutOfGroup,
     this.swap,
+    this.closePane,
+    this.move = const {},
     this.editSession,
     required this.close,
     this.restart,
@@ -179,6 +182,14 @@ class TabActions {
   final VoidCallback? groupWith;
   final VoidCallback? takeOutOfGroup;
   final VoidCallback? swap;
+
+  /// Closes the focused pane and not the tab around it; null where there is
+  /// no other pane.
+  final VoidCallback? closePane;
+
+  /// Moves the pane one place on each side; a side with nowhere to go is
+  /// absent or null.
+  final Map<PaneDirection, VoidCallback?> move;
   final VoidCallback? editSession;
   final VoidCallback close;
   final VoidCallback? restart;
@@ -188,10 +199,19 @@ class TabActions {
   final VoidCallback? record;
 }
 
+/// An item of a tab's menu that has nothing to do now, drawn greyed out:
+/// pass it where the action goes.
+void disabledAction() {}
+
 /// A tab's menu as termul's entries: closing the tab in deep ink.
 List<TuiMenuEntry<VoidCallback>> tabMenuEntries(
   List<(String, VoidCallback)> items,
 ) => [
   for (final (label, onTap) in items)
-    menuAction(label, onTap, destructive: label == 'Close tab'),
+    menuAction(
+      label,
+      onTap,
+      destructive: label == 'Close tab',
+      enabled: !identical(onTap, disabledAction),
+    ),
 ];
