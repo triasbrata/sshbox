@@ -801,9 +801,9 @@ class TmuxSession {
     final pane = focused;
     if (pane != null) {
       _sendTo(pane, data);
-    } else if (!_disposed && _early.fold<int>(0, (n, s) => n + s.length) +
-            data.length <=
-        64 * 1024) {
+    } else if (!_disposed &&
+        _early.fold<int>(0, (n, s) => n + s.length) + data.length <=
+            64 * 1024) {
       _early.add(data);
     }
   }
@@ -995,6 +995,25 @@ class TmuxSession {
     await _client.command('swap-pane -d -s %${pane.id} -t %${other.id}');
     _focused = pane.id;
     await _client.command('select-pane -t %${pane.id}');
+    await _refreshLayout();
+  }
+
+  /// Asks tmux where the panes are now. tmux does not always say so by
+  /// `%layout-change` after a swap or a join (it did not for the user's
+  /// keyboard move), and a layout left as it was makes the next move look for
+  /// neighbours where the panes no longer are.
+  Future<void> _refreshLayout() async {
+    try {
+      final reply = await _client.command(
+        'display -p "#{window_visible_layout}"',
+      );
+      final text = reply.firstOrNull;
+      if (text == null || _disposed) return;
+      _applyLayout(text);
+      onChanged();
+    } on TmuxException {
+      // tmux went while we asked; the channel ending says the rest.
+    }
   }
 
   /// What a drag of [pane] onto [target] does, through tmux's own commands so
@@ -1016,6 +1035,7 @@ class TmuxSession {
     );
     _focused = pane.id;
     await _client.command('select-pane -t %${pane.id}');
+    await _refreshLayout();
   }
 
   /// What the focused pane is running and where, as tmux sees it — the
@@ -1023,8 +1043,9 @@ class TmuxSession {
   ///
   /// The shell is in the foreground when the program is the host's default
   /// shell, which is what every pane here starts, or a shell by another name.
-  Future<({bool shellInForeground, String program, String cwd})?>
-  foreground([TmuxPane? target]) async {
+  Future<({bool shellInForeground, String program, String cwd})?> foreground([
+    TmuxPane? target,
+  ]) async {
     final pane = target ?? focused;
     if (pane == null) return null;
     try {
@@ -1386,8 +1407,10 @@ class TmuxSession {
     // answer: it is left alone.
     if (terminal.mouseMode != beforeMode ||
         terminal.mouseReportMode != beforeReport) {
-      appLog.add('tmux: pane %${pane.id} modes changed while checked ($why), '
-          'left as they are: $said');
+      appLog.add(
+        'tmux: pane %${pane.id} modes changed while checked ($why), '
+        'left as they are: $said',
+      );
       return;
     }
     if (terminal.mouseMode == want && terminal.mouseReportMode == wantReport) {
@@ -1415,8 +1438,10 @@ class TmuxSession {
       '\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l'
       '$tracking$encoding',
     );
-    appLog.add('tmux: pane %${pane.id} modes differed ($why), put right: '
-        '$said; now ${terminal.mouseMode.name}/${terminal.mouseReportMode.name}');
+    appLog.add(
+      'tmux: pane %${pane.id} modes differed ($why), put right: '
+      '$said; now ${terminal.mouseMode.name}/${terminal.mouseReportMode.name}',
+    );
   }
 
   /// [resyncModes] for every pane on screen, one after the other, for the app
@@ -1483,11 +1508,13 @@ class TmuxSession {
       drawnUpTo = captured;
       // The replay is the fix for a pane that comes back unable to scroll its
       // program; said, with what it was given, so a log shows it ran.
-      appLog.add('tmux: pane %${pane.id} filled: '
-          '${_trackingOf(flags.sublist(5)).name}/'
-          '${_encodingOf(flags.sublist(5)).name}'
-          '${flags[2] == '1' ? ' alt' : ''}, now here '
-          '${pane.terminal.mouseMode.name}/${pane.terminal.mouseReportMode.name}');
+      appLog.add(
+        'tmux: pane %${pane.id} filled: '
+        '${_trackingOf(flags.sublist(5)).name}/'
+        '${_encodingOf(flags.sublist(5)).name}'
+        '${flags[2] == '1' ? ' alt' : ''}, now here '
+        '${pane.terminal.mouseMode.name}/${pane.terminal.mouseReportMode.name}',
+      );
     } on TmuxException {
       // The pane closed between asking and answering.
     } finally {

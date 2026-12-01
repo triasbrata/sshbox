@@ -812,7 +812,8 @@ class _TabStripState extends State<TabStrip> {
 
   /// What the pane chords do now: the showing tab's pane operations, as the
   /// last build drew them.
-  ({VoidCallback? close, Map<PaneDirection, VoidCallback?> move})? _activeOps;
+  ({VoidCallback? close, Map<PaneDirection, VoidCallback?> move}) Function()?
+  _activeOps;
 
   /// One key per tab, so the selected one can be scrolled into view.
   final Map<String, GlobalKey> _keys = {};
@@ -980,7 +981,9 @@ class _TabStripState extends State<TabStrip> {
       meta: keys.isMetaPressed,
       platform: defaultTargetPlatform,
     );
-    final ops = _activeOps;
+    // Asked afresh: tmux moves its panes without this strip being drawn
+    // again, and what could move last build is not what can move now.
+    final ops = _activeOps?.call();
     if (chord == null || ops == null || ops.close == null) {
       return KeyEventResult.ignored;
     }
@@ -1241,7 +1244,7 @@ class _TabStripState extends State<TabStrip> {
     for (final tab in tabs) {
       final id = _idOf(tab);
       final ops = _paneOps(id, tab: tab);
-      if (id == active) _activeOps = ops;
+      if (id == active) _activeOps = () => _paneOps(id, tab: tab);
       final name = names[id] = _nameOf(tab);
       final select = selects[id] = () => widget.onSelect(
         tab.session.id,
@@ -1298,7 +1301,7 @@ class _TabStripState extends State<TabStrip> {
     for (final tab in databases) {
       final id = _dbIdOf(tab);
       final dbOps = _paneOps(id);
-      if (id == active) _activeOps = dbOps;
+      if (id == active) _activeOps = () => _paneOps(id);
       names[id] = tab.title;
       final select = selects[id] = () => widget.onSelectDatabase?.call(tab);
       chips[id] = _TabChip(
@@ -1316,7 +1319,7 @@ class _TabStripState extends State<TabStrip> {
     if (widget.showTransfers) {
       names[_transfersId] = 'Transfers';
       final transfersOps = _paneOps(_transfersId);
-      if (_transfersId == active) _activeOps = transfersOps;
+      if (_transfersId == active) _activeOps = () => _paneOps(_transfersId);
       final menu = menus[_transfersId] = [
         ..._paneMenu(transfersOps),
         ...grouping(_transfersId),
