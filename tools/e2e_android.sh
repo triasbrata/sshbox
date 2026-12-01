@@ -3296,16 +3296,17 @@ tmux_mouse_expect() {
 
 # #385: a tmux tab's long-press menu offers Close pane and a Move in each
 # direction only with more than one pane, and they act on tmux. Three flows on
-# one running app (.maestro/pane_menu_a, _b, _c), tmux asked between them, as
+# one running app (.maestro/pane_menu_a to _d), tmux asked between them, as
 # this user's sshbox- sessions on the host.
 pane_menu() {
   local status=0
   flow pane_menu_a || status=1
-  pane_menu_expect count 2 "after Split right" || status=1
+  pane_menu_expect count "after Split right" 2 || status=1
   flow pane_menu_b || status=1
   pane_menu_expect leftmost-active "after Move pane left" || status=1
   flow pane_menu_c || status=1
-  pane_menu_expect count 1 "after Close pane" || status=1
+  pane_menu_expect count "after Close pane" 1 || status=1
+  flow pane_menu_d || status=1
   sudo -u "$SSH_USER" -H tmux list-sessions -F '#{session_name}' 2>/dev/null |
     grep '^sshbox-' |
     xargs -r -n1 sudo -u "$SSH_USER" -H tmux kill-session -t
@@ -3317,7 +3318,7 @@ pane_menu() {
 # What tmux holds: "count N" panes in sshbox- sessions, or "leftmost-active",
 # the active pane being the one with the smallest left edge.
 pane_menu_expect() {
-  local what=$1 want=$2 when=$3 panes n left active_left
+  local what=$1 when=$2 want=${3:-} panes n left active_left
   panes=$(sudo -u "$SSH_USER" -H tmux list-panes -a \
     -F '#{session_name} #{pane_id} #{pane_left} #{pane_active}' 2>/dev/null |
     grep '^sshbox-')

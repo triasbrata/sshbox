@@ -15,6 +15,8 @@
 //       onto itself does nothing; the marker shows during the drag
 //   p4  Ctrl+Shift+arrows move the focused pane and Ctrl+Shift+W closes it;
 //       with one pane the same keys reach the program
+//   p6  Ctrl+Shift+Right moves the pane focused by a click, the left one
+//   p7  Ctrl+Shift+Left and then Ctrl+Shift+Right: the pane goes back
 //   p5  a group of two plain shells: × closes that tab and the group goes;
 //       Move pane right and down from the menu; the first pane's Move left
 //       is greyed
@@ -64,6 +66,10 @@ void main() {
             await _p4(tester);
           case 'p5':
             await _p5(tester);
+          case 'p6':
+            await _p6(tester);
+          case 'p7':
+            await _p7(tester);
           default:
             fail('No phase $_phase');
         }
@@ -665,14 +671,6 @@ Future<void> _p4(WidgetTester tester) async {
   );
   _trace('p4: Ctrl+Shift+Left moved the focused pane left: ${await _panes()}');
   await tester.pump(const Duration(seconds: 1));
-  await _key('ctrl+shift+Right');
-  await _until(
-    tester,
-    () async => (await _panes()).last.id == active,
-    'the pane to move right',
-  );
-  _trace('p4: Ctrl+Shift+Right moved it back: ${await _panes()}');
-
   await tester.pump(const Duration(seconds: 1));
   await _key('ctrl+shift+w');
   await _until(
@@ -750,4 +748,63 @@ Future<void> _p5(WidgetTester tester) async {
   );
   expect(_terminals(), hasLength(1));
   _trace('p5: × closed one tab and the group went');
+}
+
+/// 6. Ctrl+Shift+Right moves the pane that has the focus by a click on it,
+/// the left one, to the right.
+Future<void> _p6(WidgetTester tester) async {
+  await _shell(tester);
+  await _splitVertically(tester);
+  final left = (await _panes()).first.id;
+  // The focus on the left pane by a real click on its terminal.
+  await _click(
+    tester,
+    tester.getCenter(find.byWidget(_terminalsInOrder(tester).first)),
+  );
+  await _until(
+    tester,
+    () async => (await _panes()).firstWhere((p) => p.active).id == left,
+    'the left pane to take the focus',
+  );
+  await _key('ctrl+shift+Right');
+  await _until(
+    tester,
+    () async => (await _panes()).last.id == left,
+    'the left pane to move right',
+  );
+  _trace(
+    'p6: Ctrl+Shift+Right moved the focused left pane right: ${await _panes()}',
+  );
+}
+
+/// 7. The two keys one after the other: a pane moved left by Ctrl+Shift+Left
+/// goes back right with Ctrl+Shift+Right.
+Future<void> _p7(WidgetTester tester) async {
+  await _shell(tester);
+  await _splitVertically(tester);
+  final active = (await _panes()).firstWhere((p) => p.active).id;
+  await _key('ctrl+shift+Left');
+  await _until(
+    tester,
+    () async => (await _panes()).first.id == active,
+    'the pane to move left',
+  );
+  await tester.pump(const Duration(seconds: 2));
+  var presses = 0;
+  while ((await _panes()).last.id != active && presses < 3) {
+    presses++;
+    await _key('ctrl+shift+Right');
+    for (var i = 0; i < 30; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await tester.pump();
+      if ((await _panes()).last.id == active) break;
+    }
+  }
+  _trace('p7: Ctrl+Shift+Right took $presses press(es): ${await _panes()}');
+  expect(
+    (await _panes()).last.id,
+    active,
+    reason: 'the pane did not move back right in $presses presses',
+  );
+  expect(presses, 1);
 }
