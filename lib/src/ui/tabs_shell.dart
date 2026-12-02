@@ -990,7 +990,7 @@ class _TabStripState extends State<TabStrip> {
     }
     _pointer = event.pointer;
     _downAt = event.position;
-    _armed = event.kind == PointerDeviceKind.mouse;
+    _armed = true;
     _armTimer?.cancel();
     if (!_armed) {
       _armTimer = Timer(kLongPressTimeout, () {
