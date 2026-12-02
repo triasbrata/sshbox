@@ -507,7 +507,7 @@ Future<void> _k4(WidgetTester tester) async {
   // TAB2 with TAB1, then TAB3 with that group.
   await _groupWith(tester, _chipPoints(tester)[1], candidates: 3, pick: 0);
   _trace('k4: after the first group: chips ${_chipPoints(tester).length}');
-  await _groupWith(tester, _chipPoints(tester)[2], candidates: 2, pick: 1);
+  await _groupWith(tester, _chipPoints(tester)[2], candidates: 2, pick: 0);
   await _until(
     tester,
     () => _terminals().length >= 3,
