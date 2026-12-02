@@ -230,9 +230,16 @@ Future<List<String?>> _order(WidgetTester tester) async {
   for (var i = 0; i < _chips(tester).length; i++) {
     // Tapped twice: the first synthetic tap after the real pointer was used
     // is not always taken, and a second tap on a tab already shown is none.
-    await tester.tapAt(_chips(tester)[i].center);
-    await tester.pump(const Duration(milliseconds: 400));
-    await tester.tapAt(_chips(tester)[i].center);
+    // By a mouse of the test's own, the device the real pointer was.
+    for (var k = 0; k < 2; k++) {
+      final g = await tester.startGesture(
+        _chips(tester)[i].center,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(const Duration(milliseconds: 60));
+      await g.up();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
     // The page of the tab tapped drawn, then its marker read: the page
     // changes a moment after the tap, so a read at once can be the page
     // that was shown before.
