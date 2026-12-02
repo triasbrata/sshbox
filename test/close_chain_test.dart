@@ -14,6 +14,7 @@ import 'package:sshbox/src/ui/db_browser_page.dart' show DbOpener;
 import 'package:sshbox/src/ui/pane_ops.dart';
 import 'package:sshbox/src/ui/settings_page.dart'
     show AskBeforeClosingSetting, SettingsPage, askBeforeClosing;
+import 'package:sshbox/src/ui/tab_order.dart' show TabPosition, tabPosition;
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/tui.dart' show TuiSwitch;
 import 'package:xterm2/xterm.dart';
@@ -138,6 +139,68 @@ void main() {
   }
 
   Finder button(String label) => find.bySemanticsLabel(label);
+
+  group('with the tabs in a side list', () {
+    setUp(() => tabPosition.value = TabPosition.left);
+    tearDown(() => tabPosition.value = TabPosition.top);
+
+    testWidgets('its ✕ asks with the setting on, Keep it keeps, Close closes', (
+      tester,
+    ) async {
+      askBeforeClosing.value = true;
+      await pump(tester, shells: 2);
+      // The tabs are one under another: a side list, not the top strip.
+      final tooltips = find.byTooltip('Close box');
+      expect(tooltips, findsNWidgets(2));
+      expect(
+        tester.getTopLeft(tooltips.first).dx,
+        tester.getTopLeft(tooltips.last).dx,
+      );
+      await tester.tap(tooltips.last);
+      await tester.pumpAndSettle();
+      expect(find.text('Close this tab?'), findsOneWidget);
+      await tester.tap(button('Keep it'));
+      await tester.pumpAndSettle();
+      expect(manager.sessions, hasLength(2));
+      await tester.tap(find.byTooltip('Close box').last);
+      await tester.pumpAndSettle();
+      await tester.tap(button('Close tab'));
+      await tester.pumpAndSettle();
+      expect(manager.sessions, hasLength(1));
+    }, variant: _linux);
+
+    testWidgets('off, the ✕ closes at once', (tester) async {
+      await pump(tester, shells: 2);
+      await tester.tap(find.byTooltip('Close box').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Close this tab?'), findsNothing);
+      expect(manager.sessions, hasLength(1));
+    }, variant: _linux);
+
+    testWidgets('the chord closes a tab, then the window, ', (tester) async {
+      await pump(tester, shells: 2);
+      await step(tester);
+      expect(manager.sessions, hasLength(1));
+      await step(tester);
+      expect(manager.sessions, isEmpty);
+      await step(tester);
+      expect(windowCloses, 1);
+    }, variant: _linux);
+
+    testWidgets('the chord asks when it is on, and Keep it keeps', (
+      tester,
+    ) async {
+      askBeforeClosing.value = true;
+      await pump(tester, shells: 2);
+      final pending = manager.closeSmallest!();
+      await tester.pumpAndSettle();
+      expect(find.text('Close this tab?'), findsOneWidget);
+      await tester.tap(button('Keep it'));
+      await tester.pumpAndSettle();
+      await pending;
+      expect(manager.sessions, hasLength(2));
+    }, variant: _linux);
+  });
 
   group('closeChord', () {
     test('Ctrl+Shift+W on Linux and Windows, never Ctrl+W', () {
