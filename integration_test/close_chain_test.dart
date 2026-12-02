@@ -426,8 +426,14 @@ String _texts() => [
     ((e.widget as Text).data ?? '').trim(),
 ].where((t) => t.isNotEmpty).join(' | ');
 
-/// The tab at [chip] grouped with the first thing the picker offers.
-Future<void> _groupWith(WidgetTester tester, Offset chip) async {
+/// The tab at [chip] grouped with one of the [candidates] the picker lists,
+/// the [pick]th of them (0 first); they are the picker's last rows.
+Future<void> _groupWith(
+  WidgetTester tester,
+  Offset chip, {
+  required int candidates,
+  required int pick,
+}) async {
   await tester.tapAt(
     chip,
     kind: PointerDeviceKind.mouse,
@@ -442,7 +448,9 @@ Future<void> _groupWith(WidgetTester tester, Offset chip) async {
   await tester.tap(_label('Group with…'));
   await tester.pump(const Duration(milliseconds: 900));
   _trace('k4: the picker says: ${_texts()}');
-  await tester.tap(_label('Local shell').last);
+  final rows = find.textContaining('Local shell').evaluate().toList();
+  final row = rows[rows.length - candidates + pick];
+  await tester.tap(find.byWidget(row.widget));
   await tester.pump(const Duration(milliseconds: 1200));
 }
 
@@ -497,9 +505,9 @@ IntegrationTestWidgetsFlutterBinding get _binding =>
 Future<void> _k4(WidgetTester tester) async {
   await _shells(tester, 4);
   // TAB2 with TAB1, then TAB3 with that group.
-  await _groupWith(tester, _chipPoints(tester)[1]);
+  await _groupWith(tester, _chipPoints(tester)[1], candidates: 3, pick: 0);
   _trace('k4: after the first group: chips ${_chipPoints(tester).length}');
-  await _groupWith(tester, _chipPoints(tester)[1]);
+  await _groupWith(tester, _chipPoints(tester)[2], candidates: 2, pick: 1);
   await _until(
     tester,
     () => _terminals().length >= 3,

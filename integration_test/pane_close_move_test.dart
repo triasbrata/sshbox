@@ -692,27 +692,19 @@ Future<void> _p4(WidgetTester tester) async {
   _run(_focused(), 'cat -v');
   await tester.pump(const Duration(milliseconds: 600));
   await _key('ctrl+shift+Left');
-  await _key('ctrl+shift+w');
-  // cat prints a line when it is ended.
+  // Ctrl+Shift+W is not sent to the program any more (#391): with one pane it
+  // closes the tab, which the close chain's own phases check.
   await _key('Return');
-  await _until(
-    tester,
-    // What the terminal makes of Ctrl+Shift+W is the letter itself: cat -v
-    // gives it back as a line of its own. (It sends nothing for Ctrl+Shift
-    // with an arrow, so the arrows are checked by nothing moving, below.)
-    () => _text(_focused()).where((l) => l.trim() == 'W').length >= 2,
-    'the program to hear Ctrl+Shift+W (typed and given back)',
-  );
   await tester.pump(const Duration(seconds: 1));
   expect(await _panes(), hasLength(1));
   expect(
     await _sessionAlive(),
     isTrue,
-    reason: 'Ctrl+Shift+W closed the only pane',
+    reason: 'Ctrl+Shift+Left closed the only pane',
   );
   expect(_tabCloses, findsOneWidget);
   _trace(
-    'p4: with one pane the keys reached the program: ${_text(_focused()).where((l) => l.contains('^')).toList()}',
+    'p4: with one pane nothing moved: ${_text(_focused()).where((l) => l.contains('^')).toList()}',
   );
   await _key('ctrl+c');
   await tester.pump(const Duration(milliseconds: 500));
@@ -979,6 +971,12 @@ Future<void> _c1(WidgetTester tester) async {
   );
   expect(_tabCloses, findsOneWidget, reason: 'the chord closed the tab');
   expect(await _sessionAlive(), isTrue);
+  // The app's own focus is on that pane too, not only tmux's.
+  expect(
+    _terminalsInOrder(tester).indexOf(_focused()),
+    1,
+    reason: 'the pane focused before does not hold the app focus',
+  );
   _trace('c1: the chord closed pane 2, pane 3 has the focus, the tab stays');
 
   // Negative: a × on a pane that is not focused.
