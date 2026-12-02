@@ -4479,6 +4479,111 @@ void main() {
       expect(chat.entries.whereType<ChatSaid>().first.text, 'Looking.');
     });
 
+    test('a transcript that appears after the first wait is still waited '
+        'for, then shown and followed (bug #400)', () async {
+      final host = _LiveHost(
+        '${utf8.encode(jsonEncode(_said('Looking.'))).length}\n'
+        '${jsonEncode(_said('Looking.'))}\n',
+      );
+      final commands = <String>[];
+      var misses = 0;
+      final chat = ClaudeChat(
+        open: (command) async {
+          commands.add(command);
+          if (command.contains(' --bg ')) {
+            return _says(printed);
+          }
+          // The host's ten-second wait ends with no transcript, twice.
+          if (command.contains('sleep 1') && misses < 2) {
+            misses++;
+            return _says('No transcript for this session on the host.\n');
+          }
+          return host.open(command);
+        },
+        cwd: '/srv/app',
+      );
+      addTearDown(chat.dispose);
+      host.listed = {
+        'pid': 7,
+        'id': '9e1f2a3b',
+        'cwd': '/srv/app',
+        'kind': 'background',
+        'sessionId': '9e1f2a3b-0000-4000-8000-000000000000',
+        'name': 'nginx look',
+        'status': 'busy',
+        'state': 'working',
+      };
+      await chat.send('why is nginx slow?');
+
+      expect(misses, 2);
+      expect(chat.watching?.id, '9e1f2a3b');
+      expect(commands.last, contains(' -f '));
+      expect(chat.entries.whereType<ChatSaid>().first.text, 'Looking.');
+      expect(
+        chat.entries.whereType<ChatNotice>().where(
+          (n) => n.text.contains('No transcript'),
+        ),
+        isEmpty,
+      );
+    });
+
+    test('a transcript that never appears is said, with a Retry that waits '
+        'again and sends nothing (bug #400)', () async {
+      final host = _LiveHost(
+        '${utf8.encode(jsonEncode(_said('Looking.'))).length}\n'
+        '${jsonEncode(_said('Looking.'))}\n',
+      );
+      final commands = <String>[];
+      var missing = true;
+      final rounds = ClaudeChat.transcriptRounds;
+      ClaudeChat.transcriptRounds = 2;
+      addTearDown(() => ClaudeChat.transcriptRounds = rounds);
+      final chat = ClaudeChat(
+        open: (command) async {
+          commands.add(command);
+          if (command.contains(' --bg ')) return _says(printed);
+          if (command.contains('sleep 1') && missing) {
+            return _says('No transcript for this session on the host.\n');
+          }
+          return host.open(command);
+        },
+        cwd: '/srv/app',
+      );
+      addTearDown(chat.dispose);
+      host.listed = {
+        'pid': 7,
+        'id': '9e1f2a3b',
+        'cwd': '/srv/app',
+        'kind': 'background',
+        'sessionId': '9e1f2a3b-0000-4000-8000-000000000000',
+        'name': 'nginx look',
+        'status': 'busy',
+        'state': 'working',
+      };
+      await chat.send('why is nginx slow?');
+
+      final notice = chat.entries.whereType<ChatNotice>().single;
+      expect(notice.text, contains('hasn\'t written anything yet'));
+      expect(notice.failed, isTrue);
+      expect(notice.retry, isNotNull);
+      expect(chat.waitingForTranscript, isTrue);
+      expect(chat.watching, isNull);
+
+      missing = false;
+      await notice.retry!();
+
+      expect(chat.waitingForTranscript, isFalse);
+      expect(chat.watching?.id, '9e1f2a3b');
+      expect(commands.last, contains(' -f '));
+      expect(commands.where((c) => c.contains(' --bg ')), hasLength(1));
+      expect(
+        chat.entries.whereType<ChatNotice>().where(
+          (n) => n.text.contains('hasn\'t written'),
+        ),
+        isEmpty,
+      );
+    });
+
     /// The session `--bg` started, as `claude agents` lists it: with [pid],
     /// or as it was first listed on a user's host, idle with none yet.
     Map<String, Object?> startedRow({int? pid}) => {

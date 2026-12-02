@@ -32,7 +32,7 @@ UNITS=(smoke connect_and_keybar
   chat_version chat_code_copy chat_scroll chat_tool_rows chat_mermaid chat_two_way
   html_tab html_site tab_close_narrow chat_session_status chat_progress
   chat_working_backstop
-  chat_images chat_attach_deliver chat_subagents chat_usage chat_compact chat_model
+  chat_images chat_start_race chat_attach_deliver chat_subagents chat_usage chat_compact chat_model
   chat_effort chat_cwd
   folder_zip chat_outbox chat_outbox_reconnect chat_fixes
   chat_edit_previous chat_ask_watched chat_slash chat_ask chat_follow_jump
@@ -2561,6 +2561,77 @@ print(" ".join(str(r["pid"]) for r in json.load(open(sys.argv[1]))
   return "$status"
 }
 
+# #400: a new chat with a picture keeps waiting for its session's transcript.
+# The stand-in writes it at once (the baseline: no extra wait), 25 s after the
+# message is typed into the session (the answer must still show, with no "No
+# transcript" notice), and never (nothing is watched after the waits, and the
+# answer is not drawn). chat_images' own step 3 is the same new chat.
+chat_start_race() {
+  app_fresh
+  local status=0 as=(sudo -u "$SSH_USER" -H) log=/home/$SSH_USER/.e2e-pics.log
+  local delay=/home/$SSH_USER/.e2e-transcript-delay
+  local transcript=/home/$SSH_USER/.claude/projects/-home-$SSH_USER/e2e0000a-0000-4000-8000-00000000000a.jsonl
+  pics_host || return 1
+  "${as[@]}" rm -f "$delay"
+  pics open -e "SESSION=E2E pictures own" || status=1
+
+  echo "::group::chat_start_race 1: the transcript at once"
+  sudo rm -f "$transcript"
+  sudo truncate -s 0 "$log"
+  pics new-quick || status=1
+  sudo grep -q '"ev": "enter"' "$log" ||
+    { echo "::error::1: no message was typed into the new session"; status=1; }
+  sudo grep -q '"ev": "delay"' "$log" &&
+    { echo "::error::1: the stand-in delayed with no delay set"; status=1; }
+  echo "::endgroup::"
+
+  echo "::group::chat_start_race 2: the transcript 25 s after the message"
+  echo 25 | "${as[@]}" tee "$delay" >/dev/null
+  sudo rm -f "$transcript"
+  sudo truncate -s 0 "$log"
+  pics new-late || status=1
+  sudo grep -q '"ev": "delay"' "$log" ||
+    { echo "::error::2: the stand-in never delayed, so the race was not run"; status=1; }
+  sudo test -s "$transcript" ||
+    { echo "::error::2: the session's transcript was never written"; status=1; }
+  echo "::endgroup::"
+
+  echo "::group::chat_start_race 3: the transcript never written, then written, then Retry"
+  echo never | "${as[@]}" tee "$delay" >/dev/null
+  sudo rm -f "$transcript"
+  sudo truncate -s 0 "$log"
+  pics new-never || status=1
+  sudo grep -q '"ev": "never"' "$log" ||
+    { echo "::error::3: the stand-in did not hold its transcript back"; status=1; }
+  sudo test -e "$transcript" &&
+    { echo "::error::3: a transcript was written"; status=1; }
+  # The session writes it now, as the real one would, and Retry finds it.
+  "${as[@]}" python3 - "$transcript" <<'PY' || status=1
+import json, sys
+path = sys.argv[1]
+with open(path, 'a') as f:
+    for e in ({'type': 'user', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': 'new one'}]}},
+              {'type': 'assistant', 'message': {'role': 'assistant', 'stop_reason': 'end_turn',
+               'content': [{'type': 'text', 'text': 'The picture is red. Echo: new one'}]}},
+              {'type': 'system', 'subtype': 'turn_duration', 'durationMs': 1000}):
+        f.write(json.dumps(e) + '\n')
+PY
+  pics new-retry || status=1
+  local bgs enters
+  bgs=$(sudo grep -c '"ev": "bg"' "$log")
+  enters=$(sudo grep -c '"ev": "enter"' "$log")
+  if [ "$bgs" = 1 ]; then echo "✅ 3: one --bg"; else echo "::error::3: $bgs --bg, not 1"; status=1; fi
+  if [ "$enters" = 1 ]; then echo "✅ 3: one send"; else echo "::error::3: $enters sends, not 1"; status=1; fi
+  echo "::endgroup::"
+
+  "${as[@]}" rm -f "$delay"
+  keep_shots 'chat-start-race-*.png'
+  sudo -u "$SSH_USER" -H tmux kill-session -t e2e-pics 2>/dev/null
+  for pid in "${pics_pids[@]}"; do sudo kill "$pid" 2>/dev/null; done
+  stand_in ''
+  return "$status"
+}
+
 # Typing into a running `claude --bg` session through `claude attach`
 # (.maestro/chat_attach_deliver.yaml), against chat_images' host and its
 # "E2E pictures live" session, whose attach is the stand-in's raw input line.
@@ -4649,6 +4720,7 @@ u_html_tab() { gate html_tab html_tab; }
 u_html_site() { report_bare html_site html_site; }
 u_tab_close_narrow() { report_bare tab_close_narrow tab_close_narrow; }
 u_chat_images() { gate chat_images chat_images; }
+u_chat_start_race() { report_bare chat_start_race chat_start_race; }
 u_chat_attach_deliver() { report_bare chat_attach_deliver chat_attach_deliver; }
 u_chat_usage() { gate chat_usage chat_usage; }
 for name in chat_session_status chat_progress chat_working_backstop \
