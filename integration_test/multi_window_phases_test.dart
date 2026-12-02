@@ -1790,6 +1790,9 @@ Future<void> _wfRun(WidgetTester tester) async {
   // 2. The negative: A the key window, y typed, B takes nothing.
   await _xdo(['windowfocus', ids[0]]);
   await _wfWait(tester);
+  // A's composer focused by a click in it, A being the key window already.
+  await _click(tester, ids[0], a, _in(_wfComposer, a).first);
+  await _wfWait(tester);
   _setComposer(a, '');
   _setComposer(b, '');
   mark = _logMark();
