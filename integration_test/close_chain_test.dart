@@ -57,6 +57,8 @@ void main() {
             await _k2(tester);
           case 'k3':
             await _k3(tester);
+          case 'k4':
+            await _k4(tester);
           default:
             fail('No phase $_phase');
         }
@@ -221,6 +223,7 @@ Future<void> _shells(WidgetTester tester, int count) async {
       'the new shell to draw its prompt',
       timeout: const Duration(seconds: 30),
     );
+    _run(_focused()!, 'echo TAB$n');
   }
   await tester.pump(const Duration(seconds: 1));
 }
@@ -403,4 +406,144 @@ Future<void> _k3(WidgetTester tester) async {
   await _until(tester, () => _onHome, 'Home');
   _trace('k3: the chord closed the last tab');
   await _endsApp(tester, 'the chord on Home, Left');
+}
+
+// ---- A group's panes.
+
+/// The tabs' chips in order along the strip, as points to tap.
+List<Offset> _chipPoints(WidgetTester tester) {
+  final points = [
+    for (final e in _closes())
+      tester.getCenter(find.byWidget(e.widget)) - const Offset(40, 0),
+  ];
+  points.sort((a, b) => a.dx.compareTo(b.dx));
+  return points;
+}
+
+/// What a dialog or menu on screen says: every Text, for a trace.
+String _texts() => [
+  for (final e in find.byType(Text).evaluate())
+    ((e.widget as Text).data ?? '').trim(),
+].where((t) => t.isNotEmpty).join(' | ');
+
+/// The tab at [chip] grouped with one of the [candidates] the picker lists,
+/// the [pick]th of them (0 first); they are the picker's last rows.
+Future<void> _groupWith(
+  WidgetTester tester,
+  Offset chip, {
+  required int candidates,
+  required int pick,
+}) async {
+  await tester.tapAt(
+    chip,
+    kind: PointerDeviceKind.mouse,
+    buttons: kSecondaryMouseButton,
+  );
+  await _until(
+    tester,
+    () => _label('Group with…').evaluate().isNotEmpty,
+    'the tab menu',
+  );
+  await tester.pump(const Duration(milliseconds: 600));
+  await tester.tap(_label('Group with…'));
+  await tester.pump(const Duration(milliseconds: 900));
+  _trace('k4: the picker says: ${_texts()}');
+  final rows = find.textContaining('Local shell').evaluate().toList();
+  final row = rows[rows.length - candidates + pick];
+  await tester.tap(find.byWidget(row.widget));
+  await tester.pump(const Duration(milliseconds: 1200));
+}
+
+/// The marker (TAB1…) the pane in front has printed.
+String? _focusedMarker() {
+  final view = _focused();
+  if (view == null) return null;
+  for (final line in _lines(view)) {
+    if (RegExp(r'^TAB\d$').hasMatch(line)) return line;
+  }
+  return null;
+}
+
+Future<void> _focusPane(WidgetTester tester, String marker) async {
+  final view = _terminals().firstWhere(
+    (t) => _lines(t).contains(marker),
+    orElse: () => fail('no pane shows $marker'),
+  );
+  await _focusWindow();
+  final at = tester.getCenter(find.byWidget(view));
+  _binding.shouldPropagateDevicePointerEvents = true;
+  try {
+    final id = (await _xdo(['search', '--onlyvisible', '--name', r'^Jeansh$']))
+        .split('\n')
+        .first;
+    final ratio = tester.view.devicePixelRatio;
+    await _xdo([
+      'mousemove',
+      '--window',
+      id,
+      '${(at.dx * ratio).round()}',
+      '${(at.dy * ratio).round()}',
+      'sleep',
+      '0.25',
+      'click',
+      '1',
+    ]);
+    await tester.pump(const Duration(milliseconds: 700));
+  } finally {
+    _binding.shouldPropagateDevicePointerEvents = false;
+  }
+  expect(_focusedMarker(), marker, reason: 'a click did not focus $marker');
+}
+
+IntegrationTestWidgetsFlutterBinding get _binding =>
+    IntegrationTestWidgetsFlutterBinding.instance;
+
+/// k4. A group of three panes (TAB1, TAB2, TAB3) and a tab outside it (TAB4):
+/// focused TAB3, TAB1, TAB2, then the outside tab shown and the group shown
+/// again, the chord closes TAB2 and TAB1, the pane focused before it, has
+/// the focus. The outside tab does not.
+Future<void> _k4(WidgetTester tester) async {
+  await _shells(tester, 4);
+  // TAB2 with TAB1, then TAB3 with that group.
+  await _groupWith(tester, _chipPoints(tester)[1], candidates: 3, pick: 0);
+  _trace('k4: after the first group: chips ${_chipPoints(tester).length}');
+  await _groupWith(tester, _chipPoints(tester)[2], candidates: 2, pick: 0);
+  await _until(
+    tester,
+    () => _terminals().length >= 3,
+    'three panes of the group on show',
+    timeout: const Duration(seconds: 10),
+  );
+  _trace(
+    'k4: ${_terminals().length} terminals; chips ${_chipPoints(tester).length}',
+  );
+
+  await _focusPane(tester, 'TAB3');
+  await _focusPane(tester, 'TAB1');
+  await _focusPane(tester, 'TAB2');
+  // The outside tab, then back to the group: its chip shows the pane last
+  // focused.
+  final outside = _chipPoints(tester).last;
+  await tester.tapAt(outside);
+  await tester.pump(const Duration(milliseconds: 900));
+  expect(_focusedMarker(), 'TAB4', reason: 'the outside tab is not shown');
+  await tester.tapAt(_chipPoints(tester).first);
+  await tester.pump(const Duration(milliseconds: 900));
+  _trace('k4: back in the group, focus ${_focusedMarker()}');
+  expect(_focusedMarker(), 'TAB2', reason: 'the group did not return to TAB2');
+
+  await _chord(tester);
+  await tester.pump(const Duration(milliseconds: 900));
+  _trace('k4: after the chord, focus ${_focusedMarker()}');
+  expect(
+    _terminals().any((t) => _lines(t).contains('TAB2')),
+    isFalse,
+    reason: 'the chord did not close the pane of TAB2',
+  );
+  expect(
+    _focusedMarker(),
+    'TAB1',
+    reason: 'the pane focused before is not in front',
+  );
+  expect(_focusedMarker(), isNot('TAB4'), reason: 'the outside tab took it');
 }
