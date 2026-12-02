@@ -48,7 +48,7 @@ on:
       only:
         description: Run every job, or one of them alone
         type: choice
-        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop]
+        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close]
         default: all
       block:
         description: One Android block to run alone after seed_host, or empty for every flow
