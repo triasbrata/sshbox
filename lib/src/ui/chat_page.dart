@@ -842,7 +842,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final shown = Visibility.of(context);
     if (isDesktop && shown && _shown != true) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && Visibility.of(context) && WindowKey.of(context)) {
+        if (mounted && Visibility.of(context)) {
           _inputFocus.requestFocus();
         }
       });
@@ -1072,7 +1072,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (_shown != true || !mounted) return false;
     // A key is the key window's: a chat in another window taking it would
     // take the focus there, and with it the window.
-    if (!WindowKey.of(context)) return false;
     if (ModalRoute.of(context)?.isCurrent == false) return false;
     // A drawer open over the chat, its own sessions or a page's around it,
     // is no route but is where the user is.

@@ -2051,7 +2051,6 @@ class _PaneViewState extends State<_PaneView> {
   void _followFocus({bool keyboard = true}) {
     if (mounted &&
         widget.focused &&
-        WindowKey.of(context) &&
         !_focusNode.hasFocus) {
       _focusNode.requestFocus();
       if (!keyboard) _focusNode.consumeKeyboardToken();
