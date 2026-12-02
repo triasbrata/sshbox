@@ -204,11 +204,15 @@ Future<List<String?>> _order(WidgetTester tester) async {
   for (var i = 0; i < _chips(tester).length; i++) {
     await tester.tapAt(_chips(tester)[i].center);
     // The tab's shell drawn and focused, its marker read.
+    // Until the page shown is another tab's than the one before (or, for
+    // the first, any), or for three seconds: a tap on the tab already shown
+    // changes nothing.
     String? marker;
-    for (var wait = 0; wait < 40 && marker == null; wait++) {
+    for (var wait = 0; wait < 30; wait++) {
       await Future<void>.delayed(const Duration(milliseconds: 100));
       await tester.pump();
       marker = _marker();
+      if (marker != null && (markers.isEmpty || marker != markers.last)) break;
     }
     markers.add(marker);
   }
@@ -307,7 +311,7 @@ Future<void> _threeShells(WidgetTester tester) async {
   for (final n in [2, 3]) {
     // The tab's menu, from a right-click, offers Duplicate session.
     await tester.tapAt(
-      _chips(tester).first.center,
+      _chips(tester).last.center,
       kind: PointerDeviceKind.mouse,
       buttons: kSecondaryMouseButton,
     );
@@ -505,6 +509,18 @@ Future<void> _s1(WidgetTester tester) async {
   _trace(
     's1: after the divider drag, kept sideWidth $kept, drawn ${_handle(tester)}',
   );
+  if ((_handle(tester).right - 320).abs() >= 6) {
+    // Said before failing: whether the app answers a drag of its handle at
+    // all, from a gesture the test makes itself.
+    await tester.drag(
+      find.byKey(const ValueKey('tab-strip-handle')),
+      const Offset(120, 0),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    _trace(
+      's1: the real drag moved nothing; a test gesture of 120 px gives ${_handle(tester).right}',
+    );
+  }
   await _until(
     tester,
     () => (_handle(tester).right - 320).abs() < 6,
