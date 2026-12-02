@@ -602,6 +602,8 @@ Future<void> _runPhase(WidgetTester tester) async {
       await _drop(tester);
     case 'last':
       await _last(tester);
+    case 'wf':
+      await _wf(tester);
     default:
       fail('No phase $_phase');
   }
@@ -1585,4 +1587,244 @@ Future<void> _drop(WidgetTester tester) async {
     isFalse,
     reason: 'the first window\'s shell got the second\'s file',
   );
+}
+
+// ---- #394: one click switches windows.
+
+/// A Claude Code stand-in whose session goes on writing: `--bg` starts a
+/// session that appends a turn to its transcript every 200 ms, `agents` lists
+/// each one working with its pid, as a real one does while it runs.
+const _wfClaude = r"""#!/bin/sh
+# Jeansh e2e stand-in for Claude Code: sessions that keep streaming (#394).
+d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+case "$1" in
+  --version) echo "2.1.300 (Claude Code)" ;;
+  --bg)
+    mkdir -p "$d/projects/jeansh-e2e" "$d/e2e-wf"
+    short=$(printf '%08x' $$)
+    sid="0e2e0000-0000-4000-8000-0000$short"
+    t="$d/projects/jeansh-e2e/$sid.jsonl"
+    for last; do :; done
+    python3 -c 'import json, sys
+print(json.dumps({"type": "user", "message": {"role": "user", "content": sys.argv[1]}}))' \
+      "$last" >"$t"
+    (
+      i=0
+      while [ $i -lt 2000 ]; do
+        i=$((i + 1))
+        printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"tick '$i'"}]}}' >>"$t"
+        sleep 0.2
+      done
+    ) </dev/null >/dev/null 2>&1 &
+    printf '%s %s %s\n' "$short" "$sid" "$!" >"$d/e2e-wf/$short"
+    echo "backgrounded · $short · e2e" ;;
+  agents)
+    out=''
+    for f in "$d"/e2e-wf/*; do
+      [ -f "$f" ] || continue
+      read -r short sid pid <"$f"
+      row=$(printf '{"id":"%s","sessionId":"%s","name":"e2e","cwd":"%s","kind":"background","state":"working","pid":%s,"startedAt":1}' "$short" "$sid" "$HOME" "$pid")
+      out="${out:+$out,}$row"
+    done
+    echo "[$out]" ;;
+esac
+""";
+
+File get _runnerLog => File(
+  '${Platform.environment['HOME']}/Library/Application Support/'
+  'dev.triasbrata.sshbox/runner.log',
+);
+
+int _logMark() => _runnerLog.existsSync() ? _runnerLog.lengthSync() : 0;
+
+String _logSince(int mark) {
+  if (!_runnerLog.existsSync()) return '';
+  final bytes = _runnerLog.readAsBytesSync();
+  return String.fromCharCodes(bytes.skip(mark));
+}
+
+final _wfComposer = find.byWidgetPredicate(
+  (w) => w is TextField && w.decoration?.prefixText == '❯ ',
+);
+
+final _wfTick = find.textContaining('tick', findRichText: true);
+
+String _composerText(int view) {
+  final found = _in(_wfComposer, view);
+  if (found.isEmpty) return '<no composer>';
+  return ((found.first.widget as TextField).controller?.text) ?? '';
+}
+
+void _setComposer(int view, String text) {
+  final found = _in(_wfComposer, view);
+  if (found.isEmpty) fail('no composer in view $view');
+  (found.first.widget as TextField).controller!.text = text;
+}
+
+/// A window with a Local shell and a chat on the streaming stand-in, the
+/// chat showing its first tick.
+Future<void> _wfChat(
+  WidgetTester tester,
+  String xid,
+  int view,
+  String name,
+) async {
+  await _click(
+    tester,
+    xid,
+    view,
+    await _first(tester, _card, view, 'the card'),
+  );
+  await _until(tester, () => _in(_tabClose, view).length == 1, '$name shell');
+  await _click(
+    tester,
+    xid,
+    view,
+    await _first(tester, find.byTooltip('Chat with Claude'), view, 'Chat'),
+  );
+  await _until(
+    tester,
+    () => _in(_wfComposer, view).isNotEmpty,
+    '$name chat composer',
+    timeout: const Duration(seconds: 40),
+  );
+  _setComposer(view, 'stream please');
+  await tester.pump(const Duration(milliseconds: 300));
+  await _click(
+    tester,
+    xid,
+    view,
+    await _first(tester, find.byTooltip('Send'), view, 'Send'),
+  );
+  await _until(
+    tester,
+    () => _in(_wfTick, view).isNotEmpty,
+    '$name chat streaming',
+    timeout: const Duration(seconds: 60),
+  );
+  _trace('wf: $name chat is streaming');
+}
+
+Future<void> _wfWait(WidgetTester tester, [int ms = 1600]) async {
+  final until = DateTime.now().add(Duration(milliseconds: ms));
+  while (DateTime.now().isBefore(until)) {
+    await tester.pump(const Duration(milliseconds: 100));
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+  }
+}
+
+/// What the runner logged of a window's key state since [mark], in order.
+List<String> _keyLines(int mark) => [
+  for (final l in _logSince(mark).split('\n'))
+    if (RegExp(r'window id \d+: (became|resigned) key').hasMatch(l)) l.trim(),
+];
+
+Future<void> _wf(WidgetTester tester) async {
+  if (!Platform.isMacOS) {
+    _trace('wf: macOS only');
+    return;
+  }
+  final home = Platform.environment['HOME']!;
+  final standIn = File('$home/.local/bin/claude');
+  if (standIn.existsSync()) fail('a claude is installed here: ${standIn.path}');
+  standIn.parent.createSync(recursive: true);
+  standIn.writeAsStringSync(_wfClaude);
+  Process.runSync('chmod', ['755', standIn.path]);
+  try {
+    await _wfRun(tester);
+  } finally {
+    standIn.deleteSync();
+    final config = Directory('$home/.claude');
+    for (final d in ['e2e-wf', 'projects/jeansh-e2e']) {
+      final dir = Directory('${config.path}/$d');
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    }
+  }
+}
+
+Future<void> _wfRun(WidgetTester tester) async {
+  var ids = await _windowsAre(tester, 1);
+  await _xdo(['windowmove', ids[0], _aX, _aY]);
+  await _xdo(['windowsize', ids[0], _aW, _aH]);
+  await _until(tester, () => _views().isNotEmpty, 'A to be drawn');
+  var a = _views().single;
+  await _wfChat(tester, ids[0], a, 'A');
+
+  await _newWindow(tester, ids[0], 2);
+  ids = await _windows();
+  final views = _views();
+  a = views[0];
+  final b = views[1];
+  await _wfChat(tester, ids[1], b, 'B');
+  final idA = _macRunnerId(ids[0]);
+  final idB = _macRunnerId(ids[1]);
+  _trace('wf: A is window $idA (view $a), B window $idB (view $b)');
+
+  // 1. A is the key window, its composer focused; one real click on B.
+  await _xdo(['windowfocus', ids[0]]);
+  await _wfWait(tester);
+  _setComposer(a, '');
+  _setComposer(b, '');
+  var mark = _logMark();
+  await _click(tester, ids[1], b, _in(_wfTick, b).last);
+  await _wfWait(tester);
+  var lines = _keyLines(mark);
+  _trace('wf: 1 after one click on B: $lines');
+  final became = lines.indexOf('window id $idB: became key');
+  expect(became, isNonNegative, reason: 'B never became key: $lines');
+  expect(
+    lines.skip(became + 1).where((l) => l == 'window id $idA: became key'),
+    isEmpty,
+    reason: 'A took the key back after the click on B: $lines',
+  );
+  await _xdo(['key', 'x']);
+  await _wfWait(tester, 800);
+  _trace('wf: 1 typed x: A "${_composerText(a)}", B "${_composerText(b)}"');
+  expect(_composerText(b), contains('x'), reason: 'x did not land in B');
+  expect(_composerText(a), isEmpty, reason: 'x landed in A');
+
+  // 2. The negative: A the key window, y typed, B takes nothing.
+  await _xdo(['windowfocus', ids[0]]);
+  await _wfWait(tester);
+  _setComposer(a, '');
+  _setComposer(b, '');
+  mark = _logMark();
+  await _xdo(['key', 'y']);
+  await _wfWait(tester);
+  lines = _keyLines(mark);
+  _trace(
+    'wf: 2 typed y in A: A "${_composerText(a)}", B "${_composerText(b)}", '
+    '$lines',
+  );
+  expect(_composerText(a), contains('y'), reason: 'y did not land in A');
+  expect(_composerText(b), isEmpty, reason: 'y landed in B');
+  expect(
+    lines.where((l) => l == 'window id $idB: became key'),
+    isEmpty,
+    reason: 'B became key with A the key window: $lines',
+  );
+
+  // 3. The mirror: B the key window, one click on A.
+  await _xdo(['windowfocus', ids[1]]);
+  await _wfWait(tester);
+  _setComposer(a, '');
+  _setComposer(b, '');
+  mark = _logMark();
+  await _click(tester, ids[0], a, _in(_wfTick, a).last);
+  await _wfWait(tester);
+  lines = _keyLines(mark);
+  _trace('wf: 3 after one click on A: $lines');
+  final became3 = lines.indexOf('window id $idA: became key');
+  expect(became3, isNonNegative, reason: 'A never became key: $lines');
+  expect(
+    lines.skip(became3 + 1).where((l) => l == 'window id $idB: became key'),
+    isEmpty,
+    reason: 'B took the key back after the click on A: $lines',
+  );
+  await _xdo(['key', 'z']);
+  await _wfWait(tester, 800);
+  _trace('wf: 3 typed z: A "${_composerText(a)}", B "${_composerText(b)}"');
+  expect(_composerText(a), contains('z'), reason: 'z did not land in A');
+  expect(_composerText(b), isEmpty, reason: 'z landed in B');
+  _trace('wf: held');
 }
