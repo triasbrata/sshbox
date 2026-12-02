@@ -1674,6 +1674,16 @@ Future<void> _mcChain(WidgetTester tester, String chord) async {
   _trace('mc: tabs $before');
   await _mcFocus(xid);
   await _xdo(['key', chord]);
+  await tester.pump(const Duration(seconds: 3));
+  final heard = appLog.current
+      .split('\n')
+      .where((l) => l.contains('action') || l.contains('close'))
+      .toList();
+  _trace(
+    'mc: after $chord the app log says: '
+    '${heard.skip(heard.length > 6 ? heard.length - 6 : 0).join(' | ')}; '
+    'tabs ${_mcTabs(a)}, windows ${await _windows()}',
+  );
   await _until(
     tester,
     () => _in(_tabClose, a).length == 1,
