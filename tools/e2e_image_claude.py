@@ -285,26 +285,42 @@ def tui(args):
                         log('never')
                         buf, images, pending = '', [], []
                         continue
-                    if late:
-                        log('delay', s=late)
-                        time.sleep(late)
-                    record(path, {
-                        'type': 'user', 'imagePasteIds': [n for n, _ in images],
-                        'message': {'role': 'user', 'content': [
-                            {'type': 'text', 'text': text},
-                            *({'type': 'image', 'source': {
-                                'type': 'base64', 'media_type': 'image/png',
-                                'data': base64.b64encode(b).decode()}} for b in blobs)]}})
                     said = answer(text, blobs)
-                    # The turn ends as the CLI ends one: end_turn on its last
-                    # message, then turn_duration. Without them chat stays at
-                    # "Working…", ticking each second, for the rest of the run.
-                    record(path, {'type': 'assistant', 'message': {
-                        'role': 'assistant', 'stop_reason': 'end_turn',
-                        'content': [{'type': 'text', 'text': said}]}})
-                    record(path, {'type': 'system', 'subtype': 'turn_duration',
-                                  'durationMs': 1000})
-                    listed(sid, state='done')
+
+                    def finish(text=text, blobs=blobs, said=said):
+                        record(path, {
+                            'type': 'user', 'imagePasteIds': [n for n, _ in images],
+                            'message': {'role': 'user', 'content': [
+                                {'type': 'text', 'text': text},
+                                *({'type': 'image', 'source': {
+                                    'type': 'base64', 'media_type': 'image/png',
+                                    'data': base64.b64encode(b).decode()}} for b in blobs)]}})
+                        # The turn ends as the CLI ends one: end_turn on its last
+                        # message, then turn_duration. Without them chat stays at
+                        # "Working…", ticking each second, for the rest of the run.
+                        record(path, {'type': 'assistant', 'message': {
+                            'role': 'assistant', 'stop_reason': 'end_turn',
+                            'content': [{'type': 'text', 'text': said}]}})
+                        record(path, {'type': 'system', 'subtype': 'turn_duration',
+                                      'durationMs': 1000})
+                        listed(sid, state='done')
+
+                    if late:
+                        # #400: the session is slow to write its transcript, and
+                        # it is not this input line that writes it: chat closes
+                        # the attach once the message is in, as it does a real
+                        # one, which carries on.
+                        log('delay', s=late)
+                        if os.fork() == 0:
+                            os.setsid()
+                            null = os.open(os.devnull, os.O_RDWR)
+                            for fd in (0, 1, 2):
+                                os.dup2(null, fd)
+                            time.sleep(late)
+                            finish()
+                            os._exit(0)
+                    else:
+                        finish()
                     write('\r\n' + said + '\r\n')
                     buf, images, pending = '', [], []
                 elif ch in '\x7f\x08':
