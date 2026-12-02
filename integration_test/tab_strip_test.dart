@@ -239,6 +239,10 @@ Future<List<String?>> _order(WidgetTester tester) async {
       await tester.pump();
       marker = _marker();
     }
+    _trace(
+      'order: tapped chip $i at ${_chips(tester)[i]}: marker $marker, '
+      '${_terminals().length} terminal(s) on show',
+    );
     markers.add(marker);
   }
   return markers;
@@ -297,6 +301,7 @@ Future<void> _drag(
   Offset from,
   Offset to, {
   int steps = 14,
+  Future<void> Function()? held,
 }) async {
   _binding.shouldPropagateDevicePointerEvents = true;
   try {
@@ -313,6 +318,7 @@ Future<void> _drag(
     }
     await Future<void>.delayed(const Duration(milliseconds: 200));
     await tester.pump(const Duration(milliseconds: 300));
+    if (held != null) await held();
     await _xdo(['mouseup', '1']);
     await tester.pump(const Duration(milliseconds: 600));
   } finally {
@@ -533,7 +539,14 @@ Future<void> _s1(WidgetTester tester) async {
 
   // The divider dragged 120 px wider.
   final handle = _handle(tester);
-  await _drag(tester, handle.center, handle.center + const Offset(120, 0));
+  await _drag(
+    tester,
+    handle.center,
+    handle.center + const Offset(120, 0),
+    held: () async => _trace(
+      's1: with the button still down the list is ${_handle(tester).right} wide',
+    ),
+  );
   await tester.pump(const Duration(seconds: 2));
   // Whether the real mouse did it: the rest runs either way, from a gesture
   // of the test's own where it did not, and the phase says so at its end.
