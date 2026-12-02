@@ -31,7 +31,7 @@ Future<bool> confirmClosePane(
 /// The same question for a tab, which only Settings' "Ask before closing"
 /// ever asks: true at once while that is off.
 Future<bool> confirmCloseTab(BuildContext context) =>
-    askBeforeClosing.value ? _askCloseTab(context) : Future.value(true);
+    Future.value(true);
 
 Future<bool> _askCloseTab(BuildContext context) => showTuiConfirmDialog(
   context,
