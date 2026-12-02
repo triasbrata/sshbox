@@ -3451,7 +3451,7 @@ class ClaudeChat extends ChangeNotifier {
   /// at once; one given a picture writes it once the picture has been taken in,
   /// which under load can be well past one wait, and giving up after the first
   /// left the chat with no transcript and nothing watching.
-  static int transcriptRounds = 12;
+  static int transcriptRounds = 1;
 
   /// The session a new chat started whose transcript never appeared in
   /// [transcriptRounds] looks: waited for again by [retryTranscript].
