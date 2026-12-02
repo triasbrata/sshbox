@@ -32,6 +32,8 @@ class HostsPage extends StatefulWidget {
     required this.onOpenHost,
     this.onOpenLocal,
     this.onOpenWsl,
+    this.onResumeLocal,
+    this.onResumeWsl,
     this.findWslDistros = wslDistros,
   });
 
@@ -51,6 +53,12 @@ class HostsPage extends StatefulWidget {
   /// Opens a shell in one of [findWslDistros]'s distros, each of which gets a
   /// card beside the local shell's. Only the Windows build hands one over.
   final Future<void> Function(String distro)? onOpenWsl;
+
+  /// Resume session… on this machine's own shell, and on a WSL distro's: the
+  /// tmux sessions already running there, one picked and joined in a tab with
+  /// no new session made first. Null leaves the item off.
+  final Future<void> Function()? onResumeLocal;
+  final Future<void> Function(String distro)? onResumeWsl;
 
   /// The WSL distros to draw cards for: [wslDistros], which finds none
   /// anywhere but Windows, unless a test brings its own.
@@ -341,9 +349,9 @@ class _HostsPageState extends State<HostsPage> {
         onDuplicate: () => _duplicate(host),
         onDelete: () => _confirmDelete(host),
         onCloseSessions: () => widget.sessions.closeHost(host.id),
-        // The way back to a session left running with Detach, with nothing
-        // of the host open: a tap would make a new session first, only to
-        // be closed again.
+        // The way back to a session left running with Detach, or started at a
+        // terminal, with nothing of the host open: a tap would make a new
+        // session first, only to be closed again.
         onAttach: host.useTmux
             ? () => openInSheet(
                 context,
@@ -372,6 +380,7 @@ class _HostsPageState extends State<HostsPage> {
         HomeRow.local(
           sessions: widget.sessions.sessionsFor(localHostId),
           onOpen: () => widget.onOpenLocal!(),
+          onResume: widget.onResumeLocal,
         ),
         for (final distro in _wsl)
           HomeRow.local(
@@ -379,6 +388,9 @@ class _HostsPageState extends State<HostsPage> {
             idle: 'A WSL shell',
             sessions: widget.sessions.sessionsFor(wslHost(distro).id),
             onOpen: () => widget.onOpenWsl!(distro),
+            onResume: widget.onResumeWsl == null
+                ? null
+                : () => widget.onResumeWsl!(distro),
           ),
       ],
     ];
@@ -589,7 +601,8 @@ class _AddButtonState extends State<_AddButton> {
                 ),
               ),
           TuiButton(
-            label: 'Add', logName: 'Add',
+            label: 'Add',
+            logName: 'Add',
             prefix: _open ? '×' : '+',
             onPressed: () => setState(() => _open = !_open),
           ),
@@ -659,7 +672,7 @@ class HomeRow extends StatelessWidget {
                 : 'Close $sessionCount sessions',
             onCloseSessions,
           ),
-        if (onAttach != null) ('Attach to a tmux session…', onAttach),
+        if (onAttach != null) ('Resume session…', onAttach),
         ('Edit', onEdit),
         ('Duplicate', onDuplicate),
         ('Delete', onDelete),
@@ -692,6 +705,7 @@ class HomeRow extends StatelessWidget {
     required VoidCallback onOpen,
     String title = 'Local shell',
     String idle = 'A shell on this machine',
+    VoidCallback? onResume,
   }) => HomeRow._(
     title: title,
     endpoint: idle,
@@ -699,6 +713,7 @@ class HomeRow extends StatelessWidget {
     live: sessions.isNotEmpty,
     verb: 'open',
     onOpen: onOpen,
+    menu: [if (onResume != null) ('Resume session…', onResume)],
   );
 
   final String title;
