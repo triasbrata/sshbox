@@ -753,7 +753,7 @@ class _TabsShellState extends State<TabsShell> {
             builder: (context, box) {
               // A phone-width window keeps the tabs on top.
               final side =
-                  position == TabPosition.top ||
+                  true ||
                       box.maxWidth < TabPositionSetting.narrowBelow
                   ? null
                   : position;
