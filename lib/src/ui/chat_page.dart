@@ -1962,6 +1962,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           ? 'Message “${watching.name}”…'
                           : composing
                           ? 'Start a new chat…'
+                          : chat.waitingForTranscript
+                          ? 'Waiting for the session to write anything…'
                           : chat.ready
                           ? 'Ask Claude…'
                           : connected
@@ -3586,14 +3588,24 @@ class _Notice extends StatelessWidget {
     final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
-      child: SelectableText(
-        notice.text,
-        textAlign: TextAlign.center,
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: notice.failed
-              ? theme.colorScheme.error
-              : theme.colorScheme.onSurfaceVariant,
-        ),
+      child: Column(
+        children: [
+          SelectableText(
+            notice.text,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: notice.failed
+                  ? theme.colorScheme.error
+                  : theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          if (notice.retry != null)
+            TuiButton(
+              label: 'Retry',
+              variant: TuiButtonVariant.ghost,
+              onPressed: () => unawaited(notice.retry!()),
+            ),
+        ],
       ),
     );
   }
