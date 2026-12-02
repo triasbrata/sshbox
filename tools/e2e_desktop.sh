@@ -523,7 +523,7 @@ if [ "$target" = close-phases ]; then
   data=$(mktemp -d)
   home=
   set +e
-  for phase in ${E2E_CLOSE_PHASES:-k1 k2 k3}; do
+  for phase in ${E2E_CLOSE_PHASES:-k1 k2 k3 k4}; do
     echo "experiment: close phase: $phase"
     rm -rf "$home"; home=$(mktemp -d)
     rm -f "$data/close-$phase.result"
