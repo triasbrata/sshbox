@@ -983,7 +983,12 @@ class _TabStripState extends State<TabStrip> {
   // tab's menu, which then opens when the finger lifts without having moved.
 
   void _slotDown(Object slot, PointerDownEvent event) {
-    if (widget.onReorder == null || _pointer != null) return;
+    if (widget.onReorder == null) return;
+    // Whatever an earlier press left behind is dropped: a lost release must
+    // not leave the next press ignored.
+    _armTimer?.cancel();
+    _dragging = null;
+    _dropAt = null;
     if (event.kind == PointerDeviceKind.mouse &&
         event.buttons != kPrimaryMouseButton) {
       return;
@@ -2264,33 +2269,53 @@ class _SideStrip extends StatefulWidget {
 
 class _SideStripState extends State<_SideStrip> {
   double? _dragging;
+  double? _from;
+  double _startWidth = 200;
+
+  void _end() {
+    final w = _dragging;
+    final held = _from != null;
+    _from = null;
+    if (!held) return;
+    setState(() => _dragging = null);
+    if (w != null && w != widget.width) widget.onResized(w);
+  }
 
   static double _clamp(double w) => w.clamp(56.0, 480.0);
 
   @override
   Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
     final width = _clamp(_dragging ?? widget.width);
+    // Raw pointer events rather than a drag recogniser: the width follows the
+    // pointer's distance from where it went down, so a mouse that jumps in a
+    // single step (as a driven one does) still moves it, and no slop or
+    // arena decides whether the drag starts. Wider than the hairline it
+    // stands for, so a real cursor finds it.
     final handle = MouseRegion(
       cursor: SystemMouseCursors.resizeColumn,
-      child: GestureDetector(
+      child: Listener(
         key: const ValueKey('tab-strip-handle'),
-        behavior: HitTestBehavior.translucent,
-        onHorizontalDragUpdate: (d) => setState(
-          () => _dragging = _clamp(
-            (_dragging ?? widget.width) +
-                (widget.right ? -d.delta.dx : d.delta.dx),
-          ),
-        ),
-        onHorizontalDragEnd: (_) {
-          final w = _dragging;
-          setState(() => _dragging = null);
-          if (w != null) widget.onResized(w);
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (e) {
+          if (e.kind == PointerDeviceKind.mouse &&
+              e.buttons != kPrimaryMouseButton) {
+            return;
+          }
+          _from = e.position.dx;
+          _startWidth = widget.width;
+          setState(() => _dragging = _clamp(_startWidth));
         },
-        child: SizedBox(
-          width: 6,
-          child: ColoredBox(color: p.border.withValues(alpha: 0)),
-        ),
+        onPointerMove: (e) {
+          final from = _from;
+          if (from == null) return;
+          final dx = e.position.dx - from;
+          setState(
+            () => _dragging = _clamp(_startWidth + (widget.right ? -dx : dx)),
+          );
+        },
+        onPointerUp: (_) => _end(),
+        onPointerCancel: (_) => _end(),
+        child: const SizedBox(width: 12),
       ),
     );
     return SizedBox(
