@@ -311,6 +311,11 @@ class LiveSession extends ChangeNotifier {
   bool _tmuxNone = false;
   bool get tmuxNone => _tmuxNone;
 
+  /// Resume made this tab's host use tmux for this tab alone, the saved host
+  /// having it off: saved with the tab, so it comes back attached to the same
+  /// session after a restart rather than as a plain shell.
+  bool tmuxForced = false;
+
   /// True once, for a tab brought back from an earlier run that has not
   /// connected since: what makes it connect the first time it shows.
   bool takeAutoConnect() {
@@ -2271,6 +2276,7 @@ class SessionManager extends ChangeNotifier {
           {
             'hostId': session.host.id,
             'tmux': session.tmuxName,
+            if (session.tmuxForced) 'tmuxForced': true,
             // Whether the chat tab was on the strip, never what was said in
             // it: the conversation lives in the Claude the host ran, and that
             // went when the app did.
@@ -2335,9 +2341,13 @@ class SessionManager extends ChangeNotifier {
         if (tab is! Map<String, dynamic>) continue;
         final id = tab['hostId'];
         final local = id is String ? localShell?.call(id) : null;
-        final host =
+        final saved =
             local?.host ?? hosts.where((host) => host.id == id).firstOrNull;
-        if (host == null) continue;
+        if (saved == null) continue;
+        // A tab Resume opened on a host with tmux off comes back on tmux, the
+        // host itself staying as saved.
+        final forced = tab['tmuxForced'] == true && !saved.useTmux;
+        final host = forced ? saved.copyWith(useTmux: true) : saved;
         final tmux = tab['tmux'];
         final session = create(
           host,
@@ -2350,6 +2360,7 @@ class SessionManager extends ChangeNotifier {
               : null,
           restored: true,
         );
+        session.tmuxForced = forced;
         session._chatOpen = tab['chat'] == true;
         session._gitOpen = tab['git'] == true;
         session._restoredFiles.addAll(

@@ -377,6 +377,63 @@ void main() {
     expect(again.opened.single, _startsSession(gone.tmuxName));
   });
 
+  test('a tab Resume opened on a host with tmux off is saved with its tmux '
+      'flag, and comes back attached to the same session, the host unchanged',
+      () async {
+    // Resume on a tmux-off host: the tab alone uses tmux.
+    final first = SessionManager();
+    await first.restoreTabs(hosts: [_plain], databases: const []);
+    final resumed = first.create(
+      _plain.copyWith(useTmux: true),
+      transport: (_, _) => _Host(),
+      tmuxName: 'work',
+    )..tmuxForced = true;
+    first.add(resumed);
+    final plain = first.open(_plain);
+    await pumpEventQueue();
+    final saved = ((await _saved())! as Map)['sessions'] as List;
+    expect(saved.first, containsPair('tmuxForced', true));
+    expect(saved.first, containsPair('tmux', 'work'));
+    // A plain tab on the same host saves no such flag.
+    expect(
+      saved.where((tab) => (tab as Map)['tmux'] == plain.tmuxName).single,
+      isNot(contains('tmuxForced')),
+    );
+
+    // The next start: the same session joined, nothing made, host as saved.
+    final host = _Host();
+    final second = SessionManager();
+    await second.restoreTabs(
+      hosts: [_plain],
+      databases: const [],
+      transport: (_, _) => host,
+    );
+    final back = second.sessions.firstWhere((s) => s.tmuxName == 'work');
+    expect(_plain.useTmux, isFalse);
+    expect(back.host.useTmux, isTrue);
+    await back.connect(secrets: InMemorySecretStore());
+    expect(
+      host.opened.single,
+      allOf(
+        contains('attach-session -t "=\$n"'),
+        isNot(contains('new-session')),
+        endsWith("sh 'work'"),
+      ),
+    );
+  });
+
+  test('a saved tab without the flag behaves as before on a tmux-off host',
+      () async {
+    _saveBefore({
+      'sessions': [
+        {'hostId': 'plain', 'tmux': 'work'},
+      ],
+    });
+    final manager = SessionManager();
+    await manager.restoreTabs(hosts: [_plain], databases: const []);
+    expect(manager.sessions.single.host.useTmux, isFalse);
+  });
+
   test('the app going away leaves the saved tabs as they were', () async {
     final manager = SessionManager();
     await manager.restoreTabs(hosts: [_box], databases: const []);
