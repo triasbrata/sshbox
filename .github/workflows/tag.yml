@@ -172,8 +172,15 @@ jobs:
 
   # The promotion the diagram asks for: the same commit, tagged as the
   # release it turned out to be. Only reached when e2e passed.
+  #
+  # On the gate's own verdict (e2e.yml's `run` job, through its `gate` output),
+  # not on the called workflow's result: that is failure or cancelled when any
+  # job in it ends badly, report-only ones included, and a report-only macOS
+  # job whose runner GitHub never acquired ("The job was not acquired by Runner
+  # of type hosted", run 46966210364) blocked a release no gate had failed.
   promote:
     needs: [next, e2e]
+    if: ${{ always() && needs.next.result == 'success' && needs.e2e.outputs.gate == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -230,7 +237,9 @@ jobs:
   # something to notice.
   issue:
     needs: [next, e2e]
-    if: always() && needs.e2e.result == 'failure'
+    # The gate's failure, not any job's: a report-only job ending badly is not
+    # an issue to pick up. An empty verdict (the run was cancelled) opens none.
+    if: always() && needs.e2e.outputs.gate == 'failure'
     runs-on: ubuntu-latest
     permissions:
       issues: write
