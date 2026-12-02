@@ -2596,7 +2596,7 @@ chat_start_race() {
     { echo "::error::2: the session's transcript was never written"; status=1; }
   echo "::endgroup::"
 
-  echo "::group::chat_start_race 3: the transcript never written"
+  echo "::group::chat_start_race 3: the transcript never written, then written, then Retry"
   echo never | "${as[@]}" tee "$delay" >/dev/null
   sudo rm -f "$transcript"
   sudo truncate -s 0 "$log"
@@ -2605,6 +2605,23 @@ chat_start_race() {
     { echo "::error::3: the stand-in did not hold its transcript back"; status=1; }
   sudo test -e "$transcript" &&
     { echo "::error::3: a transcript was written"; status=1; }
+  # The session writes it now, as the real one would, and Retry finds it.
+  "${as[@]}" python3 - "$transcript" <<'PY' || status=1
+import json, sys
+path = sys.argv[1]
+with open(path, 'a') as f:
+    for e in ({'type': 'user', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': 'new one'}]}},
+              {'type': 'assistant', 'message': {'role': 'assistant', 'stop_reason': 'end_turn',
+               'content': [{'type': 'text', 'text': 'The picture is red. Echo: new one'}]}},
+              {'type': 'system', 'subtype': 'turn_duration', 'durationMs': 1000}):
+        f.write(json.dumps(e) + '\n')
+PY
+  pics new-retry || status=1
+  local bgs enters
+  bgs=$(sudo grep -c '"ev": "bg"' "$log")
+  enters=$(sudo grep -c '"ev": "enter"' "$log")
+  if [ "$bgs" = 1 ]; then echo "✅ 3: one --bg"; else echo "::error::3: $bgs --bg, not 1"; status=1; fi
+  if [ "$enters" = 1 ]; then echo "✅ 3: one send"; else echo "::error::3: $enters sends, not 1"; status=1; fi
   echo "::endgroup::"
 
   "${as[@]}" rm -f "$delay"

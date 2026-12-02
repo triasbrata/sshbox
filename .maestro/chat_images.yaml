@@ -263,15 +263,30 @@ env:
           timeout: 10000
       - inputText: "new one"
       - tapOn: "Send"
-      # The wait that gives up is twelve looks of ten seconds: this lets it
-      # (it is optional, and never found), then looks at what is on screen.
+      # The wait that gives up is twelve looks of ten seconds: then the chat
+      # says so, offers Retry, and its box says what it waits for.
       - extendedWaitUntil:
-          visible: "(?s).*The picture is red. Echo: .*new one.*"
-          timeout: 140000
-          optional: true
+          visible: "(?s).*Claude started on the host, but its session hasn.t written anything yet.*"
+          timeout: 170000
+      - assertVisible: "Retry"
+      - assertVisible: "Waiting for the session to write anything…"
+      - assertNotVisible: "Starting Claude…"
       - assertNotVisible: "(?s).*The picture is red. Echo: .*new one.*"
       - assertNotVisible: "Watching .* live."
       - takeScreenshot: chat-start-race-never
+- runFlow:
+    when:
+      true: ${STEP == 'new-retry'}
+    commands:
+      # The host has written the transcript since: Retry waits again and
+      # finds it, and the session is watched.
+      - tapOn: "Retry"
+      - extendedWaitUntil:
+          visible: "(?s).*The picture is red. Echo: .*new one.*"
+          timeout: 60000
+      - assertVisible: "Watching .* live."
+      - assertNotVisible: "(?s).*hasn.t written anything yet.*"
+      - takeScreenshot: chat-start-race-retried
 
 # refuse: step 6, a file the + button's picker offers that Claude cannot read.
 # Android's picker for pictures offers pictures alone, so a .txt never shows
