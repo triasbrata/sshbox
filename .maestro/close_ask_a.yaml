@@ -1,0 +1,23 @@
+# #391, the switch: Settings' Ask before closing, tapped once from the host
+# list. tools/e2e_android.sh reads what the app saved of it (shared_prefs)
+# after this flow and after close_ask_b.
+appId: cloud.brata.terminal
+env:
+  HOST_LABEL: "WSL via"
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 15000
+- tapOn: "Settings"
+- scrollUntilVisible:
+    element:
+      text: "Ask before closing"
+    direction: DOWN
+    timeout: 30000
+- takeScreenshot: close-ask-before
+- tapOn: "Ask before closing"
+- takeScreenshot: close-ask-after
+- back

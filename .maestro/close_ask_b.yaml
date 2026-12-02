@@ -1,0 +1,19 @@
+# #391, the switch, tapped again: back off.
+appId: cloud.brata.terminal
+env:
+  HOST_LABEL: "WSL via"
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 15000
+- tapOn: "Settings"
+- scrollUntilVisible:
+    element:
+      text: "Ask before closing"
+    direction: DOWN
+    timeout: 30000
+- tapOn: "Ask before closing"
+- back
