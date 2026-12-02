@@ -191,6 +191,32 @@ List<Rect> _chips(WidgetTester tester) {
   return rects;
 }
 
+/// The words in each tab's chip.
+List<List<String>> _chipTexts(WidgetTester tester) {
+  final closes = find.byWidgetPredicate(
+    (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
+  );
+  return [
+    for (final close in closes.evaluate())
+      [
+        '${(close.widget as Tooltip).message}',
+        for (final e
+            in find
+                .descendant(
+                  of: find
+                      .ancestor(
+                        of: find.byWidget(close.widget),
+                        matching: find.byType(InkWell),
+                      )
+                      .last,
+                  matching: find.byType(Text),
+                )
+                .evaluate())
+          ((e.widget as Text).data ?? '').trim(),
+      ],
+  ];
+}
+
 bool _isVertical(WidgetTester tester) {
   final r = _chips(tester);
   return r.length > 1 && (r[0].left - r[1].left).abs() < 2;
@@ -365,6 +391,12 @@ Future<void> _r1(WidgetTester tester) async {
     isFalse,
     reason: 'the default strip is not on top',
   );
+  // What each chip says, and what each shell on screen holds, before any
+  // tap says which is which.
+  _trace(
+    'r1: chips say ${_chipTexts(tester)}; terminals hold '
+    '${[for (final t in _terminals()) _lines(t).where((l) => l.startsWith('TAB')).toList()]}',
+  );
   expect(await _order(tester), ['TAB1', 'TAB2', 'TAB3']);
   _trace('r1: three tabs, in the order they were opened');
 
@@ -509,6 +541,18 @@ Future<void> _s1(WidgetTester tester) async {
   _trace(
     's1: after the divider drag, kept sideWidth $kept, drawn ${_handle(tester)}',
   );
+  if ((_handle(tester).right - 320).abs() >= 6) {
+    // The same real drag from other places on the handle.
+    for (final from in [
+      Offset(_handle(tester).left + 1, 130),
+      Offset(_handle(tester).left + 1, _handle(tester).center.dy),
+    ]) {
+      await _drag(tester, from, from + const Offset(120, 0));
+      await tester.pump(const Duration(seconds: 1));
+      _trace('s1: a real drag from $from gives ${_handle(tester).right}');
+      if ((_handle(tester).right - 320).abs() < 6) break;
+    }
+  }
   if ((_handle(tester).right - 320).abs() >= 6) {
     // Said before failing: whether the app answers a drag of its handle at
     // all, from a gesture the test makes itself.
