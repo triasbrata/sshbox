@@ -228,6 +228,10 @@ bool _isVertical(WidgetTester tester) {
 Future<List<String?>> _order(WidgetTester tester) async {
   final markers = <String?>[];
   for (var i = 0; i < _chips(tester).length; i++) {
+    // Tapped twice: the first synthetic tap after the real pointer was used
+    // is not always taken, and a second tap on a tab already shown is none.
+    await tester.tapAt(_chips(tester)[i].center);
+    await tester.pump(const Duration(milliseconds: 400));
     await tester.tapAt(_chips(tester)[i].center);
     // The page of the tab tapped drawn, then its marker read: the page
     // changes a moment after the tap, so a read at once can be the page
