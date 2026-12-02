@@ -333,6 +333,9 @@ Future<void> _drag(
     if (held != null) await held();
     await _xdo(['mouseup', '1']);
     await tester.pump(const Duration(milliseconds: 600));
+    // The real pointer parked away from what the test taps next.
+    await _xdo(['mousemove', '--window', id, '600', '500']);
+    await tester.pump(const Duration(milliseconds: 300));
   } finally {
     _binding.shouldPropagateDevicePointerEvents = false;
   }
