@@ -3364,6 +3364,8 @@ class ClaudeChat extends ChangeNotifier {
     _sessionCwd = agent.cwd.isEmpty ? null : agent.cwd;
     final pid = agent.pid;
     final held = pid == null && (running || agent.liveWithoutPid);
+    if (waitForTranscript) await _awaitTranscript(agent.sessionId);
+    if (_disposed || _pickedFrom != agent.sessionId) return;
     final read = await _loadHistory(
       agent.sessionId,
       keepRunning: pid != null,
@@ -3420,6 +3422,38 @@ class ClaudeChat extends ChangeNotifier {
     _say(ChatNotice('Continuing “${agent.name}”.'));
     await start();
     unawaited(restoreOutbox());
+  }
+
+  /// How many times, ten seconds each, a session this chat has just started
+  /// is waited for to write its transcript. A session with a prompt writes it
+  /// at once; one given a picture writes it once the picture has been taken in,
+  /// which under load can be well past one wait, and giving up after the first
+  /// left the chat with no transcript and nothing watching.
+  static int transcriptRounds = 12;
+
+  /// Waits, without drawing anything, for [sessionId]'s transcript to exist,
+  /// for up to [transcriptRounds] looks of the host's own ten-second wait. It
+  /// stops at once when the tab closes or another session is picked.
+  Future<void> _awaitTranscript(String sessionId) async {
+    if (!_sessionIdShape.hasMatch(sessionId)) return;
+    for (var round = 0; round < transcriptRounds; round++) {
+      if (_disposed || _pickedFrom != sessionId) return;
+      try {
+        final bytes = await _readAll(
+          historyCommand(sessionId, wait: true),
+          const Duration(seconds: 40),
+        );
+        final first = bytes.indexOf(10);
+        if (first > 0 &&
+            int.tryParse(latin1.decode(bytes.sublist(0, first)).trim()) !=
+                null) {
+          return;
+        }
+      } catch (_) {
+        // Said by the history read that follows, if it still cannot.
+        return;
+      }
+    }
   }
 
   /// Leaves whatever this chat shows for a new conversation, which the next
