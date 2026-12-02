@@ -1407,14 +1407,46 @@ Future<void> _t4(WidgetTester tester) async {
     _trace('t4: Ctrl+W closed nothing and asked nothing');
   }
 
-  // Asked again (on a Mac by ⌘W), and Close window closes B alone.
-  await closeB(key: true);
+  // On a Mac, ⌘W closes the smallest thing (#391): B's shell tab, not B, and
+  // asks nothing while Ask before closing is off. A new shell in B then
+  // gives the window's own close something to ask about.
+  if (Platform.isMacOS) {
+    await _xdo(['windowfocus', ids[1]]);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await _xdo(['key', 'cmd+w']);
+    await _until(
+      tester,
+      () => _in(_tabClose, b).isEmpty,
+      '⌘W to close B\'s shell tab',
+    );
+    await tester.pump(const Duration(seconds: 2));
+    expect(await _windows(), hasLength(2), reason: '⌘W closed the window');
+    expect(_in(find.byType(TuiDialog), b), isEmpty, reason: '⌘W asked');
+    _trace('t4: ⌘W closed the shell tab and not the window');
+    await _click(
+      tester,
+      ids[1],
+      b,
+      await _first(tester, _card, b, 'B\'s card'),
+    );
+    await _until(tester, () => _in(_tabClose, b).length == 1, 'a tab in B');
+    await _until(
+      tester,
+      () =>
+          _in(find.byType(TerminalView), b).isNotEmpty &&
+          _drew(_in(find.byType(TerminalView), b).first.widget as TerminalView),
+      'the new shell in B to draw its prompt',
+    );
+    await tester.pump(const Duration(seconds: 1));
+  }
+
+  // Asked again, by the window's own close, and Close window closes B alone.
+  await closeB();
   await _until(
     tester,
     () => _in(find.byType(TuiDialog), b).isNotEmpty,
     'the question again',
   );
-  if (Platform.isMacOS) _trace('t4: ⌘W asked the question');
   await _click(
     tester,
     ids[1],
