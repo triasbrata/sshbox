@@ -1,0 +1,8 @@
+# #393, from where host_resume_b1 stopped: New session starts one.
+appId: cloud.brata.terminal
+---
+- tapOn: "New session"
+- extendedWaitUntil:
+    visible: "Upload a file to /tmp"
+    timeout: 30000
+- takeScreenshot: host-resume-new

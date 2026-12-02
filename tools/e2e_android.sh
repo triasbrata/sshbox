@@ -36,7 +36,7 @@ UNITS=(smoke connect_and_keybar
   chat_effort chat_cwd
   folder_zip chat_outbox chat_outbox_reconnect chat_fixes
   chat_edit_previous chat_ask_watched chat_slash chat_ask chat_follow_jump
-  chat_tasks bug_button tmux_mouse_reattach pane_menu text_size_home soft_backspace
+  chat_tasks bug_button tmux_mouse_reattach pane_menu host_resume text_size_home soft_backspace
   # Near the end, since they leave their session's tab open; text_size last.
   md_rich_text md_rich_caret md_rich_speed md_touch_scroll md_mermaid md_chrome editor_save file_editor text_size)
 if [ "${E2E_UNITS:-}" = list ]; then
@@ -3294,6 +3294,43 @@ tmux_mouse_expect() {
   fi
 }
 
+# #393: Resume session… on a host's menu. The host's tmux server holds a
+# session this block makes (e2e-mine); Resume lists it, a pick joins it (a
+# client of its own, no sshbox- session made), and with no session at all the
+# menu says so and New session makes one, and only then.
+host_resume() {
+  app_fresh
+  local status=0 as=(sudo -u "$SSH_USER" -H) clients sessions
+  sshbox_sessions() {
+    "${as[@]}" tmux list-sessions -F '#{session_name}' 2>/dev/null | grep -c '^sshbox-'
+  }
+  "${as[@]}" tmux kill-server 2>/dev/null
+  "${as[@]}" tmux new-session -d -s e2e-mine -x 100 -y 30 'sh -c "echo E2E-MINE; exec sh"' ||
+    { echo "::error::could not start the host's tmux session"; return 1; }
+  flow host_resume_a || status=1
+  sleep 2
+  clients=$("${as[@]}" tmux list-clients -t e2e-mine -F x 2>/dev/null | wc -l | tr -d ' ')
+  sessions=$(sshbox_sessions)
+  if [ "$clients" -ge 1 ]; then echo "✅ resume: a client is attached to e2e-mine ($clients)"
+  else echo "::error::resume: nothing is attached to e2e-mine"; status=1; fi
+  if [ "$sessions" = 0 ]; then echo "✅ resume: no sshbox- session was made"
+  else echo "::error::resume: $sessions sshbox- sessions were made"; status=1; fi
+  "${as[@]}" tmux kill-server 2>/dev/null
+  flow host_resume_b1 || status=1
+  sessions=$(sshbox_sessions)
+  if [ "$sessions" = 0 ]; then echo "✅ resume: the empty list made no session"
+  else echo "::error::resume: $sessions sshbox- sessions before New session"; status=1; fi
+  flow host_resume_b2 || status=1
+  sleep 2
+  sessions=$(sshbox_sessions)
+  if [ "$sessions" = 1 ]; then echo "✅ resume: New session made one"
+  else echo "::error::resume: $sessions sshbox- sessions after New session, not 1"; status=1; fi
+  "${as[@]}" tmux kill-server 2>/dev/null
+  find "$ROOT" "$HOME/.maestro" -maxdepth 6 -name 'host-resume-*.png' \
+    -exec mv -f {} "$EVIDENCE/" \; 2>/dev/null
+  return "$status"
+}
+
 # #385: a tmux tab's long-press menu offers Close pane and a Move in each
 # direction only with more than one pane, and they act on tmux. Three flows on
 # one running app (.maestro/pane_menu_a to _d), tmux asked between them, as
@@ -4513,7 +4550,7 @@ u_chat_fixes() { report_bare chat_fixes chat_fixes; }
 u_chat_edit_previous() { gate chat_edit_previous chat_edit_previous; }
 u_chat_follow_jump() { gate chat_follow_jump chat_follow_jump; }
 for name in chat_ask_watched chat_slash chat_ask \
-  chat_tasks bug_button tmux_mouse_reattach pane_menu text_size_home soft_backspace; do
+  chat_tasks bug_button tmux_mouse_reattach pane_menu host_resume text_size_home soft_backspace; do
   eval "u_$name() { report $name $name; }"
 done
 # Not swipe_cursor, which reads the shell's working directory off the tab's
