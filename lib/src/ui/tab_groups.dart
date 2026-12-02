@@ -27,6 +27,29 @@ class TabGroup {
   /// The pane last focused, which the group's own button goes back to.
   String? focused;
 
+  /// The panes focused, newest last: where closing the focused one lands.
+  final List<String> recent = [];
+
+  /// Notes that [id] has the focus now.
+  void noteFocus(String? id) {
+    focused = id;
+    if (id == null) return;
+    recent
+      ..remove(id)
+      ..add(id);
+  }
+
+  /// The pane focused most recently other than [id], among those still in
+  /// the group; the neighbour in order when none was.
+  String? recentExcept(String id) {
+    for (final other in recent.reversed) {
+      if (other != id && ids.contains(other)) return other;
+    }
+    final at = ids.indexOf(id);
+    if (at < 0 || ids.length < 2) return null;
+    return ids[at + 1 < ids.length ? at + 1 : at - 1];
+  }
+
   /// The view's, so it keeps its panes as tabs open or close before it.
   final key = GlobalKey();
 }
@@ -169,6 +192,7 @@ class TabGroups extends ChangeNotifier {
   void keepOnly(List<String> ids) {
     for (final group in _all) {
       group.ids.removeWhere((id) => !ids.contains(id));
+      group.recent.removeWhere((id) => !group.ids.contains(id));
       if (!group.ids.contains(group.focused)) group.focused = null;
     }
     _all.removeWhere((group) => group.ids.length < 2);

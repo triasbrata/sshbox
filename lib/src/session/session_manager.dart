@@ -1746,6 +1746,16 @@ class DbTab {
 /// there is nothing to return to, and the next open is a fresh connection —
 /// keeping a backgrounded connection alive for long needs a foreground
 /// service, and on iOS is not possible at all.
+/// A tab as it is shown: what [SessionManager.select] is given.
+typedef _Landing = ({
+  int? id,
+  TabKind kind,
+  String? path,
+  WebTab? web,
+  DbTab? db,
+  bool transfers,
+});
+
 class SessionManager extends ChangeNotifier {
   SessionManager({
     this.notifyKeys,
@@ -1756,6 +1766,11 @@ class SessionManager extends ChangeNotifier {
     this.writeLocalOpenSecret,
     this.savedKey = defaultSavedKey,
   });
+
+  /// The close chord's step for this window, set by the tab shell showing
+  /// it: closes the smallest thing the user is in (see `closeSmallest` there).
+  /// Null where no shell shows this window's tabs.
+  Future<void> Function()? closeSmallest;
 
   /// Where this manager's tabs are saved. The first window's is
   /// [defaultSavedKey], the one every build before several windows wrote, so
@@ -1823,6 +1838,115 @@ class SessionManager extends ChangeNotifier {
       final tmux = session.tmux;
       if (tmux != null) unawaited(tmux.resyncAllModes(why: why));
     }
+  }
+
+  /// The tabs shown, newest last: where closing the tab showing lands on is
+  /// the one shown before it that is still open, as in a browser. The host
+  /// list is always there to fall to.
+  final List<_Landing> _recent = [
+    (
+      id: null,
+      kind: TabKind.terminal,
+      path: null,
+      web: null,
+      db: null,
+      transfers: false,
+    ),
+  ];
+
+  _Landing get _here => (
+    id: _activeId,
+    kind: _activeKind,
+    path: _activePath,
+    web: _activeWeb,
+    db: _activeDb,
+    transfers: _transfersActive,
+  );
+
+  void _remember() {
+    final here = _here;
+    _recent
+      ..remove(here)
+      ..add(here);
+    if (_recent.length > 64) _recent.removeAt(0);
+  }
+
+  bool _stillOpen(_Landing tab) {
+    if (tab.transfers) return _transfersTab;
+    if (tab.db != null) return _dbTabs.contains(tab.db);
+    final id = tab.id;
+    if (id == null) return true;
+    final session = _sessions[id];
+    if (session == null) return false;
+    return switch (tab.kind) {
+      TabKind.terminal => true,
+      TabKind.chat => session.chatOpen,
+      TabKind.git => session.gitOpen,
+      TabKind.diff => session.diffs.any((diff) => diff.key == tab.path),
+      TabKind.file => session.openFiles.contains(tab.path),
+      TabKind.web => tab.web != null && session.webTabs.contains(tab.web),
+    };
+  }
+
+  /// With the host list showing, brings back the tab shown most recently
+  /// that is still open, any tab when none was shown. False when no tab is
+  /// open at all.
+  bool showRecentTab() {
+    final tab = _recent.reversed
+        .where(
+          (tab) =>
+              _stillOpen(tab) &&
+              (tab.id != null || tab.db != null || tab.transfers),
+        )
+        .firstOrNull;
+    if (tab != null) {
+      select(
+        tab.id,
+        kind: tab.kind,
+        path: tab.path,
+        web: tab.web,
+        db: tab.db,
+        transfers: tab.transfers,
+      );
+      return true;
+    }
+    final session = _sessions.values.firstOrNull;
+    if (session != null) {
+      select(session.id);
+      return true;
+    }
+    final db = _dbTabs.firstOrNull;
+    if (db != null) {
+      select(null, db: db);
+      return true;
+    }
+    if (_transfersTab) {
+      select(null, transfers: true);
+      return true;
+    }
+    return false;
+  }
+
+  /// Shows the tab shown most recently that is still open, after the one
+  /// showing was closed. False when none is, and the caller falls back.
+  bool _landOnRecent() {
+    _recent.removeWhere((tab) => !_stillOpen(tab));
+    // A tab before the host list, which is always there to fall to.
+    final tab =
+        _recent.reversed
+            .where((tab) => tab.id != null || tab.db != null || tab.transfers)
+            .firstOrNull ??
+        _recent.lastOrNull;
+    if (tab == null) return false;
+    select(
+      tab.id,
+      kind: tab.kind,
+      path: tab.path,
+      web: tab.web,
+      db: tab.db,
+      transfers: tab.transfers,
+    );
+    return true;
   }
 
   int? get activeId => _activeId;
@@ -1900,6 +2024,7 @@ class SessionManager extends ChangeNotifier {
     // Going back to the host list leaves the last session standing as the
     // active one: a file shared from another app still has somewhere to go.
     if (id != null) _active = _sessions[id];
+    _remember();
     notifyListeners();
   }
 
@@ -1924,6 +2049,8 @@ class SessionManager extends ChangeNotifier {
     _dbTabs.removeAt(index);
     if (_activeDb != tab) {
       notifyListeners();
+    } else if (_landOnRecent()) {
+      // Back where the user was before it.
     } else if (index > 0) {
       select(null, db: _dbTabs[index - 1]);
     } else {
@@ -1951,6 +2078,8 @@ class SessionManager extends ChangeNotifier {
     final db = _dbTabs.lastOrNull;
     if (!_transfersActive) {
       notifyListeners();
+    } else if (_landOnRecent()) {
+      // Back where the user was before it.
     } else if (db != null) {
       select(null, db: db);
     } else {
@@ -1981,7 +2110,7 @@ class SessionManager extends ChangeNotifier {
     appLog.add('tab: closed file tab on session $id');
     session.closeFile(path);
     if (_activeId == id && _activeKind == TabKind.file && _activePath == path) {
-      select(id);
+      if (!_landOnRecent()) select(id);
     }
   }
 
@@ -2002,7 +2131,9 @@ class SessionManager extends ChangeNotifier {
     if (session == null) return;
     appLog.add('tab: closed chat tab on session $id');
     session.closeChat();
-    if (_activeId == id && _activeKind == TabKind.chat) select(id);
+    if (_activeId == id && _activeKind == TabKind.chat && !_landOnRecent()) {
+      select(id);
+    }
   }
 
   /// Opens this session's git panel in a tab beside its shell, and shows it.
@@ -2033,7 +2164,7 @@ class SessionManager extends ChangeNotifier {
     appLog.add('tab: closed diff tab on session $id');
     session.closeDiff(key);
     if (_activeId == id && _activeKind == TabKind.diff && _activePath == key) {
-      select(id);
+      if (!_landOnRecent()) select(id);
     }
   }
 
@@ -2044,7 +2175,9 @@ class SessionManager extends ChangeNotifier {
     if (session == null) return;
     appLog.add('tab: closed repository tab on session $id');
     session.closeGit();
-    if (_activeId == id && _activeKind == TabKind.git) select(id);
+    if (_activeId == id && _activeKind == TabKind.git && !_landOnRecent()) {
+      select(id);
+    }
   }
 
   /// Opens a link as a web page in a tab beside the session's shell, and
@@ -2070,7 +2203,7 @@ class SessionManager extends ChangeNotifier {
     if (session == null) return;
     appLog.add('tab: closed web tab on session $id');
     session.closeWeb(web);
-    if (_activeWeb == web) select(id);
+    if (_activeWeb == web && !_landOnRecent()) select(id);
   }
 
   /// Passes a session's change on to the tabs. A web tab the session closed
@@ -2142,6 +2275,7 @@ class SessionManager extends ChangeNotifier {
     _activeWeb = null;
     _activeDb = null;
     _transfersActive = false;
+    _remember();
     notifyListeners();
   }
 
@@ -2199,10 +2333,15 @@ class SessionManager extends ChangeNotifier {
     // Closing the tab you are looking at lands on its left-hand neighbour,
     // falling back to the host list — the same move every tabbed UI makes.
     if (_activeId == id) {
+      _recent.removeWhere((tab) => tab.id == id);
       _activeId = index > 0 ? ids[index - 1] : null;
       _activeKind = TabKind.terminal;
       _activePath = null;
       _activeWeb = null;
+      _activeDb = null;
+      _transfersActive = false;
+      // Better than the neighbour: the tab the user was in before this one.
+      _landOnRecent();
     }
     if (identical(_active, session)) {
       _active = _activeId == null ? null : _sessions[_activeId];
@@ -2342,9 +2481,8 @@ class SessionManager extends ChangeNotifier {
   }) async {
     final prefs = await SharedPreferences.getInstance();
     try {
-      final saved = jsonDecode(
-        prefs.getString(savedKey) ?? '{}',
-      ) as Map<String, dynamic>;
+      final saved =
+          jsonDecode(prefs.getString(savedKey) ?? '{}') as Map<String, dynamic>;
       for (final tab in saved['sessions'] as List? ?? const []) {
         if (tab is! Map<String, dynamic>) continue;
         final id = tab['hostId'];

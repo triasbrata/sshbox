@@ -602,6 +602,14 @@ Future<void> _runPhase(WidgetTester tester) async {
       await _drop(tester);
     case 'last':
       await _last(tester);
+    case 'mc1':
+      await _mcChain(tester, 'cmd+w');
+    case 'mc2':
+      await _mcChain(tester, 'cmd+shift+w');
+    case 'mc3':
+      await _mcCtrlW(tester);
+    case 'mc4':
+      await _mcAsks(tester);
     case 'wf':
       await _wf(tester);
     default:
@@ -1401,14 +1409,46 @@ Future<void> _t4(WidgetTester tester) async {
     _trace('t4: Ctrl+W closed nothing and asked nothing');
   }
 
-  // Asked again (on a Mac by ⌘W), and Close window closes B alone.
-  await closeB(key: true);
+  // On a Mac, ⌘W closes the smallest thing (#391): B's shell tab, not B, and
+  // asks nothing while Ask before closing is off. A new shell in B then
+  // gives the window's own close something to ask about.
+  if (Platform.isMacOS) {
+    await _xdo(['windowfocus', ids[1]]);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await _xdo(['key', 'cmd+w']);
+    await _until(
+      tester,
+      () => _in(_tabClose, b).isEmpty,
+      '⌘W to close B\'s shell tab',
+    );
+    await tester.pump(const Duration(seconds: 2));
+    expect(await _windows(), hasLength(2), reason: '⌘W closed the window');
+    expect(_in(find.byType(TuiDialog), b), isEmpty, reason: '⌘W asked');
+    _trace('t4: ⌘W closed the shell tab and not the window');
+    await _click(
+      tester,
+      ids[1],
+      b,
+      await _first(tester, _card, b, 'B\'s card'),
+    );
+    await _until(tester, () => _in(_tabClose, b).length == 1, 'a tab in B');
+    await _until(
+      tester,
+      () =>
+          _in(find.byType(TerminalView), b).isNotEmpty &&
+          _drew(_in(find.byType(TerminalView), b).first.widget as TerminalView),
+      'the new shell in B to draw its prompt',
+    );
+    await tester.pump(const Duration(seconds: 1));
+  }
+
+  // Asked again, by the window's own close, and Close window closes B alone.
+  await closeB();
   await _until(
     tester,
     () => _in(find.byType(TuiDialog), b).isNotEmpty,
     'the question again',
   );
-  if (Platform.isMacOS) _trace('t4: ⌘W asked the question');
   await _click(
     tester,
     ids[1],
@@ -1587,6 +1627,227 @@ Future<void> _drop(WidgetTester tester) async {
     isFalse,
     reason: 'the first window\'s shell got the second\'s file',
   );
+}
+
+// #391, macOS: ⌘W closes the smallest thing the user is in, never the window
+// while a tab is left. One window, a Local shell tab and a file tab.
+
+/// The tab ✕ tooltips of view [a], in strip order.
+List<String> _mcTabs(int a) => [
+  for (final e in _in(_tabClose, a))
+    // The drawer's own × is no tab.
+    if (!const [
+      'Close files',
+      'Close file',
+    ].contains((e.widget as Tooltip).message))
+      (e.widget as Tooltip).message ?? '',
+];
+
+/// One window with a live Local shell (stty -echo; cat -v, so a key the
+/// shell reads shows as ^X), and with [file] a file tab opened from the
+/// drawer beside it. The window's id and view.
+Future<(String, int)> _mcSetup(WidgetTester tester, {bool file = true}) async {
+  final ids = await _windowsAre(tester, 1);
+  final a = _views().single;
+  await _click(tester, ids[0], a, await _first(tester, _card, a, 'the card'));
+  await _until(tester, () => _mcTabs(a).length == 1, 'a shell tab');
+  TerminalView term() =>
+      _in(find.byType(TerminalView), a).first.widget as TerminalView;
+  await _until(
+    tester,
+    () => _in(find.byType(TerminalView), a).isNotEmpty && _drew(term()),
+    'the shell to draw its prompt',
+  );
+  term().terminal.textInput(
+    file ? 'stty -echo; cat -v' : 'stty -echo -icanon; cat -v',
+  );
+  term().terminal.keyInput(TerminalKey.enter);
+  await tester.pump(const Duration(milliseconds: 500));
+  if (file) {
+    const name = '0-jeansh-e2e-close.txt';
+    final f = File('${Platform.environment['HOME']}/$name')
+      ..writeAsStringSync('close chain\n');
+    addTearDown(() {
+      if (f.existsSync()) f.deleteSync();
+    });
+    await _click(
+      tester,
+      ids[0],
+      a,
+      await _first(tester, find.byTooltip('Browse files'), a, 'Browse files'),
+    );
+    final row = find.text(name);
+    await _until(
+      tester,
+      () => _in(row, a).isNotEmpty,
+      'the file in the drawer',
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+    // The first real click into a window may only focus it: tried again.
+    for (var i = 0; i < 3 && _mcTabs(a).length < 2; i++) {
+      if (_in(row, a).isEmpty) break;
+      await _click(tester, ids[0], a, _in(row, a).first);
+      await tester.pump(const Duration(seconds: 3));
+      _trace(
+        'mc: file click ${i + 1}: tabs ${_mcTabs(a)}, row still shown '
+        '${_in(row, a).isNotEmpty}',
+      );
+    }
+    await _until(tester, () => _mcTabs(a).length == 2, 'a file tab');
+    await tester.pump(const Duration(seconds: 1));
+  }
+  return (ids[0], a);
+}
+
+Future<void> _mcFocus(String xid) async {
+  await _xdo(['windowfocus', xid]);
+  await Future<void>.delayed(const Duration(milliseconds: 400));
+}
+
+/// ⌘W (or ⌘⇧W) with a file tab and a shell tab: the file tab goes, then the
+/// shell tab, each by one press (a second step from one press is a double
+/// fire), and the window stays; with a second window, Home alone closes that
+/// window and not the other.
+Future<void> _mcChain(WidgetTester tester, String chord) async {
+  final (xid, a) = await _mcSetup(tester);
+  final before = _mcTabs(a);
+  _trace('mc: tabs $before');
+  await _mcFocus(xid);
+  await _xdo(['key', chord]);
+  await tester.pump(const Duration(seconds: 3));
+  final heard = appLog.current
+      .split('\n')
+      .where((l) => l.contains('action') || l.contains('close'))
+      .toList();
+  _trace(
+    'mc: after $chord the app log says: '
+    '${heard.skip(heard.length > 6 ? heard.length - 6 : 0).join(' | ')}; '
+    'tabs ${_mcTabs(a)}, windows ${await _windows()}',
+  );
+  await _until(tester, () => _mcTabs(a).length == 1, 'the file tab to close');
+  // Two seconds for a second step, were the press taken twice.
+  await tester.pump(const Duration(seconds: 2));
+  expect(_mcTabs(a), hasLength(1), reason: 'one press closed two tabs');
+  expect(_mcTabs(a), [before.first], reason: 'the shell tab is the one left');
+  expect(await _windows(), hasLength(1), reason: '$chord closed the window');
+  _trace('mc: $chord closed the file tab alone, window kept');
+
+  await _mcFocus(xid);
+  await _xdo(['key', chord]);
+  await _until(tester, () => _mcTabs(a).isEmpty, 'the shell tab to close');
+  await tester.pump(const Duration(seconds: 2));
+  expect(await _windows(), hasLength(1), reason: '$chord closed the window');
+  expect(_in(find.text('Home'), a), isNotEmpty);
+  _trace('mc: $chord closed the shell tab, window kept on Home');
+
+  // A second window: the chord on its Home closes it, A stays.
+  await _newWindow(tester, xid, 2);
+  final ids = await _windows();
+  await _mcFocus(ids[1]);
+  await _xdo(['key', chord]);
+  await _windowsAre(tester, 1);
+  expect(_in(find.text('Home'), a), isNotEmpty, reason: 'A went with B');
+  _trace('mc: $chord on a lone Home closed that window only');
+}
+
+/// Ctrl+W in a shell stays the shell's: it reads ^W, and nothing closes.
+Future<void> _mcCtrlW(WidgetTester tester) async {
+  final (xid, a) = await _mcSetup(tester, file: false);
+  TerminalView term() =>
+      _in(find.byType(TerminalView), a).first.widget as TerminalView;
+  int carets() {
+    final lines = term().terminal.buffer.lines;
+    var count = 0;
+    for (var i = 0; i < lines.length; i++) {
+      if (lines[i].getText().trim() == '^W') count++;
+    }
+    return count;
+  }
+
+  await _mcFocus(xid);
+  await _xdo(['key', 'ctrl+w']);
+  await _xdo(['key', 'return']);
+  await _until(tester, () => carets() == 1, 'Ctrl+W to reach the shell');
+  await tester.pump(const Duration(seconds: 2));
+  expect(_mcTabs(a), hasLength(1), reason: 'Ctrl+W closed the tab');
+  expect(await _windows(), hasLength(1), reason: 'Ctrl+W closed the window');
+  expect(_in(find.byType(TuiDialog), a), isEmpty, reason: 'Ctrl+W asked');
+  _trace('mc: Ctrl+W reached the shell as ^W and closed nothing');
+}
+
+/// With a live shell in a second window B (the last window quits without a
+/// question): the red button asks to close the window, and ⌘W asks to close
+/// the tab; Keep it keeps each, Close tab closes the tab, B stays.
+Future<void> _mcAsks(WidgetTester tester) async {
+  final (xidA, a) = await _mcSetup(tester, file: false);
+  await _newWindow(tester, xidA, 2);
+  final ids = await _windows();
+  final views = _views();
+  final b = views[1];
+  final xid = ids[1];
+  await _click(tester, xid, b, await _first(tester, _card, b, 'B\'s card'));
+  await _until(tester, () => _mcTabs(b).length == 1, 'a tab in B');
+  await _until(
+    tester,
+    () =>
+        _in(find.byType(TerminalView), b).isNotEmpty &&
+        _drew(_in(find.byType(TerminalView), b).first.widget as TerminalView),
+    'the shell in B to draw its prompt',
+  );
+  await tester.pump(const Duration(seconds: 1));
+
+  await _clickClose(tester, xid, b);
+  await _until(
+    tester,
+    () => _in(find.textContaining('Close this window?'), b).isNotEmpty,
+    'the red button to ask',
+  );
+  await _click(
+    tester,
+    xid,
+    b,
+    await _first(tester, _button('Keep it'), b, 'Keep it'),
+  );
+  await tester.pump(const Duration(seconds: 2));
+  expect(await _windows(), hasLength(2), reason: 'B closed on Keep it');
+  expect(_mcTabs(b), hasLength(1), reason: 'B lost its shell');
+  _trace('mc: the red button asked, Keep it kept the window');
+
+  await _mcFocus(xid);
+  await _xdo(['key', 'cmd+w']);
+  await _until(
+    tester,
+    () => _in(find.textContaining('Close this tab?'), b).isNotEmpty,
+    'cmd+w to ask about the tab',
+  );
+  await _click(
+    tester,
+    xid,
+    b,
+    await _first(tester, _button('Keep it'), b, 'Keep it'),
+  );
+  await tester.pump(const Duration(seconds: 2));
+  expect(_mcTabs(b), hasLength(1), reason: 'Keep it closed the tab');
+  await _mcFocus(xid);
+  await _xdo(['key', 'cmd+w']);
+  await _until(
+    tester,
+    () => _in(find.textContaining('Close this tab?'), b).isNotEmpty,
+    'cmd+w to ask again',
+  );
+  await _click(
+    tester,
+    xid,
+    b,
+    await _first(tester, _button('Close tab'), b, 'Close tab'),
+  );
+  await _until(tester, () => _mcTabs(b).isEmpty, 'Close tab to close');
+  expect(
+    await _windows(),
+    hasLength(2),
+    reason: 'the window went with the tab',
+  );
+  _trace('mc: ⌘W asked about the tab, Keep it kept, Close tab closed it only');
 }
 
 // ---- #394: one click switches windows.
