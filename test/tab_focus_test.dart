@@ -11,6 +11,7 @@ import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/terminal_page.dart';
+import 'package:sshbox/src/windows/windows.dart' show WindowKey;
 import 'package:xterm2/xterm.dart';
 
 import 'fake_file_browser.dart';
@@ -81,17 +82,20 @@ void main() {
   tearDown(() => manager.closeAll());
 
   /// The app's one screen over [manager], its shells connected.
-  Future<void> pumpTabs(WidgetTester tester) async {
+  Future<void> pumpTabs(WidgetTester tester, {bool isKey = true}) async {
     for (final session in manager.sessions) {
       await session.connect(secrets: _NoSecrets());
     }
     await tester.pumpWidget(
-      MaterialApp(
-        home: TabsShell(
-          repository: HostRepository(_NoSecrets()),
-          secrets: _NoSecrets(),
-          sessions: manager,
-          onOpenHost: (_) async {},
+      WindowKey(
+        isKey: isKey,
+        child: MaterialApp(
+          home: TabsShell(
+            repository: HostRepository(_NoSecrets()),
+            secrets: _NoSecrets(),
+            sessions: manager,
+            onOpenHost: (_) async {},
+          ),
         ),
       ),
     );
@@ -228,6 +232,14 @@ void main() {
 
     await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
     expect(shell.sent, ['a', 'b']);
+  });
+
+  testWidgets('a shell in a window that is not the key one does not take the '
+      'focus back: that would pull its window forward', (tester) async {
+    await pumpTabs(tester, isKey: false);
+    terminal(tester).unfocus();
+    await tester.pump();
+    expect(terminal(tester).hasFocus, isFalse);
   });
 
   testWidgets('a dialog over the shell keeps the keys it holds', (
