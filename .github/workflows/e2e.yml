@@ -35,6 +35,13 @@ on:
       coverage:
         description: Percentage of lines of lib/ the flows reached, or empty
         value: ${{ jobs.run.outputs.coverage }}
+      gate:
+        description: >-
+          success or failure: the Android gate's verdict alone (the `run` job).
+          tag.yml promotes on this, not on the workflow's own result, which a
+          report-only job that GitHub cancels (no macOS runner acquired) turns
+          to failure or cancelled although no gate failed.
+        value: ${{ jobs.run.outputs.gate }}
   workflow_dispatch:
     inputs:
       tag:
@@ -486,6 +493,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       coverage: ${{ steps.coverage.outputs.pct }}
+      gate: ${{ steps.verdict.outputs.gate }}
     steps:
       - name: Every shard passed
         env:
@@ -506,6 +514,15 @@ jobs:
         id: coverage
         if: always()
         run: echo "pct=" >> "$GITHUB_OUTPUT"
+
+      # The gate's verdict as an output, for tag.yml, which cannot read the
+      # job's result across the workflow call. job.status is success only if
+      # every step before it was: a failed "Every shard passed" makes it
+      # failure. A report-only job elsewhere in this workflow never reaches it.
+      - name: Verdict
+        id: verdict
+        if: always()
+        run: echo "gate=${{ job.status }}" >> "$GITHUB_OUTPUT"
 
   # The desktop build, driven on the real Linux GTK embedder under Xvfb:
   # integration_test/, through tools/e2e_desktop.sh. Nothing under test/ ever
