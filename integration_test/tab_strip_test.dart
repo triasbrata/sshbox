@@ -238,7 +238,8 @@ Future<List<String?>> _order(WidgetTester tester) async {
       );
       await tester.pump(const Duration(milliseconds: 60));
       await g.up();
-      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 600));
+      _trace('order: chip $i tap ${k + 1}: marker ${_marker()}');
     }
     // The page of the tab tapped drawn, then its marker read: the page
     // changes a moment after the tap, so a read at once can be the page
