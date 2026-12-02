@@ -87,7 +87,8 @@ Future<void> _until(
   while (!await done()) {
     if (DateTime.now().isAfter(end)) {
       _trace(
-        'gave up on $what; chips ${_chips(tester).map((c) => c.center).toList()}',
+        'gave up on $what; chips ${_chips(tester).map((c) => c.center).toList()}; '
+        'handle ${find.byKey(const ValueKey('tab-strip-handle')).evaluate().isEmpty ? null : tester.getRect(find.byKey(const ValueKey('tab-strip-handle')))}',
       );
       fail('Gave up waiting for $what');
     }
@@ -149,7 +150,8 @@ void _run(TerminalView view, String command) {
 
 /// The marker (TAB1…) the visible shell has printed, or null.
 String? _marker() {
-  final view = _focused();
+  // The shell on show: the others are off stage.
+  final view = _terminals().firstOrNull;
   if (view == null) return null;
   for (final line in _lines(view)) {
     if (RegExp(r'^TAB\d$').hasMatch(line)) return line;
@@ -166,13 +168,17 @@ List<Rect> _chips(WidgetTester tester) {
   );
   final rects = <Rect>[];
   for (final close in closes.evaluate()) {
-    final chip = find
+    // The chip is the widest InkWell round the ✕, not the ✕'s own.
+    final around = find
         .ancestor(
           of: find.byWidget(close.widget),
           matching: find.byType(InkWell),
         )
-        .first;
-    rects.add(tester.getRect(chip));
+        .evaluate()
+        .map((e) => tester.getRect(find.byWidget(e.widget)))
+        .toList();
+    around.sort((a, b) => b.width.compareTo(a.width));
+    rects.add(around.first);
   }
   // Along the strip, whichever way it runs.
   final vertical =
@@ -183,6 +189,32 @@ List<Rect> _chips(WidgetTester tester) {
     (a, b) => vertical ? a.top.compareTo(b.top) : a.left.compareTo(b.left),
   );
   return rects;
+}
+
+/// The words in each tab's chip.
+List<List<String>> _chipTexts(WidgetTester tester) {
+  final closes = find.byWidgetPredicate(
+    (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
+  );
+  return [
+    for (final close in closes.evaluate())
+      [
+        '${(close.widget as Tooltip).message}',
+        for (final e
+            in find
+                .descendant(
+                  of: find
+                      .ancestor(
+                        of: find.byWidget(close.widget),
+                        matching: find.byType(InkWell),
+                      )
+                      .last,
+                  matching: find.byType(Text),
+                )
+                .evaluate())
+          ((e.widget as Text).data ?? '').trim(),
+      ],
+  ];
 }
 
 bool _isVertical(WidgetTester tester) {
@@ -196,9 +228,34 @@ bool _isVertical(WidgetTester tester) {
 Future<List<String?>> _order(WidgetTester tester) async {
   final markers = <String?>[];
   for (var i = 0; i < _chips(tester).length; i++) {
-    await tester.tapAt(_chips(tester)[i].center);
-    await tester.pump(const Duration(milliseconds: 600));
-    markers.add(_marker());
+    // Tapped twice: the first synthetic tap after the real pointer was used
+    // is not always taken, and a second tap on a tab already shown is none.
+    // By a mouse of the test's own, the device the real pointer was.
+    for (var k = 0; k < 2; k++) {
+      final g = await tester.startGesture(
+        _chips(tester)[i].center,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(const Duration(milliseconds: 60));
+      await g.up();
+      await tester.pump(const Duration(milliseconds: 600));
+      _trace('order: chip $i tap ${k + 1}: marker ${_marker()}');
+    }
+    // The page of the tab tapped drawn, then its marker read: the page
+    // changes a moment after the tap, so a read at once can be the page
+    // that was shown before.
+    await tester.pump(const Duration(milliseconds: 1200));
+    String? marker;
+    for (var wait = 0; wait < 30 && marker == null; wait++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await tester.pump();
+      marker = _marker();
+    }
+    _trace(
+      'order: tapped chip $i at ${_chips(tester)[i]}: marker $marker, '
+      '${_terminals().length} terminal(s) on show',
+    );
+    markers.add(marker);
   }
   return markers;
 }
@@ -256,6 +313,7 @@ Future<void> _drag(
   Offset from,
   Offset to, {
   int steps = 14,
+  Future<void> Function()? held,
 }) async {
   _binding.shouldPropagateDevicePointerEvents = true;
   try {
@@ -272,8 +330,12 @@ Future<void> _drag(
     }
     await Future<void>.delayed(const Duration(milliseconds: 200));
     await tester.pump(const Duration(milliseconds: 300));
+    if (held != null) await held();
     await _xdo(['mouseup', '1']);
     await tester.pump(const Duration(milliseconds: 600));
+    // The real pointer parked away from what the test taps next.
+    await _xdo(['mousemove', '--window', id, '600', '500']);
+    await tester.pump(const Duration(milliseconds: 300));
   } finally {
     _binding.shouldPropagateDevicePointerEvents = false;
   }
@@ -295,7 +357,7 @@ Future<void> _threeShells(WidgetTester tester) async {
   for (final n in [2, 3]) {
     // The tab's menu, from a right-click, offers Duplicate session.
     await tester.tapAt(
-      _chips(tester).first.center,
+      _chips(tester).last.center,
       kind: PointerDeviceKind.mouse,
       buttons: kSecondaryMouseButton,
     );
@@ -348,6 +410,12 @@ Future<void> _r1(WidgetTester tester) async {
     _isVertical(tester),
     isFalse,
     reason: 'the default strip is not on top',
+  );
+  // What each chip says, and what each shell on screen holds, before any
+  // tap says which is which.
+  _trace(
+    'r1: chips say ${_chipTexts(tester)}; terminals hold '
+    '${[for (final t in _terminals()) _lines(t).where((l) => l.startsWith('TAB')).toList()]}',
   );
   expect(await _order(tester), ['TAB1', 'TAB2', 'TAB3']);
   _trace('r1: three tabs, in the order they were opened');
@@ -409,6 +477,15 @@ Future<void> _r2(WidgetTester tester) async {
 }
 
 Future<void> _settings(WidgetTester tester) async {
+  // Settings is on Home, which the Home chip shows.
+  if (find.byTooltip('Settings').evaluate().isEmpty) {
+    await tester.tap(find.byTooltip('Home').first);
+    await _until(
+      tester,
+      () => find.byTooltip('Settings').evaluate().isNotEmpty,
+      'Home',
+    );
+  }
   await tester.tap(find.byTooltip('Settings'));
   await _until(
     tester,
@@ -477,7 +554,64 @@ Future<void> _s1(WidgetTester tester) async {
 
   // The divider dragged 120 px wider.
   final handle = _handle(tester);
-  await _drag(tester, handle.center, handle.center + const Offset(120, 0));
+  await _drag(
+    tester,
+    handle.center,
+    handle.center + const Offset(120, 0),
+    held: () async => _trace(
+      's1: with the button still down the list is ${_handle(tester).right} wide',
+    ),
+  );
+  await tester.pump(const Duration(seconds: 2));
+  // Whether the real mouse did it: the rest runs either way, from a gesture
+  // of the test's own where it did not, and the phase says so at its end.
+  final realDragWorked = (_handle(tester).right - 320).abs() < 6;
+  // What the app kept of it, and what is drawn.
+  final kept = (jsonDecode(await _savedTabs()) as Map)['sideWidth'];
+  _trace(
+    's1: after the divider drag, kept sideWidth $kept, drawn ${_handle(tester)}',
+  );
+  if ((_handle(tester).right - 320).abs() >= 6) {
+    // The same real drag from other places on the handle.
+    for (final from in [
+      Offset(_handle(tester).left + 1, 130),
+      Offset(_handle(tester).left + 1, _handle(tester).center.dy),
+    ]) {
+      await _drag(tester, from, from + const Offset(120, 0));
+      await tester.pump(const Duration(seconds: 1));
+      _trace('s1: a real drag from $from gives ${_handle(tester).right}');
+      if ((_handle(tester).right - 320).abs() < 6) break;
+    }
+  }
+  if ((_handle(tester).right - 320).abs() >= 6) {
+    // A mouse drag the test makes itself, in Flutter's own events: whether
+    // the handle takes a mouse at all.
+    final mouse = await tester.startGesture(
+      _handle(tester).center,
+      kind: PointerDeviceKind.mouse,
+    );
+    for (var i = 0; i < 12; i++) {
+      await mouse.moveBy(const Offset(10, 0));
+      await tester.pump(const Duration(milliseconds: 30));
+    }
+    await mouse.up();
+    await tester.pump(const Duration(seconds: 1));
+    _trace(
+      's1: a mouse drag of 120 px made by the test gives ${_handle(tester).right}',
+    );
+  }
+  if ((_handle(tester).right - 320).abs() >= 6) {
+    // Said before failing: whether the app answers a drag of its handle at
+    // all, from a gesture the test makes itself.
+    await tester.drag(
+      find.byKey(const ValueKey('tab-strip-handle')),
+      const Offset(120, 0),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    _trace(
+      's1: the real drag moved nothing; a test gesture of 120 px gives ${_handle(tester).right}',
+    );
+  }
   await _until(
     tester,
     () => (_handle(tester).right - 320).abs() < 6,
@@ -502,6 +636,11 @@ Future<void> _s1(WidgetTester tester) async {
   );
   expect(await _order(tester), ['TAB2', 'TAB3', 'TAB1']);
   _trace('s1: dragged down the list: ${await _order(tester)}');
+  expect(
+    realDragWorked,
+    isTrue,
+    reason: 'a real mouse drag of the divider moved nothing (see the trace)',
+  );
 }
 
 /// s2: started again, the list and its width are kept.
