@@ -114,5 +114,5 @@ bool closeChord(
   if (key != LogicalKeyboardKey.keyW || alt) return false;
   return platform == TargetPlatform.macOS
       ? meta && !control
-      : control && shift && !meta;
+      : control && !meta;
 }
