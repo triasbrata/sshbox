@@ -197,8 +197,14 @@ Future<List<String?>> _order(WidgetTester tester) async {
   final markers = <String?>[];
   for (var i = 0; i < _chips(tester).length; i++) {
     await tester.tapAt(_chips(tester)[i].center);
-    await tester.pump(const Duration(milliseconds: 600));
-    markers.add(_marker());
+    // The tab's shell drawn and focused, its marker read.
+    String? marker;
+    for (var wait = 0; wait < 40 && marker == null; wait++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await tester.pump();
+      marker = _marker();
+    }
+    markers.add(marker);
   }
   return markers;
 }
@@ -409,6 +415,15 @@ Future<void> _r2(WidgetTester tester) async {
 }
 
 Future<void> _settings(WidgetTester tester) async {
+  // Settings is on Home, which the Home chip shows.
+  if (find.byTooltip('Settings').evaluate().isEmpty) {
+    await tester.tap(find.byTooltip('Home').first);
+    await _until(
+      tester,
+      () => find.byTooltip('Settings').evaluate().isNotEmpty,
+      'Home',
+    );
+  }
   await tester.tap(find.byTooltip('Settings'));
   await _until(
     tester,
