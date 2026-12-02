@@ -953,7 +953,9 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
           // Every text in the app at the UI size Settings picked, on top of
           // the system's own: a tab's content takes it back out, see
           // ContentText.
-          builder: (context, child) => UiZoomWheel(
+          builder: (context, child) => WindowKey(
+            isKey: _windowSet.focused == window,
+            child: UiZoomWheel(
             onZoom: _zoom,
             child: MediaQuery(
               data: MediaQuery.of(context).copyWith(
@@ -982,6 +984,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                 ),
               ),
             ),
+          ),
           ),
           // termul's onboarding before Home, on a fresh install alone: see
           // OnboardingDone.

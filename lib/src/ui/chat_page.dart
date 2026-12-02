@@ -13,6 +13,7 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
+import '../windows/windows.dart' show WindowKey;
 import '../chat/claude_chat.dart';
 import '../chat/picture_draft.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -841,7 +842,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final shown = Visibility.of(context);
     if (isDesktop && shown && _shown != true) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && Visibility.of(context)) _inputFocus.requestFocus();
+        if (mounted && Visibility.of(context) && WindowKey.of(context)) {
+          _inputFocus.requestFocus();
+        }
       });
     }
     _shown = shown;
@@ -1067,6 +1070,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// page on top, no drawer is open over it, and no text field has the focus.
   bool _captureAllowed() {
     if (_shown != true || !mounted) return false;
+    // A key is the key window's: a chat in another window taking it would
+    // take the focus there, and with it the window.
+    if (!WindowKey.of(context)) return false;
     if (ModalRoute.of(context)?.isCurrent == false) return false;
     // A drawer open over the chat, its own sessions or a page's around it,
     // is no route but is where the user is.

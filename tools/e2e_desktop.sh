@@ -328,7 +328,7 @@ mw_phases_macos() {
     echo "❌ multi-window: the mac input tool did not compile"
     return 1
   }
-  for phase in ${E2E_MW_PHASES:-t1 t2 t3 t4 save restore churn last}; do
+  for phase in ${E2E_MW_PHASES:-t1 t2 t3 t4 save restore churn wf last}; do
     echo "experiment: macos phase: $phase"
     case "$phase" in
       restore) ;;
@@ -372,6 +372,14 @@ mw_phases_macos() {
         else
           echo "❌ multi-window: $rounds of 10 A+B+C rounds"
           echo "trace: $(tr '\n' ' ' <"$data/jeansh-e2e-mw-trace.txt" 2>/dev/null | tail -c 6000)"
+          rc=1
+        fi ;;
+      wf)
+        # #394: the verdict is the trace's own line, not flutter's exit code.
+        if grep -q 'wf: held' "$data/jeansh-e2e-mw-trace.txt" 2>/dev/null; then
+          echo "✅ window-focus: one click switched windows, and no window took the key back"
+        else
+          echo "❌ window-focus: $(tr '\n' ' ' <"$data/jeansh-e2e-mw-trace.txt" 2>/dev/null | tail -c 5000)"
           rc=1
         fi ;;
       *)
