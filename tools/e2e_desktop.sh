@@ -452,9 +452,12 @@ if [ "$target" = pane-phases ]; then
   set +e
   for phase in ${E2E_PANE_PHASES:-p1 p2 p3 p4 p5 p6 p7}; do
     echo "experiment: pane phase: $phase"
-    # No tmux server of a phase before, and a clean app: no tab restored.
-    tmux kill-server 2>/dev/null
-    home=$(mktemp -d)
+    # No tmux server of a phase before, and a clean app: no tab restored; but
+    # h5 is the app started again on h4's data and tmux server (#393).
+    if [ "$phase" != h5 ]; then
+      tmux kill-server 2>/dev/null
+      home=$(mktemp -d)
+    fi
     rm -f "$data/pane-$phase.result"
     JEANSH_E2E_PANE_DIR=$data XDG_DATA_HOME=$home timeout 300 flutter test \
       integration_test/pane_close_move_test.dart -d linux \
@@ -466,9 +469,11 @@ if [ "$target" = pane-phases ]; then
       echo "trace: $(tr '\n' '|' <"$data/pane-trace.txt" 2>/dev/null | tail -c 3000)"
       rc=1
     fi
-    rm -rf "$home"
-    # Its tmux server gone before the next app starts one.
-    tmux kill-server 2>/dev/null
+    if [ "$phase" != h4 ]; then
+      rm -rf "$home"
+      # Its tmux server gone before the next app starts one.
+      tmux kill-server 2>/dev/null
+    fi
     sleep 3
   done
   rm -rf "$data"
