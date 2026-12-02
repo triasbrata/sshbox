@@ -537,7 +537,7 @@ Future<void> _k4(WidgetTester tester) async {
     'the outside tab to be shown (focus ${_focusedMarker()}, at $outside, '
     'chips ${_chipPoints(tester)})',
   );
-  await tester.tapAt(_chipPoints(tester).first);
+  await tester.tap(find.byTooltip('Tab group').first);
   await tester.pump(const Duration(milliseconds: 900));
   _trace('k4: back in the group, focus ${_focusedMarker()}');
   expect(_focusedMarker(), 'TAB2', reason: 'the group did not return to TAB2');
