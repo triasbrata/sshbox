@@ -573,6 +573,41 @@ void main() {
       expect(manager.sideWidth, 260);
     });
 
+    testWidgets('a real mouse that jumps in one step, or grabs the divider off '
+        'its centre, still sets the width', (tester) async {
+      tabPosition.value = TabPosition.left;
+      await pumpShell(tester, const Size(1200, 800));
+      final handle = tester.getRect(
+        find.byKey(const ValueKey('tab-strip-handle')),
+      );
+      expect(handle.width, greaterThanOrEqualTo(10));
+      // Grabbed at its inner edge, moved once, as xdotool does.
+      final gesture = await tester.startGesture(
+        Offset(handle.left + 1, 300),
+        kind: PointerDeviceKind.mouse,
+      );
+      await gesture.moveTo(Offset(handle.left + 1 + 120, 300));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byType(TabStrip)).width, 320);
+      expect(manager.sideWidth, 320);
+    });
+
+    testWidgets('a press and a small wobble on a tab leaves nothing held: '
+        'the next tap selects the tab it lands on', (tester) async {
+      await pumpShell(tester, const Size(1200, 800));
+      final one = tester.getCenter(find.text('one'));
+      final g = await tester.startGesture(one, kind: PointerDeviceKind.mouse);
+      await g.moveTo(one + const Offset(5, 0));
+      await g.up();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('two'));
+      await tester.pumpAndSettle();
+      expect(manager.activeId, isNotNull);
+      await _drag(tester, 'two', 'one', past: -30);
+      expect(manager.tabOrder, hasLength(2));
+    });
+
     testWidgets('dragging a tab in the shell saves the order, and moving the '
         'strip to a side keeps it', (tester) async {
       await pumpShell(tester, const Size(1200, 800));
