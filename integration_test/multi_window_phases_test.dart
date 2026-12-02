@@ -1602,7 +1602,10 @@ Future<void> _drop(WidgetTester tester) async {
 List<String> _mcTabs(int a) => [
   for (final e in _in(_tabClose, a))
     // The drawer's own × is no tab.
-    if ((e.widget as Tooltip).message != 'Close files')
+    if (!const [
+      'Close files',
+      'Close file',
+    ].contains((e.widget as Tooltip).message))
       (e.widget as Tooltip).message ?? '',
 ];
 
