@@ -67,6 +67,25 @@ def record(path, event):
         f.write(json.dumps(event) + '\n')
 
 
+def transcript_delay(sid):
+    """#400: how long the session a new chat started takes to write its
+    transcript after the message is typed into it: seconds from
+    ~/.e2e-transcript-delay, None for never, 0 where the file is not there.
+    Only the new chat's own session, e2e0000a, is slow."""
+    if not sid.startswith('e2e0000a'):
+        return 0
+    try:
+        value = open(os.path.join(HOME, '.e2e-transcript-delay')).read().strip()
+    except OSError:
+        return 0
+    if value == 'never':
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        return 0
+
+
 def rows():
     try:
         return json.load(open(AGENTS))
@@ -261,6 +280,14 @@ def tui(args):
                     text = buf.strip()
                     log('enter', text=text, images=[n for n, _ in images])
                     blobs = [open(p, 'rb').read() for _, p in images]
+                    late = transcript_delay(sid)
+                    if late is None:
+                        log('never')
+                        buf, images, pending = '', [], []
+                        continue
+                    if late:
+                        log('delay', s=late)
+                        time.sleep(late)
                     record(path, {
                         'type': 'user', 'imagePasteIds': [n for n, _ in images],
                         'message': {'role': 'user', 'content': [

@@ -202,6 +202,77 @@ env:
       - assertNotVisible: "(?i).*latest.*"
       - takeScreenshot: chat-images-new-chat
 
+# new-quick, new-late and new-never (#400): the same new chat, against a
+# stand-in session that writes its transcript at once, 25 s after the message
+# is typed into it, and never. tools/e2e_android.sh's chat_start_race sets
+# which, and checks the host's side.
+- runFlow:
+    when:
+      true: ${STEP == 'new-quick'}
+    commands:
+      - tapOn: "Chat settings"
+      - tapOn: "New chat"
+      - extendedWaitUntil:
+          visible: "Start a new chat…"
+          timeout: 10000
+      - longPressOn: "Start a new chat…"
+      - tapOn: "Paste"
+      - extendedWaitUntil:
+          visible: "(?s)\\[Image #1\\] .*\\.png"
+          timeout: 10000
+      - inputText: "new one"
+      - tapOn: "Send"
+      - extendedWaitUntil:
+          visible: "(?s).*The picture is red. Echo: .*new one.*"
+          timeout: 30000
+      - takeScreenshot: chat-start-race-quick
+- runFlow:
+    when:
+      true: ${STEP == 'new-late'}
+    commands:
+      - tapOn: "Chat settings"
+      - tapOn: "New chat"
+      - extendedWaitUntil:
+          visible: "Start a new chat…"
+          timeout: 10000
+      - longPressOn: "Start a new chat…"
+      - tapOn: "Paste"
+      - extendedWaitUntil:
+          visible: "(?s)\\[Image #1\\] .*\\.png"
+          timeout: 10000
+      - inputText: "new one"
+      - tapOn: "Send"
+      - extendedWaitUntil:
+          visible: "(?s).*The picture is red. Echo: .*new one.*"
+          timeout: 100000
+      - assertNotVisible: "(?i).*no transcript.*"
+      - takeScreenshot: chat-start-race-late
+- runFlow:
+    when:
+      true: ${STEP == 'new-never'}
+    commands:
+      - tapOn: "Chat settings"
+      - tapOn: "New chat"
+      - extendedWaitUntil:
+          visible: "Start a new chat…"
+          timeout: 10000
+      - longPressOn: "Start a new chat…"
+      - tapOn: "Paste"
+      - extendedWaitUntil:
+          visible: "(?s)\\[Image #1\\] .*\\.png"
+          timeout: 10000
+      - inputText: "new one"
+      - tapOn: "Send"
+      # The wait that gives up is twelve looks of ten seconds: this lets it
+      # (it is optional, and never found), then looks at what is on screen.
+      - extendedWaitUntil:
+          visible: "(?s).*The picture is red. Echo: .*new one.*"
+          timeout: 140000
+          optional: true
+      - assertNotVisible: "(?s).*The picture is red. Echo: .*new one.*"
+      - assertNotVisible: "Watching .* live."
+      - takeScreenshot: chat-start-race-never
+
 # refuse: step 6, a file the + button's picker offers that Claude cannot read.
 # Android's picker for pictures offers pictures alone, so a .txt never shows
 # there; a BMP is a picture to Android and not to Claude.
