@@ -281,7 +281,7 @@ Future<void> _endsApp(WidgetTester tester, String what) async {
   await _chord(tester);
   // Asked first when Ask before closing is on.
   if (_label('Close this window?').evaluate().isNotEmpty) {
-    await tester.tap(_label('Close window'));
+    await tester.tap(_label('Close window').last);
   }
   await Future<void>.delayed(const Duration(seconds: 15));
   _result('failed: the app did not end after $what');
@@ -356,7 +356,7 @@ Future<void> _k2(WidgetTester tester) async {
   expect(_closes(), hasLength(2), reason: 'Keep it closed a tab');
   await _chord(tester);
   await _until(tester, () => _asking, 'the chord to ask once more');
-  await tester.tap(_label('Close tab'));
+  await tester.tap(_label('Close tab').last);
   await _until(tester, () => _closes().length == 1, 'Close tab to close');
   _trace('k2: the chord asked, Keep it kept, Close tab closed');
 
@@ -391,14 +391,14 @@ Future<void> _k3(WidgetTester tester) async {
   expect(_closes(), hasLength(2), reason: 'Keep it closed the tab');
   await tester.tap(_firstClose);
   await _until(tester, () => _asking, 'the side list ✕ to ask again');
-  await tester.tap(_label('Close tab'));
+  await tester.tap(_label('Close tab').last);
   await _until(tester, () => _closes().length == 1, 'Close to close the tab');
   _trace('k3: the side list ✕ asked, Keep it kept, Close closed');
 
   // The chord, asked too: a tab, then the window.
   await _chord(tester);
   await _until(tester, () => _asking, 'the chord to ask');
-  await tester.tap(_label('Close tab'));
+  await tester.tap(_label('Close tab').last);
   await _until(tester, () => _closes().isEmpty, 'the chord to close the tab');
   await _until(tester, () => _onHome, 'Home');
   _trace('k3: the chord closed the last tab');
