@@ -1618,7 +1618,9 @@ Future<(String, int)> _mcSetup(WidgetTester tester, {bool file = true}) async {
     () => _in(find.byType(TerminalView), a).isNotEmpty && _drew(term()),
     'the shell to draw its prompt',
   );
-  term().terminal.textInput('stty -echo; cat -v');
+  term().terminal.textInput(
+    file ? 'stty -echo; cat -v' : 'stty -echo -icanon; cat -v',
+  );
   term().terminal.keyInput(TerminalKey.enter);
   await tester.pump(const Duration(milliseconds: 500));
   if (file) {
@@ -1641,7 +1643,16 @@ Future<(String, int)> _mcSetup(WidgetTester tester, {bool file = true}) async {
       'the file in the drawer',
     );
     await tester.pump(const Duration(milliseconds: 600));
-    await _click(tester, ids[0], a, _in(row, a).first);
+    // The first real click into a window may only focus it: tried again.
+    for (var i = 0; i < 3 && _in(_tabClose, a).length < 2; i++) {
+      if (_in(row, a).isEmpty) break;
+      await _click(tester, ids[0], a, _in(row, a).first);
+      await tester.pump(const Duration(seconds: 3));
+      _trace(
+        'mc: file click ${i + 1}: tabs ${_mcTabs(a)}, row still shown '
+        '${_in(row, a).isNotEmpty}',
+      );
+    }
     await _until(tester, () => _in(_tabClose, a).length == 2, 'a file tab');
     await tester.pump(const Duration(seconds: 1));
   }
@@ -1710,6 +1721,7 @@ Future<void> _mcCtrlW(WidgetTester tester) async {
     }
     return count;
   }
+
   await _mcFocus(xid);
   await _xdo(['key', 'ctrl+w']);
   await _xdo(['key', 'return']);
@@ -1721,63 +1733,76 @@ Future<void> _mcCtrlW(WidgetTester tester) async {
   _trace('mc: Ctrl+W reached the shell as ^W and closed nothing');
 }
 
-/// With a live shell: the red button asks to close the window, and ⌘W asks to
-/// close the tab; Keep it keeps each, Close tab closes the tab.
+/// With a live shell in a second window B (the last window quits without a
+/// question): the red button asks to close the window, and ⌘W asks to close
+/// the tab; Keep it keeps each, Close tab closes the tab, B stays.
 Future<void> _mcAsks(WidgetTester tester) async {
-  final (xid, a) = await _mcSetup(tester, file: false);
-  await _clickClose(tester, xid, a);
+  final (xidA, a) = await _mcSetup(tester, file: false);
+  await _newWindow(tester, xidA, 2);
+  final ids = await _windows();
+  final views = _views();
+  final b = views[1];
+  final xid = ids[1];
+  await _click(tester, xid, b, await _first(tester, _card, b, 'B\'s card'));
+  await _until(tester, () => _in(_tabClose, b).length == 1, 'a tab in B');
   await _until(
     tester,
-    () => _in(find.textContaining('Close this window?'), a).isNotEmpty,
+    () =>
+        _in(find.byType(TerminalView), b).isNotEmpty &&
+        _drew(_in(find.byType(TerminalView), b).first.widget as TerminalView),
+    'the shell in B to draw its prompt',
+  );
+  await tester.pump(const Duration(seconds: 1));
+
+  await _clickClose(tester, xid, b);
+  await _until(
+    tester,
+    () => _in(find.textContaining('Close this window?'), b).isNotEmpty,
     'the red button to ask',
   );
   await _click(
     tester,
     xid,
-    a,
-    await _first(tester, _button('Keep it'), a, 'Keep it'),
+    b,
+    await _first(tester, _button('Keep it'), b, 'Keep it'),
   );
   await tester.pump(const Duration(seconds: 2));
-  expect(
-    await _windows(),
-    hasLength(1),
-    reason: 'the window closed on Keep it',
-  );
-  expect(_in(_tabClose, a), hasLength(1), reason: 'the shell was lost');
+  expect(await _windows(), hasLength(2), reason: 'B closed on Keep it');
+  expect(_in(_tabClose, b), hasLength(1), reason: 'B lost its shell');
   _trace('mc: the red button asked, Keep it kept the window');
 
   await _mcFocus(xid);
   await _xdo(['key', 'cmd+w']);
   await _until(
     tester,
-    () => _in(find.textContaining('Close this tab?'), a).isNotEmpty,
+    () => _in(find.textContaining('Close this tab?'), b).isNotEmpty,
     'cmd+w to ask about the tab',
   );
   await _click(
     tester,
     xid,
-    a,
-    await _first(tester, _button('Keep it'), a, 'Keep it'),
+    b,
+    await _first(tester, _button('Keep it'), b, 'Keep it'),
   );
   await tester.pump(const Duration(seconds: 2));
-  expect(_in(_tabClose, a), hasLength(1), reason: 'Keep it closed the tab');
+  expect(_in(_tabClose, b), hasLength(1), reason: 'Keep it closed the tab');
   await _mcFocus(xid);
   await _xdo(['key', 'cmd+w']);
   await _until(
     tester,
-    () => _in(find.textContaining('Close this tab?'), a).isNotEmpty,
+    () => _in(find.textContaining('Close this tab?'), b).isNotEmpty,
     'cmd+w to ask again',
   );
   await _click(
     tester,
     xid,
-    a,
-    await _first(tester, _button('Close tab'), a, 'Close tab'),
+    b,
+    await _first(tester, _button('Close tab'), b, 'Close tab'),
   );
-  await _until(tester, () => _in(_tabClose, a).isEmpty, 'Close tab to close');
+  await _until(tester, () => _in(_tabClose, b).isEmpty, 'Close tab to close');
   expect(
     await _windows(),
-    hasLength(1),
+    hasLength(2),
     reason: 'the window went with the tab',
   );
   _trace('mc: ⌘W asked about the tab, Keep it kept, Close tab closed it only');
