@@ -542,6 +542,32 @@ class CopyOnSelectSetting extends ValueNotifier<bool> {
 /// The app's one; `main` reads the saved choice into it.
 final copyOnSelect = CopyOnSelectSetting();
 
+/// Whether closing a pane, a tab or a window with the close chord asks first,
+/// whatever it holds: for a key pressed by mistake. Off, only what runs
+/// something asks, as it always has.
+class AskBeforeClosingSetting extends ValueNotifier<bool> {
+  AskBeforeClosingSetting() : super(false);
+
+  static const _key = 'sshbox.close.ask';
+
+  /// Reads the saved choice. Nothing saved is off.
+  Future<void> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    value = prefs.getBool(_key) ?? false;
+  }
+
+  /// Applies to the next close, and is saved for the next start.
+  Future<void> choose(bool on) async {
+    value = on;
+    appLog.add('setting ask before closing $on');
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_key, on);
+  }
+}
+
+/// The app's one; `main` reads the saved choice into it.
+final askBeforeClosing = AskBeforeClosingSetting();
+
 /// Whether this computer's `~/.local/bin` holds the `jeansh` command, which a
 /// terminal here opens a file in a tab with. A write to the user's own
 /// folder, so their switch; desktop alone, and not on Windows, whose shells
@@ -746,6 +772,23 @@ class SettingsPage extends StatelessWidget {
                   ),
                   if (LinkModifierSetting.offered.length > 1)
                     const _LinkModifierTile(),
+                  const SizedBox(height: 20),
+                  ValueListenableBuilder(
+                    valueListenable: askBeforeClosing,
+                    builder: (context, on, _) => TuiSwitch(
+                      label: 'Ask before closing',
+                      logName: 'Ask before closing',
+                      value: on,
+                      onChanged: askBeforeClosing.choose,
+                    ),
+                  ),
+                  const _Note(
+                    'Asks first when a pane, a tab or a window is closed '
+                    'from the keyboard (⌘W, or Ctrl+Shift+W), so a key '
+                    'pressed by mistake closes nothing. A window closed by '
+                    'its own button asks too. A pane running a program '
+                    'always asks.',
+                  ),
                   const _GitSection(),
                   const _ChatSection(),
                   // Desktop alone: only a desktop has a shell of its own to

@@ -240,8 +240,56 @@ void main() {
       manager.resume(_host.id);
       expect(identical(manager.active, first), isTrue);
 
+      // Closing it lands on the tab shown before it, not on a neighbour.
       await manager.close(first.id);
+      expect(identical(manager.active, second), isTrue);
+
+      await manager.close(second.id);
       expect(manager.active, isNull);
+    });
+
+    test('closing the tab showing lands on the one shown before it', () async {
+      final a = manager.open(_host);
+      final b = manager.open(_otherHost);
+      final c = manager.open(_host);
+      // Shown last to first: c, then a (picked), then b (picked).
+      manager.select(a.id);
+      manager.select(b.id);
+      expect(manager.activeId, b.id);
+
+      await manager.close(b.id);
+      expect(manager.activeId, a.id, reason: 'a was shown just before b');
+      await manager.close(a.id);
+      expect(manager.activeId, c.id);
+      await manager.close(c.id);
+      expect(manager.activeId, isNull, reason: 'the host list is the last');
+    });
+
+    test('a file tab closing lands where the user was, a closed tab not', () {
+      final a = manager.open(_host);
+      final b = manager.open(_otherHost);
+      manager.openFile(a.id, '/x');
+      expect(manager.activeKind, TabKind.file);
+      // Go to b, then back to a's file, then close the file: b was before.
+      manager.select(b.id);
+      manager.select(a.id, kind: TabKind.file, path: '/x');
+      manager.closeFile(a.id, '/x');
+      expect(manager.activeId, b.id);
+
+      // A closed tab is never landed on: b's own file, opened and closed.
+      manager.openFile(b.id, '/y');
+      manager.select(a.id);
+      manager.select(b.id, kind: TabKind.file, path: '/y');
+      manager.closeFile(b.id, '/y');
+      expect(manager.activeId, a.id);
+    });
+
+    test('closing a tab not showing leaves the showing one alone', () async {
+      final a = manager.open(_host);
+      final b = manager.open(_otherHost);
+      manager.select(a.id);
+      await manager.close(b.id);
+      expect(manager.activeId, a.id);
     });
 
     test('hands queued shares over exactly once', () {

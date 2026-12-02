@@ -33,6 +33,7 @@ import 'html_outside.dart';
 import 'hosts_page.dart';
 import 'pane_ops.dart';
 import 'pane_record_page.dart';
+import 'settings_page.dart' show askBeforeClosing;
 import 'right_click.dart';
 import 'tab_groups.dart';
 import 'terminal_page.dart';
@@ -81,6 +82,7 @@ class TabsShell extends StatefulWidget {
     this.onOpenLocal,
     this.onOpenWsl,
     this.openDatabase,
+    this.onCloseWindow,
   });
 
   final HostRepository repository;
@@ -108,6 +110,11 @@ class TabsShell extends StatefulWidget {
   /// brings a stand-in.
   final DbOpener? openDatabase;
 
+  /// What the close chord does once no pane or tab is left to close: closes
+  /// this shell's window, which asks first when it must. Null leaves the key
+  /// to the platform.
+  final Future<void> Function()? onCloseWindow;
+
   @override
   State<TabsShell> createState() => _TabsShellState();
 }
@@ -129,10 +136,14 @@ class _TabsShellState extends State<TabsShell> {
     // Any connection in the app — a session, a port forward, a database
     // tunnel — saying it came up at a host's alternative address.
     IsolateTransport.onNotice = _showNotice;
+    widget.sessions.closeSmallest = closeSmallest;
   }
 
   @override
   void dispose() {
+    if (widget.sessions.closeSmallest == closeSmallest) {
+      widget.sessions.closeSmallest = null;
+    }
     widget.sessions.removeListener(_onSessionsChanged);
     _groups.dispose();
     transfers.removeListener(_onTransfers);
@@ -414,10 +425,11 @@ class _TabsShellState extends State<TabsShell> {
 
   /// Closes [tab], once its page says the changes not saved in its grid may
   /// go: closing it takes the page, and them, with it.
-  Future<void> _closeDatabase(DbTab tab) async {
+  Future<bool> _closeDatabase(DbTab tab) async {
     final page = _pageKeys[_dbIdOf(tab)]?.currentState;
-    if (page is DbBrowserPageState && !await page.mayDrop()) return;
+    if (page is DbBrowserPageState && !await page.mayDrop()) return false;
     widget.sessions.closeDb(tab);
+    return true;
   }
 
   /// Attach: a tmux session already running on [from]'s host, picked in
@@ -437,6 +449,109 @@ class _TabsShellState extends State<TabsShell> {
     pickTmux: true,
   );
 
+  bool _closing = false;
+
+  /// The id of the tab showing, null for the host list.
+  String? _activeTabId() {
+    final sessions = widget.sessions;
+    if (sessions.transfersActive && sessions.transfersTab) return _transfersId;
+    final db = sessions.activeDb;
+    if (db != null && sessions.dbTabs.contains(db)) return _dbIdOf(db);
+    final tab = _tabs()
+        .where(
+          (tab) =>
+              tab.session.id == sessions.activeId &&
+              tab.kind == sessions.activeKind &&
+              tab.path == sessions.activePath &&
+              tab.web == sessions.activeWeb,
+        )
+        .firstOrNull;
+    return tab == null ? null : _idOf(tab);
+  }
+
+  /// Closes the smallest thing the user is in, as the close chord asks, one
+  /// step: a page over the tabs, then the focused tmux pane, then the focused
+  /// pane of a group, then the tab, then, with the host list showing, the
+  /// window. Where the window's close is asked, it is [TabsShell.onCloseWindow]
+  /// that asks. Settings' "Ask before closing" asks before each step.
+  Future<void> closeSmallest() async {
+    if (!mounted) return;
+    final route = ModalRoute.of(context);
+    // A page or a question over the tabs is what is in front: it goes first.
+    if (route != null && !route.isCurrent) {
+      await Navigator.of(context).maybePop();
+      return;
+    }
+    if (_closing) return;
+    _closing = true;
+    try {
+      await _closeStep();
+    } finally {
+      _closing = false;
+    }
+  }
+
+  Future<void> _closeStep() async {
+    final id = _activeTabId();
+    if (id == null) return widget.onCloseWindow?.call();
+    final always = askBeforeClosing.value;
+    final tab = _tabs().where((tab) => _idOf(tab) == id).firstOrNull;
+    final session = tab?.session;
+    final tmux = tab?.kind == TabKind.terminal && session!.isConnected
+        ? session.tmux
+        : null;
+    final focused = tmux?.focused;
+    if (tmux != null && focused != null && tmux.panes.length > 1) {
+      await closeTmuxPane(context, tmux, focused, always: always);
+      return;
+    }
+    if (_groups.of(id) != null) {
+      await _closePaneOf(id, always: always);
+      return;
+    }
+    if (always && !await confirmCloseTab(context)) return;
+    if (!mounted) return;
+    await _closeById(id);
+  }
+
+  /// A tab, a database or the Transfers tab by its id, closed as its own
+  /// close button does. False when the database's tab kept itself open.
+  Future<bool> _closeById(String id) async {
+    final tab = _tabs().where((tab) => _idOf(tab) == id).firstOrNull;
+    if (tab != null) {
+      _closeTab(tab);
+      return true;
+    }
+    final db = widget.sessions.dbTabs
+        .where((tab) => _dbIdOf(tab) == id)
+        .firstOrNull;
+    if (db != null) return _closeDatabase(db);
+    if (id == _transfersId) widget.sessions.closeTransfers();
+    return true;
+  }
+
+  /// Shows the tab or database [id], as a tap on its chip does.
+  void _selectId(String id) {
+    final tab = _tabs().where((tab) => _idOf(tab) == id).firstOrNull;
+    if (tab != null) {
+      widget.sessions.select(
+        tab.session.id,
+        kind: tab.kind,
+        path: tab.path,
+        web: tab.web,
+      );
+      return;
+    }
+    final db = widget.sessions.dbTabs
+        .where((tab) => _dbIdOf(tab) == id)
+        .firstOrNull;
+    if (db != null) {
+      widget.sessions.select(null, db: db);
+    } else if (id == _transfersId) {
+      widget.sessions.showTransfers(select: true);
+    }
+  }
+
   void _closeTab(TabRef tab) => switch (tab.kind) {
     TabKind.terminal => _closeShell(tab.session),
     TabKind.chat => widget.sessions.closeChat(tab.session.id),
@@ -451,28 +566,32 @@ class _TabsShellState extends State<TabsShell> {
   /// tab, rather than only taking it out of the group, is what a pane's ×
   /// means everywhere else, and Take out of group stays for keeping the tab.
   /// Asked first when a shell in it is running something.
-  Future<void> _closePaneOf(String id) async {
+  ///
+  /// The pane focused before it takes the focus, the one the group's own
+  /// order puts beside it when none was. False when the user kept the pane.
+  Future<bool> _closePaneOf(String id, {bool always = false}) async {
     final tab = _tabs().where((tab) => _idOf(tab) == id).firstOrNull;
+    final next = _groups.of(id)?.recentExcept(id);
     if (tab != null && tab.kind == TabKind.terminal) {
       final now = tab.session.isConnected
           ? await tab.session.foreground()
           : null;
-      if (!mounted) return;
+      if (!mounted) return false;
       if (!await confirmClosePane(
         context,
         running: now != null && !now.shellInForeground,
+        always: always,
       )) {
-        return;
+        return false;
       }
-      if (!mounted) return;
-      return _closeTab(tab);
+    } else if (always &&
+        !await confirmClosePane(context, running: false, always: true)) {
+      return false;
     }
-    if (tab != null) return _closeTab(tab);
-    final db = widget.sessions.dbTabs
-        .where((tab) => _dbIdOf(tab) == id)
-        .firstOrNull;
-    if (db != null) return _closeDatabase(db);
-    if (id == _transfersId) widget.sessions.closeTransfers();
+    if (!mounted) return false;
+    final closed = await _closeById(id);
+    if (closed && mounted && next != null) _selectId(next);
+    return closed;
   }
 
   /// A shell tab's ✕. It ends the tab's tmux session, as it always has —
@@ -559,7 +678,7 @@ class _TabsShellState extends State<TabsShell> {
       (slot) => slot == active || slot is TabGroup && slot.ids.contains(active),
     );
     final group = showing < 0 ? null : slots[showing];
-    if (group is TabGroup) group.focused = active;
+    if (group is TabGroup) group.noteFocus(active);
 
     _shown.removeWhere((id) => !ids.contains(id));
     // Every pane of a group is showing, not only the focused one.
@@ -618,7 +737,9 @@ class _TabsShellState extends State<TabsShell> {
               onSelect: widget.sessions.select,
               onSelectDatabase: (tab) => widget.sessions.select(null, db: tab),
               onClose: _closeTab,
-              onClosePane: _closePaneOf,
+              onClosePane: (id) async {
+                await _closePaneOf(id);
+              },
               onCloseDatabase: _closeDatabase,
               showTransfers: showTransfers,
               onSelectTransfers: () =>
@@ -973,7 +1094,7 @@ class _TabStripState extends State<TabStrip> {
           : KeyEventResult.ignored;
     }
     final keys = HardwareKeyboard.instance;
-    final chord = paneChord(
+    final direction = paneChord(
       event.logicalKey,
       control: keys.isControlPressed,
       shift: keys.isShiftPressed,
@@ -984,16 +1105,13 @@ class _TabStripState extends State<TabStrip> {
     // Asked afresh: tmux moves its panes without this strip being drawn
     // again, and what could move last build is not what can move now.
     final ops = _activeOps?.call();
-    if (chord == null || ops == null || ops.close == null) {
+    if (direction == null || ops == null || ops.close == null) {
       return KeyEventResult.ignored;
     }
     _taken.add(event.logicalKey);
     if (event is KeyDownEvent) {
-      final action = chord.close ? ops.close : ops.move[chord.direction];
-      appLog.add(
-        chord.close ? 'action pane close key' : 'action pane move key',
-      );
-      action?.call();
+      appLog.add('action pane move key');
+      ops.move[direction]?.call();
     }
     return KeyEventResult.handled;
   }
