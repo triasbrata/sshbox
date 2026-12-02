@@ -377,6 +377,15 @@ jobs:
       # job, so failure() never uploaded its screenshots, and those failures were
       # the ones with nothing to look at. Maestro only takes these on a failed
       # step, so a run where every flow passed still uploads none.
+      - name: Say where Maestro's screenshots of a failure are
+        if: always()
+        run: |
+          shots=$(find ~/.maestro/tests -path '*/screenshots/*.png' 2>/dev/null | wc -l)
+          if [ "$shots" -gt 0 ]; then
+            echo "::notice::Maestro took $shots screenshot(s) on failed steps: artifact maestro-${{ github.run_id }}-android-${{ matrix.shard }}, one folder per flow run under <date>/<flow>/screenshots/ (the last one of a flow is its failed step)"
+            find ~/.maestro/tests -path '*/screenshots/*.png' 2>/dev/null | sed "s#.*/tests/##" | sort | head -40
+          fi
+
       - name: Keep Maestro's screenshots of a failure
         if: always()
         uses: actions/upload-artifact@v4
