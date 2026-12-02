@@ -525,8 +525,12 @@ Future<void> _k4(WidgetTester tester) async {
   // focused.
   final outside = _chipPoints(tester).last;
   await tester.tapAt(outside);
-  await tester.pump(const Duration(milliseconds: 900));
-  expect(_focusedMarker(), 'TAB4', reason: 'the outside tab is not shown');
+  await _until(
+    tester,
+    () => _focusedMarker() == 'TAB4',
+    'the outside tab to be shown (focus ${_focusedMarker()}, at $outside, '
+    'chips ${_chipPoints(tester)})',
+  );
   await tester.tapAt(_chipPoints(tester).first);
   await tester.pump(const Duration(milliseconds: 900));
   _trace('k4: back in the group, focus ${_focusedMarker()}');
