@@ -929,81 +929,26 @@ jobs:
           if [ "$status" -eq 0 ]; then echo "✅ native crash scrub: all verdicts"; else echo "❌ native crash scrub failed ($status)"; fi
           exit $status
 
-  # macOS, the several-windows phases (#344): their own job, beside the smoke
-  # tests, so neither ceiling grows. Real mouse and key events come from a
-  # small tool compiled here (tools/mw_mac_tool.swift). Report-only.
-  desktop-macos-windows:
-    if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'macos-desktop' }}
-    runs-on: macos-latest
-    timeout-minutes: 40
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.tag }}
-
-      - name: Set the version
-        if: inputs.version != ''
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          sed -i.orig "s/^version: .*/version: $VERSION/" pubspec.yaml && rm pubspec.yaml.orig
-
-      - uses: ./.github/actions/flutter
-        timeout-minutes: 15
-
-      - name: Drive the several windows
-        timeout-minutes: 30
-        run: |
-          feed=http://127.0.0.1:47719
-          E2E_MW_ONLY=1 tools/e2e_desktop.sh macos \
-            --dart-define=JEANSH_UPDATE_HOST=$feed \
-            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
-            --dart-define=JEANSH_VERSION=1.0.0+1
-
-  # macOS, the close chain (#391): ⌘W and ⌘⇧W close a file tab, then a shell
-  # tab, then a lone Home's window, never the window while a tab is left;
-  # Ctrl+W stays the shell's; the red button and ⌘W ask with a live shell.
-  # Real key and mouse events from tools/mw_mac_tool.swift. Report-only.
-  desktop-macos-close:
+  # macOS, the phases that drive real mouse and key events from a small tool
+  # compiled here (tools/mw_mac_tool.swift), in ONE job as separate steps, one
+  # step each, beside the smoke tests' job: a release starts two macOS jobs and
+  # not four. GitHub's macOS arm64 runners are short of capacity, and a job it
+  # cannot place for ~16 minutes is cancelled ("The job was not acquired by
+  # Runner of type hosted even after multiple attempts", run 46966210364), so
+  # every macOS job is one more chance of that. Each step keeps the budget it
+  # had as a job of its own (no step's timeout was raised); the job's is their
+  # sum with the setup. A step that fails does not stop the next one. Report-only.
+  #   - the several-windows phases (#344);
+  #   - the close chain (#391): cmd+W and cmd+shift+W close a file tab, then a
+  #     shell tab, then a lone Home's window, never the window while a tab is
+  #     left; Ctrl+W stays the shell's; the red button and cmd+W ask with a live
+  #     shell;
+  #   - closing and moving panes (#385), the cmd variants, with tmux from Homebrew.
+  # `only: macos-desktop` runs all three; `only: macos-close` the close chain.
+  desktop-macos-phases:
     if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'macos-desktop' || inputs.only == 'macos-close' }}
     runs-on: macos-latest
-    timeout-minutes: 40
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.tag }}
-
-      - name: Set the version
-        if: inputs.version != ''
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          sed -i.orig "s/^version: .*/version: $VERSION/" pubspec.yaml && rm pubspec.yaml.orig
-
-      - uses: ./.github/actions/flutter
-        timeout-minutes: 15
-
-      - name: Drive the close chain
-        timeout-minutes: 25
-        env:
-          E2E_MW_ONLY: "1"
-          E2E_MW_PHASES: "mc1 mc2 mc3 mc4"
-        run: |
-          feed=http://127.0.0.1:47719
-          tools/e2e_desktop.sh macos \
-            --dart-define=JEANSH_UPDATE_HOST=$feed \
-            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
-            --dart-define=JEANSH_VERSION=1.0.0+1
-
-  # macOS, closing and moving panes (#385), the ⌘ variants: a job of its own.
-  # tmux from Homebrew, real mouse and key events from a small tool compiled
-  # here (tools/mw_mac_tool.swift). Report-only.
-  desktop-macos-panes:
-    if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'macos-desktop' }}
-    runs-on: macos-latest
-    timeout-minutes: 40
+    timeout-minutes: 110
     continue-on-error: true
     steps:
       - uses: actions/checkout@v7
@@ -1021,9 +966,34 @@ jobs:
         timeout-minutes: 15
 
       - run: brew install tmux
+        if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'macos-desktop' }}
         timeout-minutes: 5
 
+      - name: Drive the several windows
+        if: ${{ !cancelled() && (!inputs.only || inputs.only == 'all' || inputs.only == 'macos-desktop') }}
+        timeout-minutes: 30
+        run: |
+          feed=http://127.0.0.1:47719
+          E2E_MW_ONLY=1 tools/e2e_desktop.sh macos \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
+
+      - name: Drive the close chain
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
+        env:
+          E2E_MW_ONLY: "1"
+          E2E_MW_PHASES: "mc1 mc2 mc3 mc4"
+        run: |
+          feed=http://127.0.0.1:47719
+          tools/e2e_desktop.sh macos \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
+
       - name: Drive the panes
+        if: ${{ !cancelled() && (!inputs.only || inputs.only == 'all' || inputs.only == 'macos-desktop') }}
         timeout-minutes: 25
         env:
           E2E_PANE_ONLY: "1"
