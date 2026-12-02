@@ -860,49 +860,38 @@ Future<void> _p7(WidgetTester tester) async {
   expect(presses, 1);
 }
 
-/// m1 (macOS). ⌘W closes the window, not a pane: with one pane in a tab
-/// that runs a shell, in a window beside another, it asks to close the
-/// window and closes nothing else; ⌘⇧W and ⌘⇧← with one pane close and move
-/// nothing.
+/// m1 (macOS). With one pane in a tab that runs a shell, ⌘⇧← moves nothing;
+/// ⌘⇧W closes the smallest thing the user is in (#391), the tab, with no
+/// question while Ask before closing is off, and the window stays.
 Future<void> _m1(WidgetTester tester) async {
   await _shell(tester);
-  // Negative: one pane, the pane chords do nothing.
-  await _key('cmd+shift+w');
+  // Negative: one pane, the move chord does nothing.
   await _key('cmd+shift+left');
   await tester.pump(const Duration(seconds: 2));
   expect(
     await _panes(),
     hasLength(1),
-    reason: 'a pane chord changed a lone pane',
+    reason: 'the move chord changed a lone pane',
   );
   expect(await _sessionAlive(), isTrue);
   expect(_tabCloses, findsOneWidget);
+  expect((await macWindows()), hasLength(1));
+  _trace('m1: with one pane ⌘⇧← moved nothing');
+
+  // Positive: ⌘⇧W closes the tab, not the window.
+  await _key('cmd+shift+w');
+  await _until(
+    tester,
+    () async => _tabCloses.evaluate().isEmpty,
+    '⌘⇧W to close the tab of a lone pane',
+  );
+  await tester.pump(const Duration(seconds: 2));
   expect(
     (await macWindows()),
     hasLength(1),
-    reason: 'a pane chord closed the window',
+    reason: '⌘⇧W closed the window with a tab to close',
   );
-  _trace('m1: with one pane ⌘⇧W and ⌘⇧← closed and moved nothing');
-
-  // ⌘N opens a second window, so closing the first leaves the app running.
-  await _key('cmd+n');
-  await _until(
-    tester,
-    () async => (await macWindows()).length == 2,
-    'a second window',
-  );
-  await _focusWindow();
-  await tester.pump(const Duration(seconds: 1));
-  await _key('cmd+w');
-  await _until(
-    tester,
-    () =>
-        _label('Close this window?').evaluate().isNotEmpty ||
-        find.textContaining('Close this window?').evaluate().isNotEmpty,
-    'the question ⌘W asks of a window with a shell',
-  );
-  expect(await _panes(), hasLength(1), reason: '⌘W closed a pane');
-  _trace('m1: ⌘W asked to close the window, and no pane went');
+  _trace('m1: ⌘⇧W closed the lone pane\'s tab and kept the window');
 }
 
 /// m2 (macOS). With two panes ⌘⇧← moves the focused pane left and ⌘⇧W
