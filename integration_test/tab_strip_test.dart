@@ -168,13 +168,17 @@ List<Rect> _chips(WidgetTester tester) {
   );
   final rects = <Rect>[];
   for (final close in closes.evaluate()) {
-    final chip = find
+    // The chip is the widest InkWell round the ✕, not the ✕'s own.
+    final around = find
         .ancestor(
           of: find.byWidget(close.widget),
           matching: find.byType(InkWell),
         )
-        .first;
-    rects.add(tester.getRect(chip));
+        .evaluate()
+        .map((e) => tester.getRect(find.byWidget(e.widget)))
+        .toList();
+    around.sort((a, b) => b.width.compareTo(a.width));
+    rects.add(around.first);
   }
   // Along the strip, whichever way it runs.
   final vertical =
@@ -495,6 +499,12 @@ Future<void> _s1(WidgetTester tester) async {
   // The divider dragged 120 px wider.
   final handle = _handle(tester);
   await _drag(tester, handle.center, handle.center + const Offset(120, 0));
+  await tester.pump(const Duration(seconds: 2));
+  // What the app kept of it, and what is drawn.
+  final kept = (jsonDecode(await _savedTabs()) as Map)['sideWidth'];
+  _trace(
+    's1: after the divider drag, kept sideWidth $kept, drawn ${_handle(tester)}',
+  );
   await _until(
     tester,
     () => (_handle(tester).right - 320).abs() < 6,
