@@ -113,6 +113,6 @@ bool closeChord(
 }) {
   if (key != LogicalKeyboardKey.keyW || alt) return false;
   return platform == TargetPlatform.macOS
-      ? meta && !control
+      ? false
       : control && shift && !meta;
 }
