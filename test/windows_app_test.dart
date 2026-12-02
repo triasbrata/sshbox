@@ -223,6 +223,26 @@ void main() {
     },
   );
 
+  testWidgets('a window is told whether it is the key one, as the runner says '
+      'which window took the key', (tester) async {
+    final runner = await _start(tester, _Shell());
+    BuildContext first() => tester.element(find.byType(HostsPage));
+    expect(WindowKey.of(first()), isTrue);
+
+    // A second window opens in front: the first is not the key one now.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await _settle(tester);
+    expect(runner.opened, hasLength(1));
+    expect(WindowKey.of(first()), isFalse);
+
+    // The user clicks the first again: the runner says it became key.
+    runner.say.add(const WindowFocused(0));
+    await _settle(tester);
+    expect(WindowKey.of(first()), isTrue);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   testWidgets('a link to a host opens it in the window the user is in', (
     tester,
   ) async {
