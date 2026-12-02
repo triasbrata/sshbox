@@ -335,7 +335,11 @@ mw_phases_macos() {
       # The first-run slides are done: their Skip is tapped through the test
       # binding's own first view, which a runner with several views has not.
       *) defaults delete "$domain" >/dev/null 2>&1
-         defaults write "$domain" flutter.sshbox.onboarding.done -bool true ;;
+         defaults write "$domain" flutter.sshbox.onboarding.done -bool true
+         # The close chain's phases that count presses and not questions.
+         case "$phase" in
+           mc1|mc2|mc3) defaults write "$domain" flutter.sshbox.close.ask -bool false ;;
+         esac ;;
     esac
     rm -f "$runner_log"
     JEANSH_E2E_MW_DIR="$data" JEANSH_E2E_MW_TOOL="$tool" \

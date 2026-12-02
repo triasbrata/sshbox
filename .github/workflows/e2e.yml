@@ -935,6 +935,42 @@ jobs:
             --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
             --dart-define=JEANSH_VERSION=1.0.0+1
 
+  # macOS, the close chain (#391): ⌘W and ⌘⇧W close a file tab, then a shell
+  # tab, then a lone Home's window, never the window while a tab is left;
+  # Ctrl+W stays the shell's; the red button and ⌘W ask with a live shell.
+  # Real key and mouse events from tools/mw_mac_tool.swift. Report-only.
+  desktop-macos-close:
+    if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'macos-desktop' || inputs.only == 'macos-close' }}
+    runs-on: macos-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Set the version
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          sed -i.orig "s/^version: .*/version: $VERSION/" pubspec.yaml && rm pubspec.yaml.orig
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: Drive the close chain
+        timeout-minutes: 25
+        env:
+          E2E_MW_ONLY: "1"
+          E2E_MW_PHASES: "mc1 mc2 mc3 mc4"
+        run: |
+          feed=http://127.0.0.1:47719
+          tools/e2e_desktop.sh macos \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
+
   # macOS, closing and moving panes (#385), the ⌘ variants: a job of its own.
   # tmux from Homebrew, real mouse and key events from a small tool compiled
   # here (tools/mw_mac_tool.swift). Report-only.
