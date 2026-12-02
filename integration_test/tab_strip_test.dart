@@ -87,7 +87,8 @@ Future<void> _until(
   while (!await done()) {
     if (DateTime.now().isAfter(end)) {
       _trace(
-        'gave up on $what; chips ${_chips(tester).map((c) => c.center).toList()}',
+        'gave up on $what; chips ${_chips(tester).map((c) => c.center).toList()}; '
+        'handle ${find.byKey(const ValueKey('tab-strip-handle')).evaluate().isEmpty ? null : tester.getRect(find.byKey(const ValueKey('tab-strip-handle')))}',
       );
       fail('Gave up waiting for $what');
     }
@@ -149,7 +150,8 @@ void _run(TerminalView view, String command) {
 
 /// The marker (TAB1…) the visible shell has printed, or null.
 String? _marker() {
-  final view = _focused();
+  // The shell on show: the others are off stage.
+  final view = _terminals().firstOrNull;
   if (view == null) return null;
   for (final line in _lines(view)) {
     if (RegExp(r'^TAB\d$').hasMatch(line)) return line;

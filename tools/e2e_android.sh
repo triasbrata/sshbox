@@ -36,7 +36,7 @@ UNITS=(smoke connect_and_keybar
   chat_effort chat_cwd
   folder_zip chat_outbox chat_outbox_reconnect chat_fixes
   chat_edit_previous chat_ask_watched chat_slash chat_ask chat_follow_jump
-  chat_tasks bug_button tmux_mouse_reattach pane_menu text_size_home soft_backspace
+  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip text_size_home soft_backspace
   # Near the end, since they leave their session's tab open; text_size last.
   md_rich_text md_rich_caret md_rich_speed md_touch_scroll md_mermaid md_chrome editor_save file_editor text_size)
 if [ "${E2E_UNITS:-}" = list ]; then
@@ -3344,6 +3344,120 @@ pane_menu_expect() {
   esac
 }
 
+# #392: a finger reorders the tab strip from a long press and a move, with no
+# menu; a long press with no move opens the menu on release; a swipe with no
+# long press reorders nothing. Two tabs (.maestro/tab_strip_a), then adb's own
+# touches on the strip, asking after each what the app saved of the order
+# (shared_prefs: the "order" of sshbox.tabs.v1, there only once a tab was
+# dragged) and what is on screen.
+tab_strip() {
+  local status=0 chips x1 y1 x2 y2
+  flow tab_strip_a || status=1
+  chips=$(strip_chips)
+  echo "tab_strip chips: $(printf '%s' "$chips" | tr '\n' '|')"
+  if [ "$(printf '%s\n' "$chips" | grep -c .)" -lt 2 ]; then
+    echo "::error::tab strip: fewer than two tab chips found on the strip"
+    return 1
+  fi
+  read -r x1 y1 <<<"$(printf '%s\n' "$chips" | sed -n 1p)"
+  read -r x2 y2 <<<"$(printf '%s\n' "$chips" | sed -n 2p)"
+
+  # Negative: a long press that does not move opens the menu on release,
+  # and reorders nothing.
+  adb shell input swipe "$x1" "$y1" "$x1" "$y1" 1000
+  sleep 1
+  if strip_dump | grep -q 'Duplicate session'; then
+    echo "✅ tab strip: a long press with no move opened the tab's menu"
+  else
+    echo "::error::tab strip: a long press with no move opened no menu"
+    status=1
+  fi
+  adb shell input keyevent 4
+  sleep 1
+  strip_expect_order none "after the long press with no move" || status=1
+
+  # Negative: a swipe with no long press reorders nothing.
+  adb shell input swipe "$x1" "$y1" "$((x2 + 60))" "$y1" 150
+  sleep 2
+  strip_expect_order none "after a swipe with no long press" || status=1
+  if strip_dump | grep -q 'Duplicate session'; then
+    echo "::error::tab strip: a swipe opened the tab's menu"
+    status=1
+  fi
+
+  # Positive: a long press, then a move past the second tab.
+  adb shell input motionevent DOWN "$x1" "$y1"
+  sleep 1
+  adb shell input motionevent MOVE "$((x1 + 60))" "$y1"
+  sleep 0.2
+  adb shell input motionevent MOVE "$((x2 + 60))" "$y1"
+  sleep 0.2
+  adb shell input motionevent MOVE "$((x2 + 80))" "$y1"
+  sleep 0.2
+  adb shell input motionevent UP "$((x2 + 80))" "$y1"
+  sleep 2
+  strip_expect_order saved "after a long press and a move" || status=1
+  if strip_dump | grep -q 'Duplicate session'; then
+    echo "::error::tab strip: the drag opened the tab's menu"
+    status=1
+  else
+    echo "✅ tab strip: the drag opened no menu"
+  fi
+
+  flow tab_strip_b || status=1
+  find "$ROOT" "$HOME/.maestro" -maxdepth 6 -name 'tab-strip-*.png' \
+    -exec mv -f {} "$EVIDENCE/" \; 2>/dev/null
+  return "$status"
+}
+
+# The view tree, as uiautomator dumps it.
+strip_dump() {
+  adb shell uiautomator dump /sdcard/strip.xml >/dev/null 2>&1
+  adb shell cat /sdcard/strip.xml
+}
+
+# "x y" of each tab chip on the strip, left to right: the nodes named after
+# the host in the top band of the screen.
+strip_chips() {
+  strip_dump | python3 -c '
+import re, sys
+x = sys.stdin.read()
+seen, out = set(), []
+for node in re.findall(r"<node [^>]*>", x):
+    words = " ".join(re.findall(r"(?:text|content-desc)=\"([^\"]*)\"", node))
+    b = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", node)
+    if not b or "WSL via" not in words:
+        continue
+    l, t, r, bt = map(int, b.groups())
+    if t > 260 or (r - l) < 40 or (l, t, r, bt) in seen:
+        continue
+    seen.add((l, t, r, bt))
+    out.append(((l + r) // 2, (t + bt) // 2, l))
+for cx, cy, l in sorted(out, key=lambda c: c[2]):
+    print(cx, cy)
+'
+}
+
+# Whether the app has saved an order for the tabs: none until one is dragged.
+strip_expect_order() {
+  local want=$1 when=$2 i have=0
+  for i in 1 2 3 4 5; do
+    if adb shell "run-as $APP_PKG cat shared_prefs/FlutterSharedPreferences.xml" 2>/dev/null |
+      grep -q '&quot;order&quot;:\['; then
+      have=1
+      break
+    fi
+    [ "$want" = saved ] || break
+    sleep 2
+  done
+  if { [ "$want" = saved ] && [ "$have" = 1 ]; } || { [ "$want" = none ] && [ "$have" = 0 ]; }; then
+    echo "✅ tab strip: $([ "$want" = saved ] && echo "an order was saved" || echo "no order was saved") $when"
+  else
+    echo "::error::tab strip: $([ "$have" = 1 ] && echo "an order was saved" || echo "no order was saved") $when, wanted $want"
+    return 1
+  fi
+}
+
 # #216: Home's Text size control and Settings' slider (.maestro/text_size_home).
 text_size_home() {
   local status=0
@@ -4513,7 +4627,7 @@ u_chat_fixes() { report_bare chat_fixes chat_fixes; }
 u_chat_edit_previous() { gate chat_edit_previous chat_edit_previous; }
 u_chat_follow_jump() { gate chat_follow_jump chat_follow_jump; }
 for name in chat_ask_watched chat_slash chat_ask \
-  chat_tasks bug_button tmux_mouse_reattach pane_menu text_size_home soft_backspace; do
+  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip text_size_home soft_backspace; do
   eval "u_$name() { report $name $name; }"
 done
 # Not swipe_cursor, which reads the shell's working directory off the tab's

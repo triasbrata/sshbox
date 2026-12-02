@@ -1,0 +1,36 @@
+# #392, first part: two tabs on one host, as Duplicate session makes them, and
+# the app left running for the block (tools/e2e_android.sh's tab_strip) to
+# press, hold and move on the strip with adb's own touches, asking what the
+# app saved of the tabs' order after each. A finger reorders only from a long
+# press and a move; a long press without a move opens the menu on release; a
+# swipe with no long press reorders nothing.
+appId: cloud.brata.terminal
+env:
+  HOST_LABEL: "WSL via"
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 15000
+- tapOn: '(?s).*${HOST_LABEL}.*\n.*'
+- tapOn:
+    text: "Trust"
+    optional: true
+- extendedWaitUntil:
+    visible: "Upload a file to /tmp"
+    timeout: 30000
+
+- longPressOn: "(?s)${HOST_LABEL}.*"
+- tapOn: "Duplicate session"
+- tapOn:
+    text: "Trust"
+    optional: true
+- extendedWaitUntil:
+    visible: "Upload a file to /tmp"
+    timeout: 30000
+# Two tabs: the second one's close button exists.
+- assertVisible:
+    text: "(?s)Close .*"
+    index: 1
