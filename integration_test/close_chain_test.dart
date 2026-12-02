@@ -145,14 +145,20 @@ void _run(TerminalView view, String command) {
 /// The tabs' ✕ buttons, one a tab (Home has none).
 List<Element> _closes() => find
     .byWidgetPredicate(
-      (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
+      (w) =>
+          w is Tooltip &&
+          (w.message ?? '').startsWith('Close ') &&
+          !(w.message ?? '').toLowerCase().contains('pane'),
     )
     .evaluate()
     .toList();
 
 Finder get _firstClose => find
     .byWidgetPredicate(
-      (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
+      (w) =>
+          w is Tooltip &&
+          (w.message ?? '').startsWith('Close ') &&
+          !(w.message ?? '').toLowerCase().contains('pane'),
     )
     .first;
 
