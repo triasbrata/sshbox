@@ -48,6 +48,77 @@ void main() {
     ]);
   });
 
+  group('paths with spaces and shell escapes', () {
+    test('backslash escapes are one link, unescaped', () {
+      expect(links(r'cat ~/ini\ file\(20\).txt now'), [
+        r'path ~/ini file(20).txt null ~/ini\ file\(20\).txt',
+      ]);
+      expect(
+        links(
+          r'./a\ \&\ b\\c\'
+          "'"
+          'd.txt',
+        ),
+        [r"path ./a & b\c'd.txt null ./a\ \&\ b\\c\'d.txt"],
+      );
+    });
+
+    test('a path at the line end, with a sentence stop and a line number', () {
+      expect(links(r'see ~/my\ notes.md.'), [
+        r'path ~/my notes.md null ~/my\ notes.md',
+      ]);
+      expect(links(r'/tmp/a\ b.dart:12:3 x'), [
+        r'path /tmp/a b.dart 12 /tmp/a\ b.dart:12:3',
+      ]);
+      // An escaped closing bracket is part of the name, not punctuation.
+      expect(links(r'(~/a\ b\))'), [r'path ~/a b) null ~/a\ b\)']);
+    });
+
+    test('quoted paths, single and double', () {
+      expect(links("open '~/a b.txt' and \"./c d/e f\""), [
+        'path ~/a b.txt null ~/a b.txt',
+        'path ./c d/e f null ./c d/e f',
+      ]);
+      expect(links(r'"~/say \"hi\" $x.txt"'), [
+        r'path ~/say "hi" $x.txt null ~/say \"hi\" $x.txt',
+      ]);
+    });
+
+    test("ls's quoting: 'a b.txt' is a maybe, \$'…' decodes its bytes", () {
+      expect(links("'my file (1).txt'  other"), [
+        'name my file (1).txt null my file (1).txt',
+      ]);
+      expect(links(r"$'./caf\303\251 b.txt' x"), [
+        r'path ./café b.txt null ./caf\303\251 b.txt',
+      ]);
+    });
+
+    test('mixed with URLs and plain paths', () {
+      expect(links(r'https://x.dev/a\ b ~/p\ q /etc/hosts'), [
+        r'url https://x.dev/a\ null https://x.dev/a\',
+        r'path ~/p q null ~/p\ q',
+        'path /etc/hosts null /etc/hosts',
+      ]);
+    });
+
+    test('a name that holds a command stays a name', () {
+      expect(links(r'~/a\ $(touch\ x)\;`id`.txt'), [
+        r'path ~/a $(touch x);`id`.txt null ~/a\ $(touch\ x)\;`id`.txt',
+      ]);
+    });
+
+    test('false positives: no path prefix, no closing quote, controls', () {
+      expect(links(r'foo\ bar baz'), isEmpty);
+      expect(links("say 'hello world and ./x"), ['path ./x null ./x']);
+      expect(links("'hello world'"), isEmpty);
+      // A newline or tab in a name is refused, not opened.
+      expect(links(r"$'./a\nb c'"), isEmpty);
+      expect(links(r"$'./a\tb c'"), isEmpty);
+      expect(links(r"$'./bad\377 c'"), isEmpty);
+      expect(links(r'"//"'), isEmpty);
+    });
+  });
+
   test('a path the terminal wrapped is found whole, from either row', () {
     final terminal = Terminal()..resize(20, 5);
     // "open lib/src/ui/term" | "inal_page.dart now"

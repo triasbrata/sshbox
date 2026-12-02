@@ -56,6 +56,9 @@ final _email = RegExp(r'^[\w.+-]+@[\w-]+(\.[\w-]+)+$');
 /// A file on the host by its path: absolute, from home, or from here.
 final _path = RegExp(r'^(/|~/|\./|\.\./)[^\s]*[^/\s]$');
 
+/// The same, once unescaped, so it may hold spaces.
+final _spacedPath = RegExp(r'^(/|~/|\./|\.\./).*[^/]$');
+
 /// iTerm2's pane menu, as far as Jeansh has each of its items, in its order.
 ///
 /// Not here, Jeansh having nothing like them: New Window, Add Trigger, Send
@@ -74,8 +77,27 @@ List<TuiMenuEntry<VoidCallback>> paneMenuEntries(
   final single = words != null && !words.contains(RegExp(r'\s'));
   final email = single && _email.hasMatch(words) ? words : null;
   final path = single && _path.hasMatch(words) ? words : null;
-  final found = single ? findLinks(words) : const <LinkCandidate>[];
-  final target = found.length == 1 ? found.single : null;
+  // A selection with spaces is one link only when it is a single escaped or
+  // quoted path covering all of it, quotes aside: `~/my\ file.txt`, `'./a b'`.
+  final found = words == null || words.contains('\n')
+      ? const <LinkCandidate>[]
+      : findLinks(words);
+  final LinkCandidate? whole =
+      words != null &&
+          !single &&
+          found.length == 1 &&
+          found.single.kind != LinkKind.url &&
+          found.single.start <= 1 &&
+          words.length - found.single.end <= 1
+      ? found.single
+      : null;
+  final target = single ? (found.length == 1 ? found.single : null) : whole;
+  final spaced =
+      whole != null &&
+          whole.kind == LinkKind.path &&
+          _spacedPath.hasMatch(whole.target)
+      ? whole.target
+      : null;
 
   TuiMenuItem<VoidCallback> item(String label, VoidCallback? onTap) =>
       menuAction(label, onTap ?? () {}, enabled: onTap != null);
@@ -112,8 +134,12 @@ List<TuiMenuEntry<VoidCallback>> paneMenuEntries(
           : () => menu.openUrl(Uri(scheme: 'mailto', path: email)),
     ),
     item(
-      path == null ? 'Download with scp' : 'Download $path',
-      path == null || download == null ? null : () => download(path),
+      (path ?? spaced) == null
+          ? 'Download with scp'
+          : 'Download ${path ?? spaced}',
+      (path ?? spaced) == null || download == null
+          ? null
+          : () => download((path ?? spaced)!),
     ),
     item(
       'Open selection',
