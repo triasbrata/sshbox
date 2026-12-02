@@ -338,7 +338,7 @@ mw_phases_macos() {
          defaults write "$domain" flutter.sshbox.onboarding.done -bool true
          # The close chain's phases that count presses and not questions.
          case "$phase" in
-           mc1|mc2|mc3) defaults write "$domain" flutter.sshbox.close.ask -bool false ;;
+           mc4) defaults write "$domain" flutter.sshbox.close.ask -bool true ;;
          esac ;;
     esac
     rm -f "$runner_log"

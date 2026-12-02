@@ -1600,7 +1600,10 @@ Future<void> _drop(WidgetTester tester) async {
 
 /// The tab ✕ tooltips of view [a], in strip order.
 List<String> _mcTabs(int a) => [
-  for (final e in _in(_tabClose, a)) (e.widget as Tooltip).message ?? '',
+  for (final e in _in(_tabClose, a))
+    // The drawer's own × is no tab.
+    if ((e.widget as Tooltip).message != 'Close files')
+      (e.widget as Tooltip).message ?? '',
 ];
 
 /// One window with a live Local shell (stty -echo; cat -v, so a key the
@@ -1610,7 +1613,7 @@ Future<(String, int)> _mcSetup(WidgetTester tester, {bool file = true}) async {
   final ids = await _windowsAre(tester, 1);
   final a = _views().single;
   await _click(tester, ids[0], a, await _first(tester, _card, a, 'the card'));
-  await _until(tester, () => _in(_tabClose, a).length == 1, 'a shell tab');
+  await _until(tester, () => _mcTabs(a).length == 1, 'a shell tab');
   TerminalView term() =>
       _in(find.byType(TerminalView), a).first.widget as TerminalView;
   await _until(
@@ -1644,7 +1647,7 @@ Future<(String, int)> _mcSetup(WidgetTester tester, {bool file = true}) async {
     );
     await tester.pump(const Duration(milliseconds: 600));
     // The first real click into a window may only focus it: tried again.
-    for (var i = 0; i < 3 && _in(_tabClose, a).length < 2; i++) {
+    for (var i = 0; i < 3 && _mcTabs(a).length < 2; i++) {
       if (_in(row, a).isEmpty) break;
       await _click(tester, ids[0], a, _in(row, a).first);
       await tester.pump(const Duration(seconds: 3));
@@ -1653,7 +1656,7 @@ Future<(String, int)> _mcSetup(WidgetTester tester, {bool file = true}) async {
         '${_in(row, a).isNotEmpty}',
       );
     }
-    await _until(tester, () => _in(_tabClose, a).length == 2, 'a file tab');
+    await _until(tester, () => _mcTabs(a).length == 2, 'a file tab');
     await tester.pump(const Duration(seconds: 1));
   }
   return (ids[0], a);
@@ -1684,25 +1687,17 @@ Future<void> _mcChain(WidgetTester tester, String chord) async {
     '${heard.skip(heard.length > 6 ? heard.length - 6 : 0).join(' | ')}; '
     'tabs ${_mcTabs(a)}, windows ${await _windows()}',
   );
-  await _until(
-    tester,
-    () => _in(_tabClose, a).length == 1,
-    'the file tab to close',
-  );
+  await _until(tester, () => _mcTabs(a).length == 1, 'the file tab to close');
   // Two seconds for a second step, were the press taken twice.
   await tester.pump(const Duration(seconds: 2));
-  expect(_in(_tabClose, a), hasLength(1), reason: 'one press closed two tabs');
+  expect(_mcTabs(a), hasLength(1), reason: 'one press closed two tabs');
   expect(_mcTabs(a), [before.first], reason: 'the shell tab is the one left');
   expect(await _windows(), hasLength(1), reason: '$chord closed the window');
   _trace('mc: $chord closed the file tab alone, window kept');
 
   await _mcFocus(xid);
   await _xdo(['key', chord]);
-  await _until(
-    tester,
-    () => _in(_tabClose, a).isEmpty,
-    'the shell tab to close',
-  );
+  await _until(tester, () => _mcTabs(a).isEmpty, 'the shell tab to close');
   await tester.pump(const Duration(seconds: 2));
   expect(await _windows(), hasLength(1), reason: '$chord closed the window');
   expect(_in(find.text('Home'), a), isNotEmpty);
@@ -1737,7 +1732,7 @@ Future<void> _mcCtrlW(WidgetTester tester) async {
   await _xdo(['key', 'return']);
   await _until(tester, () => carets() == 1, 'Ctrl+W to reach the shell');
   await tester.pump(const Duration(seconds: 2));
-  expect(_in(_tabClose, a), hasLength(1), reason: 'Ctrl+W closed the tab');
+  expect(_mcTabs(a), hasLength(1), reason: 'Ctrl+W closed the tab');
   expect(await _windows(), hasLength(1), reason: 'Ctrl+W closed the window');
   expect(_in(find.byType(TuiDialog), a), isEmpty, reason: 'Ctrl+W asked');
   _trace('mc: Ctrl+W reached the shell as ^W and closed nothing');
@@ -1754,7 +1749,7 @@ Future<void> _mcAsks(WidgetTester tester) async {
   final b = views[1];
   final xid = ids[1];
   await _click(tester, xid, b, await _first(tester, _card, b, 'B\'s card'));
-  await _until(tester, () => _in(_tabClose, b).length == 1, 'a tab in B');
+  await _until(tester, () => _mcTabs(b).length == 1, 'a tab in B');
   await _until(
     tester,
     () =>
@@ -1778,7 +1773,7 @@ Future<void> _mcAsks(WidgetTester tester) async {
   );
   await tester.pump(const Duration(seconds: 2));
   expect(await _windows(), hasLength(2), reason: 'B closed on Keep it');
-  expect(_in(_tabClose, b), hasLength(1), reason: 'B lost its shell');
+  expect(_mcTabs(b), hasLength(1), reason: 'B lost its shell');
   _trace('mc: the red button asked, Keep it kept the window');
 
   await _mcFocus(xid);
@@ -1795,7 +1790,7 @@ Future<void> _mcAsks(WidgetTester tester) async {
     await _first(tester, _button('Keep it'), b, 'Keep it'),
   );
   await tester.pump(const Duration(seconds: 2));
-  expect(_in(_tabClose, b), hasLength(1), reason: 'Keep it closed the tab');
+  expect(_mcTabs(b), hasLength(1), reason: 'Keep it closed the tab');
   await _mcFocus(xid);
   await _xdo(['key', 'cmd+w']);
   await _until(
@@ -1809,7 +1804,7 @@ Future<void> _mcAsks(WidgetTester tester) async {
     b,
     await _first(tester, _button('Close tab'), b, 'Close tab'),
   );
-  await _until(tester, () => _in(_tabClose, b).isEmpty, 'Close tab to close');
+  await _until(tester, () => _mcTabs(b).isEmpty, 'Close tab to close');
   expect(
     await _windows(),
     hasLength(2),
