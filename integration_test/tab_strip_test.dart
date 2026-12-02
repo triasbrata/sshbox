@@ -229,16 +229,15 @@ Future<List<String?>> _order(WidgetTester tester) async {
   final markers = <String?>[];
   for (var i = 0; i < _chips(tester).length; i++) {
     await tester.tapAt(_chips(tester)[i].center);
-    // The tab's shell drawn and focused, its marker read.
-    // Until the page shown is another tab's than the one before (or, for
-    // the first, any), or for three seconds: a tap on the tab already shown
-    // changes nothing.
+    // The page of the tab tapped drawn, then its marker read: the page
+    // changes a moment after the tap, so a read at once can be the page
+    // that was shown before.
+    await tester.pump(const Duration(milliseconds: 1200));
     String? marker;
-    for (var wait = 0; wait < 30; wait++) {
+    for (var wait = 0; wait < 30 && marker == null; wait++) {
       await Future<void>.delayed(const Duration(milliseconds: 100));
       await tester.pump();
       marker = _marker();
-      if (marker != null && (markers.isEmpty || marker != markers.last)) break;
     }
     markers.add(marker);
   }
@@ -536,6 +535,9 @@ Future<void> _s1(WidgetTester tester) async {
   final handle = _handle(tester);
   await _drag(tester, handle.center, handle.center + const Offset(120, 0));
   await tester.pump(const Duration(seconds: 2));
+  // Whether the real mouse did it: the rest runs either way, from a gesture
+  // of the test's own where it did not, and the phase says so at its end.
+  final realDragWorked = (_handle(tester).right - 320).abs() < 6;
   // What the app kept of it, and what is drawn.
   final kept = (jsonDecode(await _savedTabs()) as Map)['sideWidth'];
   _trace(
@@ -552,6 +554,23 @@ Future<void> _s1(WidgetTester tester) async {
       _trace('s1: a real drag from $from gives ${_handle(tester).right}');
       if ((_handle(tester).right - 320).abs() < 6) break;
     }
+  }
+  if ((_handle(tester).right - 320).abs() >= 6) {
+    // A mouse drag the test makes itself, in Flutter's own events: whether
+    // the handle takes a mouse at all.
+    final mouse = await tester.startGesture(
+      _handle(tester).center,
+      kind: PointerDeviceKind.mouse,
+    );
+    for (var i = 0; i < 12; i++) {
+      await mouse.moveBy(const Offset(10, 0));
+      await tester.pump(const Duration(milliseconds: 30));
+    }
+    await mouse.up();
+    await tester.pump(const Duration(seconds: 1));
+    _trace(
+      's1: a mouse drag of 120 px made by the test gives ${_handle(tester).right}',
+    );
   }
   if ((_handle(tester).right - 320).abs() >= 6) {
     // Said before failing: whether the app answers a drag of its handle at
@@ -589,6 +608,11 @@ Future<void> _s1(WidgetTester tester) async {
   );
   expect(await _order(tester), ['TAB2', 'TAB3', 'TAB1']);
   _trace('s1: dragged down the list: ${await _order(tester)}');
+  expect(
+    realDragWorked,
+    isTrue,
+    reason: 'a real mouse drag of the divider moved nothing (see the trace)',
+  );
 }
 
 /// s2: started again, the list and its width are kept.
