@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -35,6 +36,7 @@ import 'pane_ops.dart';
 import 'pane_record_page.dart';
 import 'right_click.dart';
 import 'tab_groups.dart';
+import 'tab_order.dart';
 import 'terminal_page.dart';
 import 'title_bar.dart';
 import 'toast.dart';
@@ -297,6 +299,52 @@ class _TabsShellState extends State<TabsShell> {
   }
 
   final _stripKey = GlobalKey<_TabStripState>();
+  final _contentKey = GlobalKey();
+
+  /// A tab's name that survives a restart, for the order it was dragged to:
+  /// its shell's tmux name, which is saved with it, and what it shows.
+  static String _stableKey(TabRef tab) {
+    final name = tab.session.tmuxName;
+    return switch (tab.kind) {
+      TabKind.terminal => 't:$name',
+      TabKind.chat => 'c:$name',
+      TabKind.git => 'g:$name',
+      TabKind.diff => 'd:$name:${tab.path}',
+      TabKind.file => 'f:$name:${tab.path}',
+      TabKind.web => 'w:$name:${tab.web!.url}',
+    };
+  }
+
+  /// The title bar's band over a list down the side, where the strip would
+  /// have been: the same colour and hairline, and a press on it moves the
+  /// window.
+  Widget _titleBand() {
+    final p = TermulThemeData.of(context).palette;
+    return ValueListenableBuilder(
+      valueListenable: titleBar,
+      builder: (context, measured, _) => Container(
+        height: drawsWindowButtons ? windowButtonsHeight : measured.height,
+        decoration: BoxDecoration(
+          color: p.sidebar,
+          border: Border(bottom: BorderSide(color: p.border)),
+        ),
+        child: const Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: dragWindow,
+          child: SizedBox.expand(),
+        ),
+      ),
+    );
+  }
+
+  /// [strip] at the side's width, with a handle on its inner edge that
+  /// drags the width, kept with the window's tabs.
+  Widget _sideStrip(Widget strip, TabPosition side) => _SideStrip(
+    width: widget.sessions.sideWidth,
+    right: side == TabPosition.right,
+    onResized: widget.sessions.setSideWidth,
+    child: strip,
+  );
   final Map<String, GlobalKey> _menuKeys = {};
 
   /// [page] with its tab's menu on a desktop right-click: offered to the
@@ -553,8 +601,21 @@ class _TabsShellState extends State<TabsShell> {
               1;
     final active = activeIndex == 0 ? null : ids[activeIndex - 1];
 
+    // The tabs as the user dragged them, each named by what survives a
+    // restart; two tabs with one name still keep an order apiece.
+    final keys = uniqueKeys({
+      for (final tab in tabs) _idOf(tab): _stableKey(tab),
+      for (final tab in databases) _dbIdOf(tab): 'db:${tab.db.id}',
+      if (showTransfers) _transfersId: 'transfers',
+    });
+    final order = applyTabOrder(
+      ids,
+      (id) => keys[id]!,
+      widget.sessions.tabOrder,
+    );
+
     // What the pages are laid out in: a tab on its own, or a group of them.
-    final slots = _groups.slots(ids);
+    final slots = _groups.slots(order);
     final showing = slots.indexWhere(
       (slot) => slot == active || slot is TabGroup && slot.ids.contains(active),
     );
@@ -605,89 +666,127 @@ class _TabsShellState extends State<TabsShell> {
       _transfersId: () => widget.sessions.showTransfers(select: true),
     };
 
+    Widget strip(TabPosition? side) => TabStrip(
+      key: _stripKey,
+      tabs: tabs,
+      databases: databases,
+      activeIndex: activeIndex,
+      onSelect: widget.sessions.select,
+      onSelectDatabase: (tab) => widget.sessions.select(null, db: tab),
+      onClose: _closeTab,
+      onClosePane: _closePaneOf,
+      onCloseDatabase: _closeDatabase,
+      showTransfers: showTransfers,
+      onSelectTransfers: () => widget.sessions.showTransfers(select: true),
+      onCloseTransfers: widget.sessions.closeTransfers,
+      // The connect sheet, over the tab, as the terminal page's own
+      // Try again opens it; a sign-in opens beside the tab.
+      onReconnect: (session) => connectInSheet(
+        context,
+        session,
+        secrets: widget.secrets,
+        inTab: (url) => widget.sessions.openWeb(session.id, url),
+      ),
+      // Another shell on the host, added at the end of the strip and
+      // shown.
+      onDuplicate: widget.onDuplicate ?? widget.onOpenHost,
+      onAttach: _attachTmux,
+      onDetach: _detachTmux,
+      onSplit: _splitIntoGroup,
+      onNewTab: _newTabTargets,
+      onEditHost: _editHost,
+      groups: _groups,
+      order: order,
+      side: side,
+      onReorder: (ids) =>
+          widget.sessions.setTabOrder([for (final id in ids) keys[id]!]),
+    );
+    final content = KeyedSubtree(
+      key: _contentKey,
+      child: IndexedStack(
+        index: showing + 1,
+        children: [
+          for (final (index, page) in [
+            HostsPage(
+              repository: widget.repository,
+              secrets: widget.secrets,
+              sessions: widget.sessions,
+              onOpenHost: widget.onOpenHost,
+              onOpenLocal: widget.onOpenLocal,
+              onOpenWsl: widget.onOpenWsl,
+            ),
+            for (final slot in slots)
+              slot is TabGroup
+                  ? TabGroupView(
+                      key: slot.key,
+                      group: slot,
+                      pages: pages,
+                      focused: slot == group ? active : null,
+                      onFocus: (id) => selects[id]?.call(),
+                      groups: _groups,
+                      onClosePane: (id) => unawaited(_closePaneOf(id)),
+                    )
+                  : pages[slot]!,
+          ].indexed)
+            // Every page stays in the tree so its terminal keeps
+            // scroll, key bar and connection — but only the visible
+            // one may hold focus. Without this the hidden terminals
+            // still have focus nodes, and keystrokes land in whichever
+            // one grabbed focus last: typed commands going to the
+            // wrong host. Shown again, each page puts the focus back
+            // on its own terminal, text or web view. Hidden, a page's
+            // tickers stop too, and what it polls the host for by
+            // them: a chat's progress line among them.
+            TickerMode(
+              enabled: index == showing + 1,
+              child: ExcludeFocus(excluding: index != showing + 1, child: page),
+            ),
+        ],
+      ),
+    );
     final shell = Scaffold(
       body: SafeArea(
         bottom: false,
-        child: Column(
-          children: [
-            TabStrip(
-              key: _stripKey,
-              tabs: tabs,
-              databases: databases,
-              activeIndex: activeIndex,
-              onSelect: widget.sessions.select,
-              onSelectDatabase: (tab) => widget.sessions.select(null, db: tab),
-              onClose: _closeTab,
-              onClosePane: _closePaneOf,
-              onCloseDatabase: _closeDatabase,
-              showTransfers: showTransfers,
-              onSelectTransfers: () =>
-                  widget.sessions.showTransfers(select: true),
-              onCloseTransfers: widget.sessions.closeTransfers,
-              // The connect sheet, over the tab, as the terminal page's own
-              // Try again opens it; a sign-in opens beside the tab.
-              onReconnect: (session) => connectInSheet(
-                context,
-                session,
-                secrets: widget.secrets,
-                inTab: (url) => widget.sessions.openWeb(session.id, url),
-              ),
-              // Another shell on the host, added at the end of the strip and
-              // shown.
-              onDuplicate: widget.onDuplicate ?? widget.onOpenHost,
-              onAttach: _attachTmux,
-              onDetach: _detachTmux,
-              onSplit: _splitIntoGroup,
-              onNewTab: _newTabTargets,
-              onEditHost: _editHost,
-              groups: _groups,
-            ),
-            Expanded(
-              child: IndexedStack(
-                index: showing + 1,
+        child: ValueListenableBuilder(
+          valueListenable: tabPosition,
+          builder: (context, position, _) => LayoutBuilder(
+            builder: (context, box) {
+              // A phone-width window keeps the tabs on top.
+              final side =
+                  position == TabPosition.top ||
+                      box.maxWidth < TabPositionSetting.narrowBelow
+                  ? null
+                  : position;
+              if (side == null) {
+                return Column(
+                  children: [
+                    strip(null),
+                    Expanded(child: content),
+                  ],
+                );
+              }
+              return Column(
                 children: [
-                  for (final (index, page) in [
-                    HostsPage(
-                      repository: widget.repository,
-                      secrets: widget.secrets,
-                      sessions: widget.sessions,
-                      onOpenHost: widget.onOpenHost,
-                      onOpenLocal: widget.onOpenLocal,
-                      onOpenWsl: widget.onOpenWsl,
+                  // The strip's own place in the title bar is gone, so the
+                  // band is drawn here: it moves the window, and leaves
+                  // room for the Mac's buttons at the left and the others'
+                  // at the right.
+                  if (drawsInTitleBar) _titleBand(),
+                  Expanded(
+                    child: Row(
+                      children: [
+                        if (side == TabPosition.left)
+                          _sideStrip(strip(side), side),
+                        Expanded(child: content),
+                        if (side == TabPosition.right)
+                          _sideStrip(strip(side), side),
+                      ],
                     ),
-                    for (final slot in slots)
-                      slot is TabGroup
-                          ? TabGroupView(
-                              key: slot.key,
-                              group: slot,
-                              pages: pages,
-                              focused: slot == group ? active : null,
-                              onFocus: (id) => selects[id]?.call(),
-                              groups: _groups,
-                              onClosePane: (id) => unawaited(_closePaneOf(id)),
-                            )
-                          : pages[slot]!,
-                  ].indexed)
-                    // Every page stays in the tree so its terminal keeps
-                    // scroll, key bar and connection — but only the visible
-                    // one may hold focus. Without this the hidden terminals
-                    // still have focus nodes, and keystrokes land in whichever
-                    // one grabbed focus last: typed commands going to the
-                    // wrong host. Shown again, each page puts the focus back
-                    // on its own terminal, text or web view. Hidden, a page's
-                    // tickers stop too, and what it polls the host for by
-                    // them: a chat's progress line among them.
-                    TickerMode(
-                      enabled: index == showing + 1,
-                      child: ExcludeFocus(
-                        excluding: index != showing + 1,
-                        child: page,
-                      ),
-                    ),
+                  ),
                 ],
-              ),
-            ),
-          ],
+              );
+            },
+          ),
         ),
       ),
     );
@@ -728,9 +827,24 @@ class TabStrip extends StatefulWidget {
     this.onSelectTransfers,
     this.onCloseTransfers,
     this.groups,
+    this.order,
+    this.onReorder,
+    this.side,
   });
 
   final List<TabRef> tabs;
+
+  /// Every tab's id in the order to draw them, as the user dragged them; null
+  /// draws tabs, databases and Transfers as they come.
+  final List<String>? order;
+
+  /// A tab or group dragged to a new place: every id, in the new order. Null
+  /// turns dragging off.
+  final void Function(List<String> ids)? onReorder;
+
+  /// Null draws the strip along the top; left or right draws it as a list
+  /// down that side.
+  final TabPosition? side;
 
   /// The tab groups, each drawn as one tab holding its tabs' chips. Null
   /// offers no grouping at all.
@@ -817,6 +931,21 @@ class _TabStripState extends State<TabStrip> {
 
   /// One key per tab, so the selected one can be scrolled into view.
   final Map<String, GlobalKey> _keys = {};
+
+  // Reordering by drag: the slot being dragged, where it would land (an index
+  // into the slots, counted as they are now) and the pointer that started it.
+  final Map<Object, GlobalKey> _slotKeys = {};
+  final _scroll = ScrollController();
+  final _scrollKey = GlobalKey();
+  List<Object> _slotList = const [];
+  Object? _dragging;
+  int? _dropAt;
+  int? _pointer;
+  Offset? _downAt;
+  Timer? _armTimer;
+  bool _armed = false;
+
+  bool get _vertical => widget.side != null;
   String? _shown;
 
   /// What the selected tab was called when it was brought into view: a web
@@ -833,6 +962,8 @@ class _TabStripState extends State<TabStrip> {
 
   @override
   void dispose() {
+    _armTimer?.cancel();
+    _scroll.dispose();
     titleBar.removeListener(_onTitleBar);
     FocusManager.instance.removeEarlyKeyEventHandler(_onPaneKey);
     super.dispose();
@@ -845,6 +976,138 @@ class _TabStripState extends State<TabStrip> {
   void didUpdateWidget(covariant TabStrip oldWidget) {
     super.didUpdateWidget(oldWidget);
     _revealActive();
+  }
+
+  // ---- Reordering. A mouse drags from a press and a small move; a finger
+  // from a long press and then a move, as a long press is also what opens a
+  // tab's menu, which then opens when the finger lifts without having moved.
+
+  void _slotDown(Object slot, PointerDownEvent event) {
+    if (widget.onReorder == null) return;
+    // Whatever an earlier press left behind is dropped: a lost release must
+    // not leave the next press ignored.
+    _armTimer?.cancel();
+    _dragging = null;
+    _dropAt = null;
+    if (event.kind == PointerDeviceKind.mouse &&
+        event.buttons != kPrimaryMouseButton) {
+      return;
+    }
+    _pointer = event.pointer;
+    _downAt = event.position;
+    _armed = event.kind == PointerDeviceKind.mouse;
+    _armTimer?.cancel();
+    if (!_armed) {
+      _armTimer = Timer(kLongPressTimeout, () {
+        _armed = true;
+        HapticFeedback.selectionClick();
+      });
+    }
+    _dragging = null;
+    _dropAt = null;
+    _pressed = slot;
+  }
+
+  Object? _pressed;
+
+  void _slotMove(PointerMoveEvent event) {
+    if (event.pointer != _pointer) return;
+    if (_dragging == null) {
+      final moved = (event.position - _downAt!).distance;
+      if (!_armed) {
+        if (moved > kTouchSlop) _armTimer?.cancel();
+        return;
+      }
+      if (moved <= (event.kind == PointerDeviceKind.mouse ? 8 : kTouchSlop)) {
+        return;
+      }
+      setState(() => _dragging = _pressed);
+    }
+    _track(event.position);
+  }
+
+  /// Where along the strip [at] falls among the slots, and the edge scroll.
+  void _track(Offset at) {
+    final main = _vertical ? at.dy : at.dx;
+    var drop = _slotList.length;
+    for (final (i, slot) in _slotList.indexed) {
+      final box = _slotKeys[slot]?.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.attached) continue;
+      final start = box.localToGlobal(Offset.zero);
+      final mid = _vertical
+          ? start.dy + box.size.height / 2
+          : start.dx + box.size.width / 2;
+      if (main < mid) {
+        drop = i;
+        break;
+      }
+    }
+    if (drop != _dropAt) setState(() => _dropAt = drop);
+    // Near the strip's end the strip scrolls on, so a far tab can be reached.
+    final view = _scrollKey.currentContext?.findRenderObject();
+    if (view is RenderBox && _scroll.hasClients) {
+      final origin = view.localToGlobal(Offset.zero);
+      final from = _vertical ? origin.dy : origin.dx;
+      final length = _vertical ? view.size.height : view.size.width;
+      final nudge = main < from + 24
+          ? -12.0
+          : main > from + length - 24
+          ? 12.0
+          : 0.0;
+      if (nudge != 0) {
+        _scroll.jumpTo(
+          (_scroll.offset + nudge).clamp(0.0, _scroll.position.maxScrollExtent),
+        );
+      }
+    }
+  }
+
+  void _slotUp(PointerEvent event) {
+    if (event.pointer != _pointer) return;
+    _armTimer?.cancel();
+    final slot = _dragging;
+    final at = _dropAt;
+    _pointer = null;
+    _pressed = null;
+    if (slot == null) return;
+    final from = _slotList.indexOf(slot);
+    setState(() {
+      _dragging = null;
+      _dropAt = null;
+    });
+    if (event is PointerCancelEvent || from < 0 || at == null) return;
+    if (at == from || at == from + 1) return;
+    appLog.add('action tab reorder');
+    widget.onReorder?.call(moveSlot(_slotList, from, at));
+  }
+
+  /// [child], the slot's chip or group, taking a drag and drawing where it
+  /// would drop: a hairline in the accent, before the slot it lands ahead of.
+  Widget _draggable(Object slot, int index, Widget child, int count) {
+    final p = TermulThemeData.of(context).palette;
+    final before = _dragging != null && _dropAt == index;
+    final after = _dragging != null && _dropAt == count && index == count - 1;
+    BorderSide mark(bool on) =>
+        on ? BorderSide(color: p.accent, width: 2) : BorderSide.none;
+    return Listener(
+      key: _slotKeys.putIfAbsent(slot, GlobalKey.new),
+      onPointerDown: (e) => _slotDown(slot, e),
+      onPointerMove: _slotMove,
+      onPointerUp: _slotUp,
+      onPointerCancel: _slotUp,
+      child: Opacity(
+        opacity: _dragging == slot ? 0.4 : 1,
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            border: _vertical
+                ? Border(top: mark(before), bottom: mark(after))
+                : Border(left: mark(before), right: mark(after)),
+          ),
+          child: child,
+        ),
+      ),
+    );
   }
 
   /// The strip scrolls, so selecting a tab has to bring it into view.
@@ -1189,10 +1452,85 @@ class _TabStripState extends State<TabStrip> {
     return TuiTabGroupChip(
       stacked: group.stacked,
       active: group.ids.contains(active),
+      axis: _vertical ? Axis.vertical : Axis.horizontal,
       onActivate: () => selects[group.focused ?? group.ids.first]?.call(),
       onFlip: () => groups.flip(group),
       onUngroup: () => groups.ungroup(group),
       children: [for (final id in group.ids) chips[id]!],
+    );
+  }
+
+  /// Below this width the side list shows icons alone.
+  static const double _iconsBelow = 110;
+
+  /// The strip as a list down a side of the window: the same chips, one to a
+  /// row, in termul's sidebar colour with a hairline on the content's side.
+  Widget _sideList(
+    TermulPalette p,
+    List<Widget> strip,
+    Widget addTab,
+    bool single,
+    String? active,
+  ) {
+    final right = widget.side == TabPosition.right;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: p.sidebar,
+        border: Border(
+          left: right ? BorderSide(color: p.border) : BorderSide.none,
+          right: right ? BorderSide.none : BorderSide(color: p.border),
+        ),
+      ),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final icons = box.maxWidth < _iconsBelow;
+          return _StripAxis(
+            vertical: true,
+            iconsOnly: icons,
+            right: right,
+            child: _StripRoom(
+              width: box.maxWidth,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _TabChip(
+                    icon: Icons.home_outlined,
+                    label: icons ? null : 'Home',
+                    tooltip: 'Home',
+                    selected: widget.activeIndex == 0,
+                    onTap: () => widget.onSelect(null),
+                  ),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      key: _scrollKey,
+                      controller: _scroll,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: strip,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    decoration: BoxDecoration(
+                      border: Border(top: BorderSide(color: p.border)),
+                    ),
+                    child: ClipRect(
+                      child: icons
+                          ? Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _AddTab(onTap: () => widget.onSelect(null)),
+                              ],
+                            )
+                          : addTab,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -1214,7 +1552,10 @@ class _TabStripState extends State<TabStrip> {
     final active = widget.activeIndex > 0 && widget.activeIndex <= ids.length
         ? ids[widget.activeIndex - 1]
         : null;
-    final slots = widget.groups?.slots(ids) ?? ids;
+    final shown = widget.order ?? ids;
+    final slots = widget.groups?.slots(shown) ?? shown;
+    _slotList = slots;
+    _slotKeys.removeWhere((slot, _) => !slots.contains(slot));
 
     // A lone tab takes the whole strip, the way Terminus lays it out: there
     // is nothing to scroll to or to make room for, so capping it would only
@@ -1345,11 +1686,20 @@ class _TabStripState extends State<TabStrip> {
     }
 
     final strip = [
-      for (final slot in slots)
-        slot is TabGroup
-            ? _groupChip(slot, chips, selects, active)
-            : chips[slot]!,
+      for (final (i, slot) in slots.indexed)
+        single
+            ? chips[slot]!
+            : _draggable(
+                slot,
+                i,
+                slot is TabGroup
+                    ? _groupChip(slot, chips, selects, active)
+                    : chips[slot]!,
+                slots.length,
+              ),
     ];
+
+    if (_vertical) return _sideList(p, strip, addTab, single, active);
 
     // On a Mac the strip is the window's title bar, its buttons at the left,
     // and a little shorter than elsewhere: AppKit keeps them in the middle of
@@ -1404,6 +1754,8 @@ class _TabStripState extends State<TabStrip> {
                         builder: (context, room) => _StripRoom(
                           width: room.maxWidth,
                           child: SingleChildScrollView(
+                            key: _scrollKey,
+                            controller: _scroll,
                             scrollDirection: Axis.horizontal,
                             // What the tabs leave empty passes a press on, to
                             // the title bar behind the strip on a Mac.
@@ -1455,6 +1807,30 @@ class _StripRoom extends InheritedWidget {
 
   @override
   bool updateShouldNotify(_StripRoom oldWidget) => oldWidget.width != width;
+}
+
+/// Tells the chips under it they are rows of a list down a side: full width,
+/// the accent on the edge facing the content, and icons alone when narrow.
+class _StripAxis extends InheritedWidget {
+  const _StripAxis({
+    required this.vertical,
+    required this.iconsOnly,
+    required this.right,
+    required super.child,
+  });
+
+  final bool vertical;
+  final bool iconsOnly;
+  final bool right;
+
+  static _StripAxis? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_StripAxis>();
+
+  @override
+  bool updateShouldNotify(_StripAxis old) =>
+      vertical != old.vertical ||
+      iconsOnly != old.iconsOnly ||
+      right != old.right;
 }
 
 class _TabChip extends StatelessWidget {
@@ -1542,10 +1918,22 @@ class _TabChip extends StatelessWidget {
     final p = TermulThemeData.of(context).palette;
     final theme = Theme.of(context);
     final foreground = selected ? p.accent : p.muted;
-    final name = label;
+    final side = _StripAxis.of(context);
+    final vertical = side?.vertical ?? false;
+    // Narrow, a list down the side keeps the icon alone, and the tab's name
+    // moves to its tooltip, as the host list's does on a session.
+    final icons = side?.iconsOnly ?? false;
+    final name = icons ? null : label;
     final cut = cutFirst;
     final reconnect = onReconnect != null;
-    final onEnd = onReconnect ?? onClose;
+    final onEnd = icons ? null : (onReconnect ?? onClose);
+    final entries = [
+      ...menu,
+      // Without its own button the tab's end is offered in the menu.
+      if (icons && (onReconnect ?? onClose) != null)
+        (reconnect ? 'Reconnect' : 'Close tab', (onReconnect ?? onClose)!),
+    ];
+    final expand = this.expand || vertical;
     // Never wider than the strip shows: besides its name a chip has its
     // insets, its icon and the gap after it, and its close button.
     final strip = _StripRoom.of(context);
@@ -1593,17 +1981,22 @@ class _TabChip extends StatelessWidget {
       // termul's tab: the panel's colour and the accent under it mark where
       // you are; the rest sit on the bar with nothing under them.
       color: selected ? p.panel : Colors.transparent,
-      shape: Border(
-        bottom: BorderSide(
+      shape: () {
+        final mark = BorderSide(
           color: selected ? p.accent : Colors.transparent,
           width: 2,
-        ),
-      ),
+        );
+        return vertical
+            ? Border(
+                left: side!.right ? BorderSide.none : mark,
+                right: side.right ? mark : BorderSide.none,
+              )
+            : Border(bottom: mark);
+      }(),
       child: InkWell(
         onTap: onTap,
-        onLongPress: menu.isEmpty ? null : () => _showMenu(context),
         onSecondaryTapUp: rightClick(
-          menu.isEmpty ? null : (at) => _showMenu(context, at),
+          entries.isEmpty ? null : (at) => _showMenu(context, entries, at),
         ),
         child: Padding(
           padding: EdgeInsets.fromLTRB(
@@ -1613,6 +2006,9 @@ class _TabChip extends StatelessWidget {
             0,
           ),
           child: Row(
+            mainAxisAlignment: icons
+                ? MainAxisAlignment.center
+                : MainAxisAlignment.start,
             children: [
               mark ??
                   Icon(
@@ -1657,29 +2053,55 @@ class _TabChip extends StatelessWidget {
     // and there is nothing to tap by name. A Tooltip alone does not fix that:
     // it sets Android's tooltipText, which is not the node's name. The tooltip
     // is the name the chip already has, so say it out loud.
-    final named = title == null && tooltip != null
-        ? Semantics(label: tooltip, button: true, child: chip)
+    final named = title == null && (tooltip ?? label) != null
+        ? Semantics(label: tooltip ?? label, button: true, child: chip)
         : chip;
 
+    // A long press opens the menu when the finger lifts, rather than when the
+    // press is long enough: the same press, held and moved, drags the tab to
+    // a new place (see the strip), and a menu already open would stop that.
+    Offset? pressed;
+    final pressable = entries.isEmpty
+        ? named
+        : GestureDetector(
+            onLongPressStart: (d) => pressed = d.globalPosition,
+            onLongPressEnd: (d) {
+              final start = pressed;
+              if (start == null || (d.globalPosition - start).distance > 18) {
+                return;
+              }
+              _showMenu(context, entries);
+            },
+            child: Semantics(
+              onLongPress: () => _showMenu(context, entries),
+              child: named,
+            ),
+          );
+
+    final tip = tooltip ?? (icons ? label : null);
     return SizedBox(
-      height: _height,
+      height: vertical ? 36 : _height,
       // An icon alone is a square, as + beside it is.
-      width: title == null && onEnd == null ? _height : null,
-      child: tooltip == null
-          ? named
-          : TuiTooltip(message: tooltip!, child: named),
+      width: !vertical && title == null && onEnd == null ? _height : null,
+      child: tip == null
+          ? pressable
+          : TuiTooltip(message: tip, child: pressable),
     );
   }
 
   /// Dropped from the chip's own lower edge rather than from the finger, so
   /// it reads as the pressed tab's menu and leaves the tab itself in view —
   /// or, from a right-click, at the pointer [at], as a context menu opens.
-  void _showMenu(BuildContext context, [Offset? at]) {
+  void _showMenu(
+    BuildContext context,
+    List<(String, VoidCallback)> entries, [
+    Offset? at,
+  ]) {
     final chip = context.findRenderObject()! as RenderBox;
     showActionsAt(
       context,
       at ?? chip.localToGlobal(chip.size.bottomLeft(Offset.zero)),
-      tabMenuEntries(menu),
+      tabMenuEntries(entries),
     );
   }
 }
@@ -1820,6 +2242,95 @@ class _BugButtonState extends State<_BugButton> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// A strip down a side of the window, [width] wide, with a handle on its
+/// inner edge: a drag sets the width, down to an icon-wide column and up to
+/// 480, and what it was left at goes to [onResized] when the drag ends.
+class _SideStrip extends StatefulWidget {
+  const _SideStrip({
+    required this.width,
+    required this.right,
+    required this.onResized,
+    required this.child,
+  });
+
+  final double width;
+  final bool right;
+  final ValueChanged<double> onResized;
+  final Widget child;
+
+  @override
+  State<_SideStrip> createState() => _SideStripState();
+}
+
+class _SideStripState extends State<_SideStrip> {
+  double? _dragging;
+  double? _from;
+  double _startWidth = 200;
+
+  void _end() {
+    final w = _dragging;
+    final held = _from != null;
+    _from = null;
+    if (!held) return;
+    setState(() => _dragging = null);
+    if (w != null && w != widget.width) widget.onResized(w);
+  }
+
+  static double _clamp(double w) => w.clamp(56.0, 480.0);
+
+  @override
+  Widget build(BuildContext context) {
+    final width = _clamp(_dragging ?? widget.width);
+    // Raw pointer events rather than a drag recogniser: the width follows the
+    // pointer's distance from where it went down, so a mouse that jumps in a
+    // single step (as a driven one does) still moves it, and no slop or
+    // arena decides whether the drag starts. Wider than the hairline it
+    // stands for, so a real cursor finds it.
+    final handle = MouseRegion(
+      cursor: SystemMouseCursors.resizeColumn,
+      child: Listener(
+        key: const ValueKey('tab-strip-handle'),
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (e) {
+          if (e.kind == PointerDeviceKind.mouse &&
+              e.buttons != kPrimaryMouseButton) {
+            return;
+          }
+          _from = e.position.dx;
+          _startWidth = widget.width;
+          setState(() => _dragging = _clamp(_startWidth));
+        },
+        onPointerMove: (e) {
+          final from = _from;
+          if (from == null) return;
+          final dx = e.position.dx - from;
+          setState(
+            () => _dragging = _clamp(_startWidth + (widget.right ? -dx : dx)),
+          );
+        },
+        onPointerUp: (_) => _end(),
+        onPointerCancel: (_) => _end(),
+        child: const SizedBox(width: 12),
+      ),
+    );
+    return SizedBox(
+      width: width,
+      child: Stack(
+        children: [
+          Positioned.fill(child: widget.child),
+          Positioned(
+            top: 0,
+            bottom: 0,
+            left: widget.right ? 0 : null,
+            right: widget.right ? null : 0,
+            child: handle,
+          ),
+        ],
       ),
     );
   }
