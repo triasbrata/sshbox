@@ -219,10 +219,13 @@ class ChatToolRun extends ChatEntry {
 /// Something the run itself has to say: it started, it ended, it was refused.
 /// Not part of the conversation, so it draws quietly.
 class ChatNotice extends ChatEntry {
-  ChatNotice(this.text, {this.failed = false});
+  ChatNotice(this.text, {this.failed = false, this.retry});
 
   final String text;
   final bool failed;
+
+  /// What a Retry beside the notice does, when it offers one.
+  final Future<void> Function()? retry;
 }
 
 /// Where the session's conversation was compacted, by `/compact` or by Claude
@@ -3129,6 +3132,7 @@ class ClaudeChat extends ChangeNotifier {
     // Watching runs no Claude of its own to restart: follow it afresh.
     final watching = _watching;
     if (watching != null) return continueFrom(watching);
+    if (_noTranscript != null) return retryTranscript();
     // Running with no process listed: looked for afresh, never resumed.
     final held = _heldLive;
     if (held != null) return _pickUpListed(held.sessionId, id: held.id);
@@ -3364,7 +3368,25 @@ class ClaudeChat extends ChangeNotifier {
     _sessionCwd = agent.cwd.isEmpty ? null : agent.cwd;
     final pid = agent.pid;
     final held = pid == null && (running || agent.liveWithoutPid);
-    if (waitForTranscript) await _awaitTranscript(agent.sessionId);
+    if (waitForTranscript) {
+      final found = await _awaitTranscript(agent.sessionId);
+      if (_disposed || _pickedFrom != agent.sessionId) return;
+      if (!found) {
+        // Started, and nothing written after every look: said, not left
+        // silent. What was sent stays in the outbox as not yet answered and
+        // is never sent again from here; Retry only waits again.
+        _noTranscript = agent;
+        _say(
+          ChatNotice(
+            'Claude started on the host, but its session hasn\'t written '
+            'anything yet.',
+            failed: true,
+            retry: retryTranscript,
+          ),
+        );
+        return;
+      }
+    }
     if (_disposed || _pickedFrom != agent.sessionId) return;
     final read = await _loadHistory(
       agent.sessionId,
@@ -3431,13 +3453,28 @@ class ClaudeChat extends ChangeNotifier {
   /// left the chat with no transcript and nothing watching.
   static int transcriptRounds = 12;
 
+  /// The session a new chat started whose transcript never appeared in
+  /// [transcriptRounds] looks: waited for again by [retryTranscript].
+  ClaudeAgent? _noTranscript;
+
+  /// Whether the chat is out of looks for a started session's transcript.
+  bool get waitingForTranscript => _noTranscript != null;
+
+  /// Waits for the started session's transcript again, and picks it up once
+  /// it is there. Sends nothing.
+  Future<void> retryTranscript() async {
+    final agent = _noTranscript;
+    if (agent == null || _disposed) return;
+    return continueFrom(agent, waitForTranscript: true);
+  }
+
   /// Waits, without drawing anything, for [sessionId]'s transcript to exist,
   /// for up to [transcriptRounds] looks of the host's own ten-second wait. It
   /// stops at once when the tab closes or another session is picked.
-  Future<void> _awaitTranscript(String sessionId) async {
-    if (!_sessionIdShape.hasMatch(sessionId)) return;
+  Future<bool> _awaitTranscript(String sessionId) async {
+    if (!_sessionIdShape.hasMatch(sessionId)) return true;
     for (var round = 0; round < transcriptRounds; round++) {
-      if (_disposed || _pickedFrom != sessionId) return;
+      if (_disposed || _pickedFrom != sessionId) return true;
       try {
         final bytes = await _readAll(
           historyCommand(sessionId, wait: true),
@@ -3447,13 +3484,14 @@ class ClaudeChat extends ChangeNotifier {
         if (first > 0 &&
             int.tryParse(latin1.decode(bytes.sublist(0, first)).trim()) !=
                 null) {
-          return;
+          return true;
         }
       } catch (_) {
         // Said by the history read that follows, if it still cannot.
-        return;
+        return true;
       }
     }
+    return false;
   }
 
   /// Leaves whatever this chat shows for a new conversation, which the next
@@ -3518,6 +3556,7 @@ class ClaudeChat extends ChangeNotifier {
     _watching = null;
     _readOnly = null;
     _heldLive = null;
+    _noTranscript = null;
     _refusedLive = null;
     _pending.clear();
     _dropped.clear();
