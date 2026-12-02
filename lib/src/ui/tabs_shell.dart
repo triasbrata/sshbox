@@ -653,7 +653,7 @@ class _TabsShellState extends State<TabsShell> {
     }
     if (!mounted) return false;
     final closed = await _closeById(id);
-    if (closed && mounted && next != null) _selectId(next);
+    // MUTATION: the next tab is not selected.
     return closed;
   }
 
