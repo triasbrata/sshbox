@@ -36,7 +36,7 @@ UNITS=(smoke connect_and_keybar
   chat_effort chat_cwd
   folder_zip chat_outbox chat_outbox_reconnect chat_fixes
   chat_edit_previous chat_ask_watched chat_slash chat_ask chat_follow_jump
-  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip text_size_home soft_backspace
+  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip close_ask text_size_home soft_backspace
   # Near the end, since they leave their session's tab open; text_size last.
   md_rich_text md_rich_caret md_rich_speed md_touch_scroll md_mermaid md_chrome editor_save file_editor text_size)
 if [ "${E2E_UNITS:-}" = list ]; then
@@ -3529,6 +3529,41 @@ strip_expect_order() {
   fi
 }
 
+# #391: Settings' Ask before closing, the one half of the close chain a phone
+# has (no key to close with): its switch saves on and off. Read off what the
+# app saved (shared_prefs: flutter.sshbox.close.ask), nothing there until the
+# switch is first tapped.
+close_ask() {
+  local status=0
+  close_ask_value none "before the switch is tapped" || status=1
+  flow close_ask_a || status=1
+  close_ask_value true "after the switch was tapped" || status=1
+  flow close_ask_b || status=1
+  close_ask_value false "after the switch was tapped again" || status=1
+  find "$ROOT" "$HOME/.maestro" -maxdepth 6 -name 'close-ask-*.png' \
+    -exec mv -f {} "$EVIDENCE/" \; 2>/dev/null
+  return "$status"
+}
+
+# What the app saved of the switch: true, false, or none.
+close_ask_value() {
+  local want=$1 when=$2 have i
+  for i in 1 2 3 4 5; do
+    have=$(adb shell "run-as $APP_PKG cat shared_prefs/FlutterSharedPreferences.xml" 2>/dev/null |
+      grep -o 'name="flutter.sshbox.close.ask" value="[a-z]*"' | sed 's/.*value="//; s/"//')
+    [ -n "$have" ] || have=none
+    [ "$have" = "$want" ] && break
+    [ "$want" = none ] && break
+    sleep 2
+  done
+  if [ "$have" = "$want" ]; then
+    echo "✅ close ask: the saved setting is $have $when"
+  else
+    echo "::error::close ask: the saved setting is $have $when, wanted $want"
+    return 1
+  fi
+}
+
 # #216: Home's Text size control and Settings' slider (.maestro/text_size_home).
 text_size_home() {
   local status=0
@@ -4699,7 +4734,7 @@ u_chat_fixes() { report_bare chat_fixes chat_fixes; }
 u_chat_edit_previous() { gate chat_edit_previous chat_edit_previous; }
 u_chat_follow_jump() { gate chat_follow_jump chat_follow_jump; }
 for name in chat_ask_watched chat_slash chat_ask \
-  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip text_size_home soft_backspace; do
+  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip close_ask text_size_home soft_backspace; do
   eval "u_$name() { report $name $name; }"
 done
 # Not swipe_cursor, which reads the shell's working directory off the tab's

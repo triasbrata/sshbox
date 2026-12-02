@@ -55,6 +55,7 @@ bug_button	36
 tmux_mouse_reattach	270
 pane_menu	200
 tab_strip	150
+close_ask	90
 text_size_home	46
 soft_backspace	33
 editor_save	90

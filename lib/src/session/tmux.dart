@@ -719,6 +719,9 @@ class TmuxSession {
   (int columns, int rows)? _size;
   String? _window;
   int? _focused;
+
+  /// The panes focused, newest last: where closing the focused one lands.
+  final List<int> _recentPanes = [];
   bool _disposed = false;
 
   /// The current window's layout, once tmux has said what it is.
@@ -740,9 +743,29 @@ class TmuxSession {
   /// tapped while tmux catches up.
   TmuxPane? get focused => _panes[_focused] ?? panes.firstOrNull;
 
+  void _focusOn(int? id) {
+    _focused = id;
+    if (id == null) return;
+    _recentPanes
+      ..remove(id)
+      ..add(id);
+    if (_recentPanes.length > 32) _recentPanes.removeAt(0);
+  }
+
+  /// The pane focused most recently other than [excluding], among those on
+  /// screen. null when there is none: tmux picks its own then.
+  TmuxPane? recentPane({required TmuxPane excluding}) {
+    for (final id in _recentPanes.reversed) {
+      if (id == excluding.id) continue;
+      final pane = _panes[id];
+      if (pane != null && panes.contains(pane)) return pane;
+    }
+    return null;
+  }
+
   void focus(TmuxPane pane) {
     if (_focused == pane.id) return;
-    _focused = pane.id;
+    _focusOn(pane.id);
     _client.command('select-pane -t %${pane.id}').ignore();
     onChanged();
   }
@@ -937,9 +960,14 @@ class TmuxSession {
   Future<void> clearHistory(TmuxPane pane) =>
       _client.command('clear-history -t %${pane.id}');
 
+  /// Closes [target] or the focused pane. Closing the focused one focuses
+  /// the pane focused before it, not whichever tmux would pick.
   Future<void> closePane([TmuxPane? target]) async {
     final pane = target ?? focused;
-    if (pane != null) await _client.command('kill-pane -t %${pane.id}');
+    if (pane == null) return;
+    final next = identical(pane, focused) ? recentPane(excluding: pane) : null;
+    await _client.command('kill-pane -t %${pane.id}');
+    if (next != null && !_disposed && _panes.containsKey(next.id)) focus(next);
   }
 
   /// The pane [from] touches on [direction], as tmux's layout has them
@@ -993,7 +1021,7 @@ class TmuxSession {
 
   Future<void> _swap(TmuxPane pane, TmuxPane other) async {
     await _client.command('swap-pane -d -s %${pane.id} -t %${other.id}');
-    _focused = pane.id;
+    _focusOn(pane.id);
     await _client.command('select-pane -t %${pane.id}');
     await _refreshLayout();
   }
@@ -1033,7 +1061,7 @@ class TmuxSession {
       'join-pane -d ${sideBySide ? '-h' : '-v'}${before ? ' -b' : ''} '
       '-s %${pane.id} -t %${target.id}',
     );
-    _focused = pane.id;
+    _focusOn(pane.id);
     await _client.command('select-pane -t %${pane.id}');
     await _refreshLayout();
   }
@@ -1220,7 +1248,7 @@ class TmuxSession {
       case '%layout-change' when words.length > 3 && words[1] == _window:
         _applyLayout(words[3]);
       case '%window-pane-changed' when words.length > 2 && words[1] == _window:
-        _focused = _paneId(words[2]);
+        _focusOn(_paneId(words[2]));
         onChanged();
       case '%exit':
         if (words.length > 1) problem = words.skip(1).join(' ');
@@ -1251,7 +1279,7 @@ class TmuxSession {
       final fields = (reply.firstOrNull ?? '').split('\t');
       if (fields.length < 3 || _disposed) return;
       _window = fields[0];
-      _focused = _paneId(fields[2]);
+      _focusOn(_paneId(fields[2]));
       _applyLayout(fields[1]);
     } on TmuxException {
       // tmux went while we asked; the channel ending says the rest.

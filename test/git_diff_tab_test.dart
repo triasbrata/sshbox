@@ -308,7 +308,9 @@ void main() {
     _shows('was this', 'is this');
   });
 
-  testWidgets('closing the diff tab lands on the shell it was opened beside', (
+  // Since #391 a close lands on the most recently shown tab, which here is
+  // the git tab the diff was opened from.
+  testWidgets('closing the diff tab lands on the tab shown before it', (
     tester,
   ) async {
     await pumpTabs(tester);
@@ -321,7 +323,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(manager.sessions.single.diffs, isEmpty);
-    expect(manager.activeKind, TabKind.terminal);
+    expect(manager.activeKind, TabKind.git);
     expect(find.byType(GitDiffPage), findsNothing);
   });
 
