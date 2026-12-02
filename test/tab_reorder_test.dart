@@ -608,6 +608,37 @@ void main() {
       expect(manager.tabOrder, hasLength(2));
     });
 
+    testWidgets('after a sub-threshold drag on the last tab, a tap on the '
+        'first tab selects the first, and the next the second', (tester) async {
+      await _open(manager, 'three');
+      await pumpShell(tester, const Size(1200, 800));
+      final ids = manager.sessions.map((s) => s.id).toList();
+      final two = tester.getCenter(find.text('two'));
+      await tester.tapAt(two, kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      final three = tester.getCenter(find.text('three'));
+      final g = await tester.startGesture(three, kind: PointerDeviceKind.mouse);
+      for (final dx in [2.0, 4.0, 5.0]) {
+        await g.moveTo(three + Offset(dx, 0));
+      }
+      await g.up();
+      await tester.pumpAndSettle();
+      expect(manager.activeId, ids[2]);
+      for (final (label, i) in [
+        ('one', 0),
+        ('two', 1),
+        ('three', 2),
+        ('one', 0),
+      ]) {
+        await tester.tapAt(
+          tester.getCenter(find.text(label)),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pumpAndSettle();
+        expect(manager.activeId, ids[i], reason: 'tapped $label');
+      }
+    });
+
     testWidgets('dragging a tab in the shell saves the order, and moving the '
         'strip to a side keeps it', (tester) async {
       await pumpShell(tester, const Size(1200, 800));
