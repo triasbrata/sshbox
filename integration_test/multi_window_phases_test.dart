@@ -1770,10 +1770,14 @@ Future<void> _wfRun(WidgetTester tester) async {
   await _wfWait(tester);
   var lines = _keyLines(mark);
   _trace('wf: 1 after one click on B: $lines');
-  final became = lines.indexOf('window id $idB: became key');
+  final became = lines.indexWhere(
+    (l) => l.endsWith('window id $idB: became key'),
+  );
   expect(became, isNonNegative, reason: 'B never became key: $lines');
   expect(
-    lines.skip(became + 1).where((l) => l == 'window id $idA: became key'),
+    lines
+        .skip(became + 1)
+        .where((l) => l.endsWith('window id $idA: became key')),
     isEmpty,
     reason: 'A took the key back after the click on B: $lines',
   );
@@ -1799,7 +1803,7 @@ Future<void> _wfRun(WidgetTester tester) async {
   expect(_composerText(a), contains('y'), reason: 'y did not land in A');
   expect(_composerText(b), isEmpty, reason: 'y landed in B');
   expect(
-    lines.where((l) => l == 'window id $idB: became key'),
+    lines.where((l) => l.endsWith('window id $idB: became key')),
     isEmpty,
     reason: 'B became key with A the key window: $lines',
   );
@@ -1814,10 +1818,14 @@ Future<void> _wfRun(WidgetTester tester) async {
   await _wfWait(tester);
   lines = _keyLines(mark);
   _trace('wf: 3 after one click on A: $lines');
-  final became3 = lines.indexOf('window id $idA: became key');
+  final became3 = lines.indexWhere(
+    (l) => l.endsWith('window id $idA: became key'),
+  );
   expect(became3, isNonNegative, reason: 'A never became key: $lines');
   expect(
-    lines.skip(became3 + 1).where((l) => l == 'window id $idB: became key'),
+    lines
+        .skip(became3 + 1)
+        .where((l) => l.endsWith('window id $idB: became key')),
     isEmpty,
     reason: 'B took the key back after the click on A: $lines',
   );
