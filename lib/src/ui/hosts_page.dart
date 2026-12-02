@@ -352,15 +352,13 @@ class _HostsPageState extends State<HostsPage> {
         // The way back to a session left running with Detach, or started at a
         // terminal, with nothing of the host open: a tap would make a new
         // session first, only to be closed again.
-        onAttach: host.useTmux
-            ? () => openInSheet(
-                context,
-                widget.sessions,
-                host,
-                secrets: widget.secrets,
-                pickTmux: true,
-              )
-            : null,
+        onAttach: () => openInSheet(
+          context,
+          widget.sessions,
+          host,
+          secrets: widget.secrets,
+          pickTmux: true,
+        ),
       );
     }
 

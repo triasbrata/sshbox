@@ -527,6 +527,49 @@ void main() {
     );
   });
 
+  testWidgets('Resume on a host with tmux off joins the session for that tab '
+      'alone: no new session, the saved host unchanged, a new tab still plain', (
+    tester,
+  ) async {
+    expect(_box.useTmux, isFalse);
+    final host = _TmuxHost(['0 1 1789000000 1789000100 work']);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TabsShell(
+          repository: HostRepository(_NoSecrets()),
+          secrets: _NoSecrets(),
+          sessions: manager,
+          onOpenHost: (_) async {},
+        ),
+      ),
+    );
+    final resuming = openInSheet(
+      tester.element(find.byType(TabsShell)),
+      manager,
+      _box,
+      secrets: _NoSecrets(),
+      transport: (_, _) => host,
+      pickTmux: true,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Resume a tmux session'), findsOneWidget);
+    await tester.tap(find.text('work'));
+    await tester.pumpAndSettle();
+    final session = (await resuming)!;
+    expect(session.tmuxName, 'work');
+    expect(
+      host.opened.single,
+      allOf(
+        isNot(contains('new-session')),
+        contains('attach-session -t "=\$n"'),
+      ),
+    );
+    expect(_box.useTmux, isFalse);
+    // A new tab on the same saved host is a plain shell, as before.
+    final plain = manager.create(_box, transport: (_, _) => _Host());
+    expect(plain.host.useTmux, isFalse);
+  });
+
   testWidgets('Resume on a host with no tmux session says so and offers a '
       'New session, which makes one in the same tab', (tester) async {
     const tmuxBox = HostProfile(
