@@ -760,6 +760,35 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     _pendingShares.clear();
   }
 
+  /// Resume session… on this machine's own shell or a WSL distro's: the tmux
+  /// sessions already running there, in the connect sheet, one joined in a
+  /// tab of its own — no session of the app's is made first. Where this
+  /// machine's shell is not run in tmux, it says so instead.
+  Future<void> resumeLocal(String hostId, {AppWindow? window}) async {
+    window ??= _window;
+    final shell = _localShell(hostId);
+    final context = window.navigator.currentContext;
+    if (shell == null || context == null || !context.mounted) return;
+    if (!shell.host.useTmux) {
+      showToast(
+        context,
+        'tmux is off for this shell: turn on Use tmux in Settings, or install '
+        'tmux, to resume a session',
+        type: TuiToastType.warning,
+        duration: const Duration(seconds: 5),
+      );
+      return;
+    }
+    await openInSheet(
+      context,
+      window.sessions,
+      shell.host,
+      secrets: _secrets,
+      transport: shell.transport,
+      pickTmux: true,
+    );
+  }
+
   /// Shows [restored], a tab brought back from an earlier run, and connects
   /// it in its sheet. False when the sheet was closed before it connected.
   Future<bool> _connectRestored(AppWindow window, LiveSession restored) async {
@@ -1002,6 +1031,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                       restoredFirst: true,
                       window: window,
                     ),
+                    onResumeLocal: () =>
+                        resumeLocal(localHostId, window: window),
+                    onResumeWsl: Platform.isWindows
+                        ? (distro) =>
+                              resumeLocal(wslHost(distro).id, window: window)
+                        : null,
                     onOpenWsl: Platform.isWindows
                         ? (distro) => openHost(
                             wslHost(distro).id,

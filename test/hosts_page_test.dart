@@ -311,7 +311,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       final found = find
-          .text('Attach to a tmux session…')
+          .text('Resume session…')
           .evaluate()
           .isNotEmpty;
       await tester.tapAt(Offset.zero);

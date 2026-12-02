@@ -306,6 +306,11 @@ class LiveSession extends ChangeNotifier {
   /// session was ended there. [startNewTmux] makes a new one instead.
   bool get tmuxGone => _tmuxGone;
 
+  /// Resume found no tmux session at all on the host, and said nothing else
+  /// is wrong: [startNewTmux] makes a new one instead.
+  bool _tmuxNone = false;
+  bool get tmuxNone => _tmuxNone;
+
   /// True once, for a tab brought back from an earlier run that has not
   /// connected since: what makes it connect the first time it shows.
   bool takeAutoConnect() {
@@ -325,7 +330,9 @@ class LiveSession extends ChangeNotifier {
     if (!ownTmux) _tmuxName = _newTmuxName();
     _checkTmux = false;
     _attachTmuxOnly = false;
+    _pickTmux = false;
     _tmuxGone = false;
+    _tmuxNone = false;
   }
 
   /// Files that were open over this session when the app last went away,
@@ -810,6 +817,7 @@ class LiveSession extends ChangeNotifier {
       '${isLocalHostId(host.id) ? ' local' : ' ssh'}${host.useTmux ? ' tmux' : ''}',
     );
     _error = null;
+    _tmuxNone = false;
     _authBanner = null;
     _authUrl = null;
     _notify();
@@ -1107,6 +1115,10 @@ class LiveSession extends ChangeNotifier {
     final found = TmuxSession.parseList(lines);
     if (!current()) return null;
     if (found.isEmpty || ask == null) {
+      // Nothing printed at all is a host with tmux and no sessions; any text
+      // is the host saying something else is wrong, which a new session
+      // would meet too.
+      _tmuxNone = lines.every((line) => line.trim().isEmpty);
       _error = lines.lastWhere(
         (line) => line.trim().isNotEmpty,
         orElse: () => 'No tmux sessions are running on ${host.displayName}.',
@@ -2317,9 +2329,8 @@ class SessionManager extends ChangeNotifier {
   }) async {
     final prefs = await SharedPreferences.getInstance();
     try {
-      final saved = jsonDecode(
-        prefs.getString(savedKey) ?? '{}',
-      ) as Map<String, dynamic>;
+      final saved =
+          jsonDecode(prefs.getString(savedKey) ?? '{}') as Map<String, dynamic>;
       for (final tab in saved['sessions'] as List? ?? const []) {
         if (tab is! Map<String, dynamic>) continue;
         final id = tab['hostId'];

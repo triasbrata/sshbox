@@ -501,7 +501,7 @@ void main() {
 
     var opening = attach();
     await tester.pumpAndSettle();
-    expect(find.text('Attach to a tmux session'), findsOneWidget);
+    expect(find.text('Resume a tmux session'), findsOneWidget);
     expect(find.text('sshbox-abc'), findsOneWidget);
     expect(find.textContaining('attached elsewhere'), findsOneWidget);
     await tester.tap(find.bySemanticsLabel('Cancel'));
@@ -520,10 +520,54 @@ void main() {
     expect(
       host.opened.single,
       allOf(
+        isNot(contains('new-session')),
         contains('attach-session -t "=\$n"'),
         endsWith("sh 'my build; it'\\''s'"),
       ),
     );
+  });
+
+  testWidgets('Resume on a host with no tmux session says so and offers a '
+      'New session, which makes one in the same tab', (tester) async {
+    const tmuxBox = HostProfile(
+      id: 'host-1',
+      label: 'box',
+      host: '10.0.2.2',
+      username: 'me',
+      useTmux: true,
+    );
+    final host = _TmuxHost([]);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TabsShell(
+          repository: HostRepository(_NoSecrets()),
+          secrets: _NoSecrets(),
+          sessions: manager,
+          onOpenHost: (_) async {},
+        ),
+      ),
+    );
+    final opening = openInSheet(
+      tester.element(find.byType(TabsShell)),
+      manager,
+      tmuxBox,
+      secrets: _NoSecrets(),
+      transport: (_, _) => host,
+      pickTmux: true,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('No tmux sessions are running on box.'), findsOneWidget);
+    expect(find.text('Resume a tmux session'), findsNothing);
+    expect(host.opened, isEmpty);
+
+    await tester.tap(find.bySemanticsLabel('New session'));
+    await tester.pumpAndSettle();
+    // The new one is the app's own, made rather than joined.
+    expect(host.opened.single, isNot(contains('attach-session -t "=\$n"')));
+    // Same tab, and the app's own session, not a joined one.
+    final session = await opening;
+    expect(manager.sessions, [session]);
+    expect(LiveSession.tmuxNamePattern.hasMatch(session!.tmuxName), isTrue);
   });
 
   testWidgets('a failure says why in the sheet, with Try again and Close; '
