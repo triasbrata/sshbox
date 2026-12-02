@@ -1078,7 +1078,7 @@ class _TabStripState extends State<TabStrip> {
     if (event is PointerCancelEvent || from < 0 || at == null) return;
     if (at == from || at == from + 1) return;
     appLog.add('action tab reorder');
-    widget.onReorder?.call(moveSlot(_slotList, from, at));
+    // MUTATION: the reorder is not committed.
   }
 
   /// [child], the slot's chip or group, taking a drag and drawing where it
