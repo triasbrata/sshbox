@@ -476,6 +476,40 @@ if [ "$target" = pane-phases ]; then
   exit $rc
 fi
 
+# Reordering tabs and the Tab position setting (#392), a process a phase: real
+# X input from xdotool under a window manager. r2 and s2 are the app started
+# again on the data folder r1 and s1 left; every other phase has a clean one.
+# A phase writes "done" to a file of its own after its checks, read here rather
+# than flutter test's exit code.
+if [ "$target" = strip-phases ]; then
+  openbox >/dev/null 2>&1 &
+  wm=$!
+  sleep 1
+  rc=0
+  data=$(mktemp -d)
+  home=
+  set +e
+  for phase in ${E2E_STRIP_PHASES:-r1 r2 s1 s2 s3}; do
+    echo "experiment: strip phase: $phase"
+    case "$phase" in r2 | s2) ;; *) rm -rf "$home"; home=$(mktemp -d) ;; esac
+    rm -f "$data/strip-$phase.result"
+    JEANSH_E2E_STRIP_DIR=$data XDG_DATA_HOME=$home timeout 300 flutter test \
+      integration_test/tab_strip_test.dart -d linux \
+      --dart-define=JEANSH_E2E_STRIP=$phase 2>&1 | tee "$data/$phase.log"
+    if [ "$(cat "$data/strip-$phase.result" 2>/dev/null)" = done ]; then
+      echo "✅ tab-strip: $phase passed"
+    else
+      echo "❌ tab-strip: $phase failed: $(cat "$data/strip-$phase.result" 2>/dev/null)"
+      echo "trace: $(tr '\n' '|' <"$data/strip-trace.txt" 2>/dev/null | tail -c 3000)"
+      rc=1
+    fi
+    sleep 2
+  done
+  rm -rf "$data" "$home"
+  kill $wm 2>/dev/null || true
+  exit $rc
+fi
+
 case "$target" in
   linux)
     for tool in xvfb-run dbus-run-session gnome-keyring-daemon dunst; do
@@ -543,6 +577,8 @@ case "$target" in
         [ -z "$E2E_MW_ONLY" ] || exec "$0" mw-phases
         # E2E_PANE_ONLY=1: the pane phases alone, no smoke run.
         [ -z "$E2E_PANE_ONLY" ] || exec "$0" pane-phases
+        # E2E_STRIP_ONLY=1: the tab strip phases alone.
+        [ -z "$E2E_STRIP_ONLY" ] || exec "$0" strip-phases
         rc=0
         flutter test "$tests" -d linux "$@" || rc=1
         # Only after a whole run, as above.

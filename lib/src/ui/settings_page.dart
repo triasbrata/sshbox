@@ -1,3 +1,5 @@
+import 'tab_order.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -789,6 +791,7 @@ class SettingsPage extends StatelessWidget {
                     'its own button asks too. A pane running a program '
                     'always asks.',
                   ),
+                  const _TabsSection(),
                   const _GitSection(),
                   const _ChatSection(),
                   // Desktop alone: only a desktop has a shell of its own to
@@ -2115,6 +2118,39 @@ class _LinkModifierTile extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+/// Where the tab strip sits: along the top, or down either side.
+class _TabsSection extends StatelessWidget {
+  const _TabsSection();
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const _SectionHeader('Tabs'),
+        const _Label('Tab position'),
+        ValueListenableBuilder(
+          valueListenable: tabPosition,
+          builder: (context, position, _) => TuiSelect<TabPosition>(
+            options: const [
+              (TabPosition.top, 'Top'),
+              (TabPosition.left, 'Left'),
+              (TabPosition.right, 'Right'),
+            ],
+            value: position,
+            onChanged: tabPosition.choose,
+          ),
+        ),
+        const _Note(
+          'Left and right list the tabs down the side, where a drag on the '
+          'divider sets the width. A narrow window, such as a phone, keeps '
+          'them on top. Drag a tab to put it where you want it.',
+        ),
+      ],
     );
   }
 }

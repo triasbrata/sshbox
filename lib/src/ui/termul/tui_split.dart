@@ -373,9 +373,13 @@ class TuiTabGroupChip extends StatelessWidget {
     this.onActivate,
     this.onFlip,
     this.onUngroup,
+    this.axis = Axis.horizontal,
   });
 
   final List<Widget> children;
+
+  /// Vertical lists the chips below the button, for a strip down the side.
+  final Axis axis;
   final bool stacked;
   final bool active;
   final VoidCallback? onActivate;
@@ -387,14 +391,20 @@ class TuiTabGroupChip extends StatelessWidget {
     final p = TermulThemeData.of(context).palette;
 
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 2),
+      margin: axis == Axis.vertical
+          ? const EdgeInsets.symmetric(vertical: 2, horizontal: 2)
+          : const EdgeInsets.symmetric(horizontal: 2),
       decoration: BoxDecoration(
         border: Border.all(
           color: active ? p.accent.withValues(alpha: 0.75) : p.border,
         ),
       ),
-      child: Row(
+      child: Flex(
+        direction: axis,
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: axis == Axis.vertical
+            ? CrossAxisAlignment.stretch
+            : CrossAxisAlignment.center,
         children: [
           _GroupLead(
             stacked: stacked,

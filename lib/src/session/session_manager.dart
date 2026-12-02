@@ -2381,6 +2381,29 @@ class SessionManager extends ChangeNotifier {
   /// What was last written, so an unchanged list is not written again.
   String? _saved;
 
+  /// The order the user dragged the tabs into, by each tab's stable key (see
+  /// the tab strip's `tabKeyOf`): saved with the tabs, and applied by the
+  /// strip. Empty until a tab is dragged, which leaves the natural order.
+  List<String> get tabOrder => List.unmodifiable(_tabOrder);
+  List<String> _tabOrder = const [];
+
+  /// How wide the tab list is when it sits at a side, saved per window.
+  double get sideWidth => _sideWidth;
+  double _sideWidth = 200;
+
+  void setSideWidth(double width) {
+    if (width == _sideWidth) return;
+    _sideWidth = width;
+    notifyListeners();
+  }
+
+  /// Remembers [keys] as the strip's order, saved at once.
+  void setTabOrder(List<String> keys) {
+    if (listEquals(keys, _tabOrder)) return;
+    _tabOrder = List.of(keys);
+    notifyListeners();
+  }
+
   @override
   void notifyListeners() {
     super.notifyListeners();
@@ -2413,6 +2436,8 @@ class SessionManager extends ChangeNotifier {
           },
       ],
       'databases': [for (final tab in _dbTabs) tab.db.id],
+      if (_tabOrder.isNotEmpty) 'order': _tabOrder,
+      if (_sideWidth != 200) 'sideWidth': _sideWidth,
     });
     if (json == _saved) return;
     _saved = json;
@@ -2490,6 +2515,11 @@ class SessionManager extends ChangeNotifier {
         session.addListener(_onSessionChanged);
         _sessions[session.id] = session;
       }
+      final width = saved['sideWidth'];
+      if (width is num) _sideWidth = width.toDouble().clamp(120.0, 480.0);
+      _tabOrder = [
+        ...(saved['order'] as List? ?? const []).whereType<String>(),
+      ];
       for (final id in saved['databases'] as List? ?? const []) {
         final db = databases.where((db) => db.id == id).firstOrNull;
         if (db == null || _dbTabs.any((tab) => tab.db.id == id)) continue;
