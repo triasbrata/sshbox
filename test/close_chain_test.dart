@@ -219,21 +219,52 @@ void main() {
       expect(manager.activeId, isNull);
     }, variant: _linux);
 
-    testWidgets('with the host list showing, the window closes, no tab', (
-      tester,
-    ) async {
-      await pump(tester, shells: 2);
-      manager.select(null);
-      await tester.pumpAndSettle();
-      await step(tester);
-      expect(windowCloses, 1);
-      expect(manager.sessions, hasLength(2));
-      // And with no tab at all, the same.
-      await manager.closeAll();
-      await tester.pumpAndSettle();
-      await step(tester);
-      expect(windowCloses, 2);
-    }, variant: _linux);
+    testWidgets(
+      'with the host list showing and tabs open, the chord brings back the '
+      'tab shown last; the window goes only once none is left',
+      (tester) async {
+        await pump(tester, shells: 3);
+        final [a, b, c] = manager.sessions;
+        manager.select(a.id);
+        manager.select(c.id);
+        manager.select(null);
+        await tester.pumpAndSettle();
+        await step(tester);
+        expect(manager.activeId, c.id);
+        expect(windowCloses, 0);
+        expect(manager.sessions, hasLength(3));
+        // Next press closes that tab, landing on the one before it, a.
+        await step(tester);
+        expect(manager.sessions.map((s) => s.id), [a.id, b.id]);
+        expect(windowCloses, 0);
+        manager.select(null);
+        await tester.pumpAndSettle();
+        await step(tester);
+        expect(manager.activeId, a.id);
+        await step(tester);
+        await step(tester);
+        expect(manager.sessions, isEmpty);
+        expect(windowCloses, 0);
+        // Home alone: the window.
+        await step(tester);
+        expect(windowCloses, 1);
+      },
+      variant: _linux,
+    );
+
+    testWidgets(
+      'Home with only a Transfers tab open shows it, not the window',
+      (tester) async {
+        await pump(tester);
+        await manager.closeAll();
+        manager.showTransfers();
+        await tester.pumpAndSettle();
+        await step(tester);
+        expect(manager.transfersActive, isTrue);
+        expect(windowCloses, 0);
+      },
+      variant: _linux,
+    );
 
     testWidgets('a file tab closes alone, landing on its shell', (
       tester,
@@ -486,13 +517,83 @@ void main() {
       expect(manager.sessions, hasLength(2));
     }, variant: _linux);
 
-    testWidgets('the host list asks nothing: the window asks, in the app', (
+    testWidgets('on asks on the ✕ of a tab and its menu, off does not', (
+      tester,
+    ) async {
+      await pump(tester, shells: 2);
+      await tester.tap(find.byTooltip('Close box').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Close this tab?'), findsNothing);
+      expect(manager.sessions, hasLength(1));
+
+      askBeforeClosing.value = true;
+      await pump(tester, shells: 2);
+      await tester.tap(find.byTooltip('Close box').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Close this tab?'), findsOneWidget);
+      await tester.tap(button('Keep it'));
+      await tester.pumpAndSettle();
+      expect(manager.sessions, hasLength(2));
+      await tester.tap(find.byTooltip('Close box').last);
+      await tester.pumpAndSettle();
+      await tester.tap(button('Close tab'));
+      await tester.pumpAndSettle();
+      expect(manager.sessions, hasLength(1));
+    }, variant: _linux);
+
+    testWidgets('on asks on the ✕ of the Transfers tab and of a pane', (
       tester,
     ) async {
       askBeforeClosing.value = true;
       await pump(tester);
-      manager.select(null);
+      manager.showTransfers(select: true);
       await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Close Transfers').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Close this tab?'), findsOneWidget);
+      await tester.tap(button('Keep it'));
+      await tester.pumpAndSettle();
+      expect(manager.transfersTab, isTrue);
+
+      // A group's pane ✕ says pane.
+      manager.closeTransfers();
+      await tester.pumpAndSettle();
+      await tester.tapAt(
+        tester.getCenter(find.byType(TerminalView)),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(
+          PopupMenuItem<VoidCallback>,
+          'Split pane vertically',
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('pane close')).last);
+      await tester.pumpAndSettle();
+      expect(find.text('Close this pane?'), findsOneWidget);
+      await tester.tap(button('Keep it'));
+      await tester.pumpAndSettle();
+      expect(manager.sessions, hasLength(2));
+      await tester.tap(find.byKey(const ValueKey('pane close')).last);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(Dialog),
+          matching: button('Close pane'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(manager.sessions, hasLength(1));
+    }, variant: _linux);
+
+    testWidgets('the host list asks nothing: the window asks, in the app', (
+      tester,
+    ) async {
+      askBeforeClosing.value = true;
+      await pump(tester, shells: 0);
       await step(tester);
       expect(find.text('Close this tab?'), findsNothing);
       expect(windowCloses, 1);

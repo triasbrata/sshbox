@@ -1888,11 +1888,55 @@ class SessionManager extends ChangeNotifier {
     };
   }
 
+  /// With the host list showing, brings back the tab shown most recently
+  /// that is still open, any tab when none was shown. False when no tab is
+  /// open at all.
+  bool showRecentTab() {
+    final tab = _recent.reversed
+        .where(
+          (tab) =>
+              _stillOpen(tab) &&
+              (tab.id != null || tab.db != null || tab.transfers),
+        )
+        .firstOrNull;
+    if (tab != null) {
+      select(
+        tab.id,
+        kind: tab.kind,
+        path: tab.path,
+        web: tab.web,
+        db: tab.db,
+        transfers: tab.transfers,
+      );
+      return true;
+    }
+    final session = _sessions.values.firstOrNull;
+    if (session != null) {
+      select(session.id);
+      return true;
+    }
+    final db = _dbTabs.firstOrNull;
+    if (db != null) {
+      select(null, db: db);
+      return true;
+    }
+    if (_transfersTab) {
+      select(null, transfers: true);
+      return true;
+    }
+    return false;
+  }
+
   /// Shows the tab shown most recently that is still open, after the one
   /// showing was closed. False when none is, and the caller falls back.
   bool _landOnRecent() {
     _recent.removeWhere((tab) => !_stillOpen(tab));
-    final tab = _recent.lastOrNull;
+    // A tab before the host list, which is always there to fall to.
+    final tab =
+        _recent.reversed
+            .where((tab) => tab.id != null || tab.db != null || tab.transfers)
+            .firstOrNull ??
+        _recent.lastOrNull;
     if (tab == null) return false;
     select(
       tab.id,

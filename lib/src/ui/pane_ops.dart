@@ -2,19 +2,22 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../session/tmux.dart';
+import 'settings_page.dart' show askBeforeClosing;
 import 'toast.dart';
 import 'tui.dart';
 
 /// Asks before a pane that is running something goes: closing it ends the
 /// program. A pane at its shell's prompt closes without a word, unless
-/// [always] is set: Settings' "Ask before closing", which asks whatever the
-/// pane holds.
+/// [always] is set or Settings' "Ask before closing" is on, which asks
+/// whatever the pane holds, however it is closed.
 Future<bool> confirmClosePane(
   BuildContext context, {
   required bool running,
   bool always = false,
 }) {
-  if (!running && !always) return Future.value(true);
+  if (!running && !always && !askBeforeClosing.value) {
+    return Future.value(true);
+  }
   return showTuiConfirmDialog(
     context,
     title: 'close pane',
@@ -26,8 +29,11 @@ Future<bool> confirmClosePane(
 }
 
 /// The same question for a tab, which only Settings' "Ask before closing"
-/// ever asks.
-Future<bool> confirmCloseTab(BuildContext context) => showTuiConfirmDialog(
+/// ever asks: true at once while that is off.
+Future<bool> confirmCloseTab(BuildContext context) =>
+    askBeforeClosing.value ? _askCloseTab(context) : Future.value(true);
+
+Future<bool> _askCloseTab(BuildContext context) => showTuiConfirmDialog(
   context,
   title: 'close tab',
   message: 'Close this tab?',

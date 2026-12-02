@@ -493,7 +493,13 @@ class _TabsShellState extends State<TabsShell> {
 
   Future<void> _closeStep() async {
     final id = _activeTabId();
-    if (id == null) return widget.onCloseWindow?.call();
+    if (id == null) {
+      // Home is a place to be, not a thing to close: with tabs still open
+      // the chord brings back the one shown last, and the window goes only
+      // once none is left.
+      if (widget.sessions.showRecentTab()) return;
+      return widget.onCloseWindow?.call();
+    }
     final always = askBeforeClosing.value;
     final tab = _tabs().where((tab) => _idOf(tab) == id).firstOrNull;
     final session = tab?.session;
@@ -509,7 +515,7 @@ class _TabsShellState extends State<TabsShell> {
       await _closePaneOf(id, always: always);
       return;
     }
-    if (always && !await confirmCloseTab(context)) return;
+    if (!await confirmCloseTab(context)) return;
     if (!mounted) return;
     await _closeById(id);
   }
@@ -552,6 +558,12 @@ class _TabsShellState extends State<TabsShell> {
     }
   }
 
+  /// A tab's ✕ or Close tab: asks first when Settings says so.
+  Future<void> _askThenCloseTab(TabRef tab) async {
+    if (!await confirmCloseTab(context)) return;
+    if (mounted) _closeTab(tab);
+  }
+
   void _closeTab(TabRef tab) => switch (tab.kind) {
     TabKind.terminal => _closeShell(tab.session),
     TabKind.chat => widget.sessions.closeChat(tab.session.id),
@@ -584,8 +596,11 @@ class _TabsShellState extends State<TabsShell> {
       )) {
         return false;
       }
-    } else if (always &&
-        !await confirmClosePane(context, running: false, always: true)) {
+    } else if (!await confirmClosePane(
+      context,
+      running: false,
+      always: always,
+    )) {
       return false;
     }
     if (!mounted) return false;
@@ -736,15 +751,21 @@ class _TabsShellState extends State<TabsShell> {
               activeIndex: activeIndex,
               onSelect: widget.sessions.select,
               onSelectDatabase: (tab) => widget.sessions.select(null, db: tab),
-              onClose: _closeTab,
+              onClose: _askThenCloseTab,
               onClosePane: (id) async {
                 await _closePaneOf(id);
               },
-              onCloseDatabase: _closeDatabase,
+              onCloseDatabase: (tab) async {
+                if (!await confirmCloseTab(context)) return;
+                if (mounted) await _closeDatabase(tab);
+              },
               showTransfers: showTransfers,
               onSelectTransfers: () =>
                   widget.sessions.showTransfers(select: true),
-              onCloseTransfers: widget.sessions.closeTransfers,
+              onCloseTransfers: () async {
+                if (!await confirmCloseTab(context)) return;
+                widget.sessions.closeTransfers();
+              },
               // The connect sheet, over the tab, as the terminal page's own
               // Try again opens it; a sign-in opens beside the tab.
               onReconnect: (session) => connectInSheet(
