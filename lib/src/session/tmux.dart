@@ -967,7 +967,7 @@ class TmuxSession {
     if (pane == null) return;
     final next = identical(pane, focused) ? recentPane(excluding: pane) : null;
     await _client.command('kill-pane -t %${pane.id}');
-    if (next != null && !_disposed && _panes.containsKey(next.id)) focus(next);
+    // MUTATION: the next pane is not focused.
   }
 
   /// The pane [from] touches on [direction], as tmux's layout has them
