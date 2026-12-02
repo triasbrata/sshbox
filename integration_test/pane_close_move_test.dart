@@ -74,6 +74,8 @@ void main() {
             await _p6(tester);
           case 'p7':
             await _p7(tester);
+          case 'c1':
+            await _c1(tester);
           case 'm1':
             await _m1(tester);
           case 'm2':
@@ -934,4 +936,68 @@ Future<void> _m2(WidgetTester tester) async {
   expect(await _sessionAlive(), isTrue);
   expect(_tabCloses, findsOneWidget);
   _trace('m2: ⌘⇧W closed the focused pane: ${await _panes()}');
+}
+
+// ---- #391: the close chord and the pane focused before.
+
+Future<void> _focusPaneAt(WidgetTester tester, int index) async {
+  final view = _terminalsInOrder(tester)[index];
+  await _click(tester, tester.getCenter(find.byWidget(view)));
+  await tester.pump(const Duration(milliseconds: 600));
+}
+
+Future<String> _activePane() async =>
+    (await _panes()).firstWhere((p) => p.active).id;
+
+/// c1. Three panes, focused 1, 3, 2 (the first, the third, the second):
+/// Ctrl+Shift+W closes the second and the third, the one focused before it,
+/// is the one in front, the tab staying. And a × on a pane that is not
+/// focused closes that pane and leaves the focus where it was.
+Future<void> _c1(WidgetTester tester) async {
+  await _shell(tester);
+  await _splitVertically(tester);
+  await _splitVertically(tester, panes: 3);
+  final ids = [for (final p in await _panes()) p.id];
+  await _focusPaneAt(tester, 0);
+  await _focusPaneAt(tester, 2);
+  await _focusPaneAt(tester, 1);
+  expect(await _activePane(), ids[1], reason: 'pane 2 is not the active one');
+  _trace('c1: three panes $ids, focused 1, 3, 2');
+
+  await _key('ctrl+shift+w');
+  await _until(
+    tester,
+    () async => (await _panes()).length == 2,
+    'the chord to close the focused pane',
+  );
+  final left = [for (final p in await _panes()) p.id];
+  expect(left, [ids[0], ids[2]], reason: 'the chord closed another pane');
+  expect(
+    await _activePane(),
+    ids[2],
+    reason: 'the pane focused before did not take the focus',
+  );
+  expect(_tabCloses, findsOneWidget, reason: 'the chord closed the tab');
+  expect(await _sessionAlive(), isTrue);
+  _trace('c1: the chord closed pane 2, pane 3 has the focus, the tab stays');
+
+  // Negative: a × on a pane that is not focused.
+  await _splitVertically(tester, panes: 3);
+  final three = [for (final p in await _panes()) p.id];
+  await _focusPaneAt(tester, 0);
+  final focused = await _activePane();
+  expect(focused, three[0]);
+  await _click(tester, _centers(tester, _closeKey)[2]);
+  await _until(
+    tester,
+    () async => (await _panes()).length == 2,
+    'the × to close the unfocused pane',
+  );
+  expect(
+    await _activePane(),
+    focused,
+    reason: 'closing an unfocused pane moved the focus',
+  );
+  expect(_tabCloses, findsOneWidget);
+  _trace('c1: a × on an unfocused pane left the focus where it was');
 }

@@ -450,7 +450,7 @@ if [ "$target" = pane-phases ]; then
   rc=0
   data=$(mktemp -d)
   set +e
-  for phase in ${E2E_PANE_PHASES:-p1 p2 p3 p4 p5 p6 p7}; do
+  for phase in ${E2E_PANE_PHASES:-p1 p2 p3 p4 p5 p6 p7 c1}; do
     echo "experiment: pane phase: $phase"
     # No tmux server of a phase before, and a clean app: no tab restored.
     tmux kill-server 2>/dev/null
