@@ -2463,6 +2463,12 @@ Future<void> _mvGroup(WidgetTester tester) async {
   );
   await _newWindow(tester, xa, 2);
   final b = _views().firstWhere((v) => v != a);
+  // A group's menu is longer, with pane items: A is made tall enough to hold
+  // it, so the item is on the window.
+  await _xdo(['windowsize', xa, _aW, '860']);
+  await tester.pump(const Duration(seconds: 1));
+  await Future<void>.delayed(const Duration(milliseconds: 500));
+  await tester.pump(const Duration(milliseconds: 500));
   await _mvMenu(tester, xa, a, 'Move to window…');
   await _mvPickWindow(tester, xa, a);
   await _mvTabsAre(tester, b, 2, 'B to hold both tabs');
