@@ -2913,6 +2913,98 @@ touch '${done.path}'
     await _closeTabs(tester);
   });
 
+  // #34, Linux: a host saved with a password has it in the desktop's Secret
+  // Service, found by libsecret's own tool as another program would find it.
+  // flutter_secure_storage_linux keeps every key in one secret, a JSON map under
+  // the attribute account=<application id>.secureStorage. A 2x2 through the real
+  // host editor: a password typed is in the map under sshbox.password.<id>,
+  // and the host saved with none adds no such key (negative). Mutation: a
+  // store that never writes the password fails the first.
+  _test(
+    'a saved host\'s password is in the desktop\'s Secret Service, and a host '
+    'saved with none adds no entry',
+    skip: !Platform.isLinux
+        ? 'the Secret Service is the Linux desktop\'s'
+        : Process.runSync('sh', ['-c', 'command -v secret-tool']).exitCode != 0
+        ? 'secret-tool (libsecret-tools) is not installed'
+        : null,
+    (tester) async {
+      Future<Map<String, dynamic>> stored() async {
+        final r = await Process.run('secret-tool', [
+          'lookup',
+          'account',
+          'cloud.brata.terminal.secureStorage',
+        ]);
+        if (r.exitCode != 0 || '${r.stdout}'.trim().isEmpty) return const {};
+        return jsonDecode('${r.stdout}') as Map<String, dynamic>;
+      }
+
+      Iterable<MapEntry<String, dynamic>> passwords(Map<String, dynamic> m) =>
+          m.entries.where((e) => e.key.startsWith('sshbox.password.'));
+
+      Future<void> saveHost(String label, {String password = ''}) async {
+        await tester.tap(_label('Add'));
+        await tester.pump(const Duration(milliseconds: 600));
+        await _pick(tester, 'Host');
+        final plain = find.byWidgetPredicate(
+          (w) => w is EditableText && !w.obscureText,
+        );
+        await _until(
+          tester,
+          () => plain.evaluate().length >= 4,
+          'the host editor\'s fields',
+        );
+        // Label, Host, Port, Username: the editor's first four.
+        await tester.enterText(plain.at(0), label);
+        await tester.enterText(plain.at(1), '127.0.0.1');
+        await tester.enterText(plain.at(3), 'e2e');
+        if (password.isNotEmpty) {
+          final hidden = find.byWidgetPredicate(
+            (w) => w is EditableText && w.obscureText,
+          );
+          await tester.ensureVisible(hidden.first);
+          await tester.enterText(hidden.first, password);
+        }
+        await tester.ensureVisible(_label('Save host'));
+        await tester.pump();
+        await tester.tap(_label('Save host'));
+        await _until(
+          tester,
+          () => _label(label).evaluate().isNotEmpty,
+          'the saved host to be on Home',
+        );
+      }
+
+      await _launch(tester);
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final secret = 'pw-$stamp-sentinel';
+      final before = passwords(await stored()).length;
+
+      await saveHost('with-$stamp', password: secret);
+      await _until(
+        tester,
+        () async => passwords(await stored()).any((e) => e.value == secret),
+        'the typed password to be in the Secret Service',
+      );
+      expect(
+        passwords(await stored()).where((e) => e.value == secret),
+        hasLength(1),
+        reason: 'the password is not held once, as typed',
+      );
+      final withOne = passwords(await stored()).length;
+      expect(withOne, before + 1);
+
+      // Negative: no password typed, no entry made.
+      await saveHost('without-$stamp');
+      await tester.pump(const Duration(seconds: 2));
+      expect(
+        passwords(await stored()).length,
+        withOne,
+        reason: 'a host saved with no password made an entry',
+      );
+    },
+  );
+
   // #223 part 2: a tap on one of the app's own controls is a line with a
   // fixed name and where it was, and no name a host or a user chose.
   _test('a tap on a control is logged by its fixed name, never a host label', (
