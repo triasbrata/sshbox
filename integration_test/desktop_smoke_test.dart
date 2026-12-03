@@ -1421,9 +1421,8 @@ Future<void> _putPicture(String png) async {
           '-Command',
           'Add-Type -AssemblyName System.Windows.Forms; '
               'Add-Type -AssemblyName System.Drawing; '
-              r'[System.Windows.Forms.Clipboard]::SetImage('
-              r'[System.Drawing.Image]::FromFile($args[0]))',
-          png,
+              '[System.Windows.Forms.Clipboard]::SetImage('
+              "[System.Drawing.Image]::FromFile('$png'))",
         ])
       : Platform.isMacOS
       ? await Process.run('osascript', [

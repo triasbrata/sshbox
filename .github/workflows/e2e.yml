@@ -1323,9 +1323,11 @@ jobs:
         timeout-minutes: 15
         run: |
           $chars = [char[]]'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-          $password = -join (1..24 | ForEach-Object { $chars | Get-Random })
+          # Windows' password policy wants three classes: one of each first.
+          $password = 'Aa1' + (-join (1..21 | ForEach-Object { $chars | Get-Random }))
           Write-Host "::add-mask::$password"
-          net user e2e $password /add | Out-Null
+          net user e2e $password /add
+          if ($LASTEXITCODE -ne 0) { throw 'the throwaway user was not made' }
           $cap = Get-WindowsCapability -Online -Name 'OpenSSH.Server*'
           Write-Host "OpenSSH.Server: $($cap.State)"
           if ($cap.State -ne 'Installed') {
@@ -1344,6 +1346,22 @@ jobs:
             throw 'sshd did not start'
           }
           Write-Host 'sshd answers on 127.0.0.1:22'
+          # A login that works, before the app tries one: ssh asks for the
+          # password through a script of its own, never a terminal.
+          $ask = Join-Path $env:RUNNER_TEMP 'askpass.cmd'
+          Set-Content -Path $ask -Value "@echo off`r`necho $password" -Encoding ascii
+          $env:SSH_ASKPASS = $ask
+          $env:SSH_ASKPASS_REQUIRE = 'force'
+          $env:DISPLAY = 'x'
+          ssh -o PubkeyAuthentication=no -o StrictHostKeyChecking=no `
+            -o UserKnownHostsFile=NUL -o ConnectTimeout=15 `
+            e2e@127.0.0.1 'echo login-ok'
+          $login = $LASTEXITCODE
+          Remove-Item $ask
+          if ($login -ne 0) {
+            Get-WinEvent -LogName OpenSSH/Operational -MaxEvents 20 -ErrorAction SilentlyContinue | Format-List Message
+            throw 'the throwaway user cannot log in'
+          }
           "SSH_USER=e2e" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
           "SSH_PASSWORD=$password" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
 
