@@ -6791,6 +6791,83 @@ touch '${done.path}'
     },
   );
 
+  // #102, over SSH from Windows: where the program asked for bracketed paste,
+  // as Claude Code does, the picture's path goes in as a paste, which Claude
+  // Code turns into [Image #N]. The stand-in is a PowerShell script on the
+  // host that asks for it and writes down every key it reads.
+  _test(
+    'a pasted picture\'s path is bracketed in an SSH tab when the program '
+    'asks for it',
+    skip: _winSshSkip,
+    (tester) async {
+      final png = base64.decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAj'
+        'CB0C8AAAAASUVORK5CYII=',
+      );
+      final dir = _scratch();
+      final picture = File('${dir.path}/picture.png')..writeAsBytesSync(png);
+      await _putPicture(picture.path);
+      final view = await _winSshTab(tester);
+      final ready = File('${dir.path}/ready');
+      final got = File('${dir.path}/got');
+      final stop = File('${dir.path}/stop');
+      final script = File('${dir.path}/record.ps1')
+        ..writeAsStringSync(
+          r'$e = [char]27; [Console]::Write("$e[?2004h")'
+          '\n'
+          "New-Item '${ready.path}' | Out-Null\n"
+          r"$got = ''"
+          '\n'
+          "while (-not (Test-Path '${stop.path}')) {\n"
+          '  if ([Console]::KeyAvailable) {\n'
+          r'    $k = [Console]::ReadKey($true)'
+          '\n'
+          r'    $got += $k.KeyChar'
+          '\n'
+          "    [IO.File]::WriteAllText('${got.path}', \$got)\n"
+          '  } else { Start-Sleep -Milliseconds 50 }\n'
+          '}\n'
+          r'[Console]::Write("$e[?2004l")'
+          '\n',
+        );
+      _run(
+        view,
+        'powershell -NoProfile -ExecutionPolicy Bypass -File "${script.path}"',
+      );
+      await _until(
+        tester,
+        ready.existsSync,
+        'the stand-in to start reading',
+        timeout: const Duration(seconds: 40),
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(view.terminal.bracketedPasteMode, isTrue);
+      await _paste(tester);
+      String read() => got.existsSync() ? got.readAsStringSync() : '';
+      try {
+        await _until(
+          tester,
+          () => read().contains('\x1b[201~'),
+          'the pasted picture\'s path',
+          timeout: const Duration(seconds: 40),
+        );
+      } on TestFailure {
+        debugPrint('WINSSH the stand-in read ${jsonEncode(read())}');
+        rethrow;
+      }
+      stop.createSync();
+      expect(
+        read(),
+        matches(
+          RegExp(r'^\x1b\[200~/tmp/\S*pasted-\d{8}-\d{6}\.png \x1b\[201~$'),
+        ),
+        reason: 'not sent as a paste',
+      );
+      debugPrint('WINSSH PASS: bracketed ${jsonEncode(read())}');
+      await _closeTabs(tester);
+    },
+  );
+
   // #217, over SSH: the file is uploaded first, shows in Transfers, and the
   // box gets its path on the host; a folder cannot be uploaded and says so.
   // The host is the job's own sshd (e2e.yml), its user throwaway, with a
