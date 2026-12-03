@@ -4479,6 +4479,111 @@ void main() {
       expect(chat.entries.whereType<ChatSaid>().first.text, 'Looking.');
     });
 
+    test('a transcript that appears after the first wait is still waited '
+        'for, then shown and followed (bug #400)', () async {
+      final host = _LiveHost(
+        '${utf8.encode(jsonEncode(_said('Looking.'))).length}\n'
+        '${jsonEncode(_said('Looking.'))}\n',
+      );
+      final commands = <String>[];
+      var misses = 0;
+      final chat = ClaudeChat(
+        open: (command) async {
+          commands.add(command);
+          if (command.contains(' --bg ')) {
+            return _says(printed);
+          }
+          // The host's ten-second wait ends with no transcript, twice.
+          if (command.contains('sleep 1') && misses < 2) {
+            misses++;
+            return _says('No transcript for this session on the host.\n');
+          }
+          return host.open(command);
+        },
+        cwd: '/srv/app',
+      );
+      addTearDown(chat.dispose);
+      host.listed = {
+        'pid': 7,
+        'id': '9e1f2a3b',
+        'cwd': '/srv/app',
+        'kind': 'background',
+        'sessionId': '9e1f2a3b-0000-4000-8000-000000000000',
+        'name': 'nginx look',
+        'status': 'busy',
+        'state': 'working',
+      };
+      await chat.send('why is nginx slow?');
+
+      expect(misses, 2);
+      expect(chat.watching?.id, '9e1f2a3b');
+      expect(commands.last, contains(' -f '));
+      expect(chat.entries.whereType<ChatSaid>().first.text, 'Looking.');
+      expect(
+        chat.entries.whereType<ChatNotice>().where(
+          (n) => n.text.contains('No transcript'),
+        ),
+        isEmpty,
+      );
+    });
+
+    test('a transcript that never appears is said, with a Retry that waits '
+        'again and sends nothing (bug #400)', () async {
+      final host = _LiveHost(
+        '${utf8.encode(jsonEncode(_said('Looking.'))).length}\n'
+        '${jsonEncode(_said('Looking.'))}\n',
+      );
+      final commands = <String>[];
+      var missing = true;
+      final rounds = ClaudeChat.transcriptRounds;
+      ClaudeChat.transcriptRounds = 2;
+      addTearDown(() => ClaudeChat.transcriptRounds = rounds);
+      final chat = ClaudeChat(
+        open: (command) async {
+          commands.add(command);
+          if (command.contains(' --bg ')) return _says(printed);
+          if (command.contains('sleep 1') && missing) {
+            return _says('No transcript for this session on the host.\n');
+          }
+          return host.open(command);
+        },
+        cwd: '/srv/app',
+      );
+      addTearDown(chat.dispose);
+      host.listed = {
+        'pid': 7,
+        'id': '9e1f2a3b',
+        'cwd': '/srv/app',
+        'kind': 'background',
+        'sessionId': '9e1f2a3b-0000-4000-8000-000000000000',
+        'name': 'nginx look',
+        'status': 'busy',
+        'state': 'working',
+      };
+      await chat.send('why is nginx slow?');
+
+      final notice = chat.entries.whereType<ChatNotice>().single;
+      expect(notice.text, contains('hasn\'t written anything yet'));
+      expect(notice.failed, isTrue);
+      expect(notice.retry, isNotNull);
+      expect(chat.waitingForTranscript, isTrue);
+      expect(chat.watching, isNull);
+
+      missing = false;
+      await notice.retry!();
+
+      expect(chat.waitingForTranscript, isFalse);
+      expect(chat.watching?.id, '9e1f2a3b');
+      expect(commands.last, contains(' -f '));
+      expect(commands.where((c) => c.contains(' --bg ')), hasLength(1));
+      expect(
+        chat.entries.whereType<ChatNotice>().where(
+          (n) => n.text.contains('hasn\'t written'),
+        ),
+        isEmpty,
+      );
+    });
+
     /// The session `--bg` started, as `claude agents` lists it: with [pid],
     /// or as it was first listed on a user's host, idle with none yet.
     Map<String, Object?> startedRow({int? pid}) => {
@@ -8542,6 +8647,7 @@ void main() {
       await chat.continueFrom(_interactive);
       chat.send('did it land?');
       await wait();
+      await until(() => chat.entries.whereType<ChatSaid>().lastOrNull?.delivery == Delivery.failed);
       final said = chat.entries.whereType<ChatSaid>().single;
       expect(said.delivery, Delivery.failed);
       expect(host.paneTyping, hasLength(1));
@@ -8684,6 +8790,7 @@ void main() {
 
       host.adds(userLine('u-9', 'left waiting'));
       await wait();
+      await onDiskOnce((box) => box.entries.isEmpty);
       expect((await onDisk()).entries, isEmpty);
     });
 
@@ -8856,6 +8963,7 @@ void main() {
       expect(chat.entries.whereType<ChatSaid>(), hasLength(1));
       host.adds(userLine('u-2', 'second time lucky'));
       await wait();
+      await onDiskOnce((box) => box.entries.isEmpty);
       expect((await onDisk()).entries, isEmpty);
     });
 
@@ -8883,6 +8991,7 @@ void main() {
       expect(host.paneTyping, hasLength(2));
       host.adds(userLine('u-q', 'after the question'));
       await wait();
+      await onDiskOnce((box) => box.entries.isEmpty);
       expect((await onDisk()).entries, isEmpty);
     });
 
@@ -9158,6 +9267,7 @@ void main() {
       await wait();
       chat.remove(chat.entries.whereType<ChatSaid>().single);
       await wait();
+      await onDiskOnce((box) => box.entries.isEmpty);
       expect((await onDisk()).entries, isEmpty);
     });
 
@@ -9420,6 +9530,7 @@ void main() {
       await chat.start();
       await chat.restoreOutbox();
       await wait();
+      await until(() => chat.entries.whereType<ChatSaid>().lastOrNull?.delivery == Delivery.failed);
 
       final said = chat.entries.whereType<ChatSaid>().single;
       expect(said.delivery, Delivery.failed);
@@ -9545,6 +9656,7 @@ void main() {
       down = true;
       await t.claudes.single.end();
       await wait(100);
+      await until(() => t.chat.entries.whereType<ChatSaid>().lastOrNull?.delivery == Delivery.queued);
       final said = t.chat.entries.whereType<ChatSaid>().single;
       expect(said.delivery, Delivery.queued);
       expect(said.why, contains('Waiting for the connection'));
@@ -9573,6 +9685,7 @@ void main() {
       await _settle();
       await t.claudes.single.end();
       await wait(100);
+      await until(() => t.chat.entries.whereType<ChatSaid>().lastOrNull?.delivery == Delivery.queued);
       final said = t.chat.entries.whereType<ChatSaid>().single;
       expect(said.delivery, Delivery.queued);
       expect(said.why, contains('Trying again in 30 s'));
@@ -9673,6 +9786,7 @@ void main() {
       await chat.continueFrom(_interactive);
       chat.send('try me later');
       await wait(400);
+      await until(() => chat.entries.whereType<ChatSaid>().lastOrNull?.delivery == Delivery.failed);
       final failed = chat.entries.whereType<ChatSaid>().single;
       expect(failed.delivery, Delivery.failed);
       host.paneTyping.clear();
@@ -9844,12 +9958,22 @@ void main() {
         ..event(_said('done'))
         ..event({'type': 'result', 'subtype': 'success'});
       await wait(100);
+      await onDiskOnce((box) => box.entries.isEmpty);
       expect((await onDisk()).entries, isEmpty);
 
       await t.chat.send('ok');
       await _settle();
       await t.claudes.single.end();
       await wait(100);
+      await until(
+        () =>
+            t.chat.entries
+                .whereType<ChatSaid>()
+                .where((s) => s.mine)
+                .lastOrNull
+                ?.delivery ==
+            Delivery.failed,
+      );
       final second = t.chat.entries.whereType<ChatSaid>().lastWhere(
         (s) => s.mine,
       );
@@ -9959,6 +10083,7 @@ void main() {
 
       await chat.send('slow host');
       await wait(300);
+      await until(() => chat.entries.whereType<ChatSaid>().lastOrNull?.delivery == Delivery.failed);
 
       final said = chat.entries.whereType<ChatSaid>().single;
       expect(said.delivery, Delivery.failed);
@@ -10071,6 +10196,7 @@ void main() {
       );
       host.adds(userLine('rc-1', 'while it reconnects'));
       await wait();
+      await onDiskOnce((box) => box.entries.isEmpty);
       expect((await onDisk()).entries, isEmpty);
     });
 
@@ -10271,6 +10397,7 @@ void main() {
 
       chat.send('into the void');
       await wait();
+      await until(() => chat.entries.whereType<ChatSaid>().lastOrNull?.delivery == Delivery.failed);
 
       final said = chat.entries.whereType<ChatSaid>().single;
       expect(said.delivery, Delivery.failed);
@@ -10314,6 +10441,7 @@ void main() {
         if (open == 1) {
           chat.remove(said);
           await wait();
+          await onDiskOnce((box) => box.entries.isEmpty);
           expect((await onDisk()).entries, isEmpty);
         }
       }

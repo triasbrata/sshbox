@@ -43,6 +43,7 @@ import 'package:sshbox/src/ui/terminal_schemes.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/windows/windows.dart' show WindowKey;
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
 import 'fake_web_view.dart';
@@ -4919,6 +4920,7 @@ void main() {
     Future<_Shell> pumpChat(
       WidgetTester tester, {
       String answer = 'hello world answer',
+      bool isKey = true,
     }) async {
       final shell = _Shell()
         ..listing = jsonEncode([_finished('cf58d27a', 'Notes')])
@@ -4937,8 +4939,11 @@ void main() {
       addTearDown(session.dispose);
       await session.connect(secrets: _NoSecrets());
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(body: ChatPage(session: session)),
+        WindowKey(
+          isKey: isKey,
+          child: MaterialApp(
+            home: Scaffold(body: ChatPage(session: session)),
+          ),
         ),
       );
       await tester.pump();
@@ -5004,6 +5009,20 @@ void main() {
       await gesture.up();
       await tester.pump();
     }
+
+    testWidgets('a letter heard while the chat\'s window is not the key one '
+        'is left alone: the box does not take the focus', (tester) async {
+      await pumpChat(tester, isKey: false);
+      await focusAButton(tester);
+      final button = FocusManager.instance.primaryFocus;
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+      await tester.pump();
+
+      expect(typed(tester), '');
+      expect(box(tester).focusNode!.hasFocus, isFalse);
+      expect(FocusManager.instance.primaryFocus, same(button));
+    });
 
     testWidgets('a letter, with focus on a button, goes into the box once', (
       tester,

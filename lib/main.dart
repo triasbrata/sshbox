@@ -9,6 +9,7 @@ import 'src/ui/image_cache_limit.dart';
 import 'src/ui/onboarding_page.dart';
 import 'src/ui/right_click.dart';
 import 'src/ui/settings_page.dart';
+import 'src/ui/tab_order.dart';
 import 'src/ui/text_size.dart';
 import 'src/ui/title_bar.dart';
 import 'src/ui/tui.dart';
@@ -34,10 +35,12 @@ Future<void> main() async {
   await keyBarSettings.load();
   await appTheme.load();
   await gitInDrawer.load();
+  await tabPosition.load();
   await chatEnterSends.load();
   await localTmux.load();
   await showDotfiles.load();
   await copyOnSelect.load();
+  await askBeforeClosing.load();
   await localOpenCommand.load();
   await linkModifier.load();
   // Likewise, so the first tab is never drawn under the Mac's window buttons.

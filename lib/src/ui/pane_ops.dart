@@ -2,22 +2,44 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../session/tmux.dart';
+import 'settings_page.dart' show askBeforeClosing;
 import 'toast.dart';
 import 'tui.dart';
 
 /// Asks before a pane that is running something goes: closing it ends the
-/// program. A pane at its shell's prompt closes without a word.
-Future<bool> confirmClosePane(BuildContext context, {required bool running}) {
-  if (!running) return Future.value(true);
+/// program. A pane at its shell's prompt closes without a word, unless
+/// [always] is set or Settings' "Ask before closing" is on, which asks
+/// whatever the pane holds, however it is closed.
+Future<bool> confirmClosePane(
+  BuildContext context, {
+  required bool running,
+  bool always = false,
+}) {
+  if (!running && !always && !askBeforeClosing.value) {
+    return Future.value(true);
+  }
   return showTuiConfirmDialog(
     context,
     title: 'close pane',
     message: 'Close this pane?',
-    detail: 'The program running in it will end.',
+    detail: running ? 'The program running in it will end.' : null,
     confirmLabel: 'Close pane',
     cancelLabel: 'Keep it',
   );
 }
+
+/// The same question for a tab, which only Settings' "Ask before closing"
+/// ever asks: true at once while that is off.
+Future<bool> confirmCloseTab(BuildContext context) =>
+    askBeforeClosing.value ? _askCloseTab(context) : Future.value(true);
+
+Future<bool> _askCloseTab(BuildContext context) => showTuiConfirmDialog(
+  context,
+  title: 'close tab',
+  message: 'Close this tab?',
+  confirmLabel: 'Close tab',
+  cancelLabel: 'Keep it',
+);
 
 /// Runs a pane command and says so when tmux turns it down.
 Future<void> runPaneCommand(
@@ -32,30 +54,34 @@ Future<void> runPaneCommand(
   }
 }
 
-/// Closes one tmux pane, asking first when something runs in it. The last
-/// pane of a window is the tab: that goes by the tab's own close.
-Future<void> closeTmuxPane(
+/// Closes one tmux pane, asking first when something runs in it (or always,
+/// see [confirmClosePane]). The last pane of a window is the tab: that goes
+/// by the tab's own close. True when the pane was closed, false when the
+/// user kept it.
+Future<bool> closeTmuxPane(
   BuildContext context,
   TmuxSession tmux,
-  TmuxPane pane,
-) async {
+  TmuxPane pane, {
+  bool always = false,
+}) async {
   final now = await tmux.foreground(pane);
-  if (!context.mounted) return;
+  if (!context.mounted) return false;
   if (!await confirmClosePane(
     context,
     running: now != null && !now.shellInForeground,
+    always: always,
   )) {
-    return;
+    return false;
   }
-  if (!context.mounted) return;
+  if (!context.mounted) return false;
   await runPaneCommand(context, () => tmux.closePane(pane));
+  return true;
 }
 
-/// The pane chords: Ctrl+Shift with W or an arrow, ⌘⇧ on a Mac. null for any
-/// other key, and for a chord with another modifier held.
-///
-/// [close] is W; otherwise [direction] is the arrow.
-({bool close, PaneDirection? direction})? paneChord(
+/// The pane chords: Ctrl+Shift with an arrow, ⌘⇧ on a Mac, which move the
+/// focused pane. null for any other key, and for a chord with another
+/// modifier held. Closing is [closeChord].
+PaneDirection? paneChord(
   LogicalKeyboardKey key, {
   required bool control,
   required bool shift,
@@ -66,13 +92,27 @@ Future<void> closeTmuxPane(
   final mac = platform == TargetPlatform.macOS;
   if (!shift || alt) return null;
   if (mac ? (!meta || control) : (!control || meta)) return null;
-  if (key == LogicalKeyboardKey.keyW) return (close: true, direction: null);
-  final direction = switch (key) {
+  return switch (key) {
     LogicalKeyboardKey.arrowLeft => PaneDirection.left,
     LogicalKeyboardKey.arrowRight => PaneDirection.right,
     LogicalKeyboardKey.arrowUp => PaneDirection.up,
     LogicalKeyboardKey.arrowDown => PaneDirection.down,
     _ => null,
   };
-  return direction == null ? null : (close: false, direction: direction);
+}
+
+/// The close chord: ⌘W on a Mac (⌘⇧W too), Ctrl+Shift+W elsewhere. Ctrl+W
+/// is never it: a terminal's, which readline and vim take as delete-word.
+bool closeChord(
+  LogicalKeyboardKey key, {
+  required bool control,
+  required bool shift,
+  required bool alt,
+  required bool meta,
+  required TargetPlatform platform,
+}) {
+  if (key != LogicalKeyboardKey.keyW || alt) return false;
+  return platform == TargetPlatform.macOS
+      ? meta && !control
+      : control && shift && !meta;
 }

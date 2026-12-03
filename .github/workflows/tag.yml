@@ -170,10 +170,44 @@ jobs:
       version: ${{ needs.next.outputs.label }}
     secrets: inherit
 
-  # The promotion the diagram asks for: the same commit, tagged as the
-  # release it turned out to be. Only reached when e2e passed.
-  promote:
+  # The Android gate's verdict, read from the run's own job list: the
+  # conclusion of e2e.yml's `run` job, which is the gate. Not from the called
+  # workflow's result (failure or cancelled when any job in it ends badly,
+  # report-only ones included: a macOS job GitHub could not place, "The job was
+  # not acquired by Runner of type hosted", blocked run 46966210364's release),
+  # and not from a workflow output either: run 46979779206 had `run` succeed
+  # and its output written, and tag.yml still did not see it. The jobs API
+  # lists a called workflow's jobs as `e2e / <job>`.
+  #
+  # !cancelled(), not always(): a cancelled run (somebody pressed cancel)
+  # judges nothing, but one report-only job cancelled by GitHub does not
+  # cancel the run.
+  gate:
     needs: [next, e2e]
+    if: ${{ !cancelled() && needs.next.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      verdict: ${{ steps.read.outputs.verdict }}
+    steps:
+      - name: Read the gate's conclusion
+        id: read
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | [.name, .conclusion] | @tsv')
+          printf '%s\n' "$jobs" | grep -E '^e2e / (run|android-plan|android-build)' || true
+          verdict=$(printf '%s\n' "$jobs" | awk -F'\t' '$1 == "e2e / run" {print $2}')
+          echo "the gate (e2e / run): ${verdict:-not found}"
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+
+  # The promotion the diagram asks for: the same commit, tagged as the
+  # release it turned out to be. Only reached when the gate passed.
+  promote:
+    needs: [next, e2e, gate]
+    if: ${{ !cancelled() && needs.next.result == 'success' && needs.gate.outputs.verdict == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -229,8 +263,10 @@ jobs:
   # red already; this is what makes it something to pick up rather than
   # something to notice.
   issue:
-    needs: [next, e2e]
-    if: always() && needs.e2e.result == 'failure'
+    needs: [next, gate]
+    # The gate's failure, not any job's: a report-only job ending badly is not
+    # an issue to pick up. No verdict (the run was cancelled) opens none.
+    if: ${{ !cancelled() && needs.gate.outputs.verdict == 'failure' }}
     runs-on: ubuntu-latest
     permissions:
       issues: write

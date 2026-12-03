@@ -9033,8 +9033,31 @@ touch '${done.path}'
           _until(tester, () => _named(button).evaluate().isNotEmpty, what);
 
       // Maximize, and back.
+      if (Platform.isLinux) {
+        // The window has the focus, as it has once a person has used it: the
+        // click is then Flutter's alone, with no focusing press before it.
+        await _xdo(['windowfocus', '--sync', await _window()]);
+      }
       await click(tester.getCenter(_named('Maximize')));
-      await becomes('Restore', 'the maximize button to maximize the window');
+      try {
+        await becomes('Restore', 'the maximize button to maximize the window');
+      } catch (_) {
+        if (Platform.isLinux) {
+          // Whether the window maximized and only the label is missing, or the
+          // click did nothing at all (run 46966210364).
+          final win = await _window();
+          final state = await Process.run('xprop', ['-id', win, '_NET_WM_STATE']);
+          debugPrint(
+            'maximize diag: window ${await _windowRect()}, view '
+            '${tester.view.physicalSize} (was $restored), focus '
+            '${await _xdo(['getwindowfocus'])} (window $win), mouse '
+            '${await _xdo(['getmouselocation'])}, state ${state.stdout}'
+            'semantics ${_named('Maximize').evaluate().length} Maximize, '
+            '${_named('Restore').evaluate().length} Restore',
+          );
+        }
+        rethrow;
+      }
       expect(tester.view.physicalSize.height, greaterThan(restored.height));
       await click(tester.getCenter(_named('Restore')));
       await becomes('Maximize', 'the restore button to restore the window');

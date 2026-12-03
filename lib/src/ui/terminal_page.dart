@@ -27,6 +27,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:win32/win32.dart' show GetDoubleClickTime;
 import 'package:xterm2/xterm.dart';
 
+import '../windows/windows.dart' show WindowKey;
 import '../data/secret_store.dart';
 import '../files/file_browser.dart';
 import '../files/transfers.dart';
@@ -2048,7 +2049,10 @@ class _PaneViewState extends State<_PaneView> {
   /// focus comes without the soft keyboard, since [TerminalTextInput] raises
   /// it only for a focus that still holds its keyboard token.
   void _followFocus({bool keyboard = true}) {
-    if (mounted && widget.focused && !_focusNode.hasFocus) {
+    if (mounted &&
+        widget.focused &&
+        WindowKey.of(context) &&
+        !_focusNode.hasFocus) {
       _focusNode.requestFocus();
       if (!keyboard) _focusNode.consumeKeyboardToken();
     }

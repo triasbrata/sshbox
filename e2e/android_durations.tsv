@@ -33,6 +33,7 @@ chat_session_status	76
 chat_progress	144
 chat_working_backstop	120
 chat_images	478
+chat_start_race	420
 chat_attach_deliver	300
 chat_subagents	56
 chat_usage	49
@@ -53,6 +54,8 @@ chat_tasks	93
 bug_button	36
 tmux_mouse_reattach	270
 pane_menu	200
+tab_strip	150
+close_ask	90
 text_size_home	46
 soft_backspace	33
 editor_save	90

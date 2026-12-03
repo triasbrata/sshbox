@@ -14,6 +14,7 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/telemetry/app_log.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
+import 'package:sshbox/src/ui/settings_page.dart' show askBeforeClosing;
 import 'package:sshbox/src/ui/web_page.dart';
 import 'package:sshbox/src/windows/windows.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
@@ -223,6 +224,26 @@ void main() {
     },
   );
 
+  testWidgets('a window is told whether it is the key one, as the runner says '
+      'which window took the key', (tester) async {
+    final runner = await _start(tester, _Shell());
+    BuildContext first() => tester.element(find.byType(HostsPage));
+    expect(WindowKey.of(first()), isTrue);
+
+    // A second window opens in front: the first is not the key one now.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await _settle(tester);
+    expect(runner.opened, hasLength(1));
+    expect(WindowKey.of(first()), isFalse);
+
+    // The user clicks the first again: the runner says it became key.
+    runner.say.add(const WindowFocused(0));
+    await _settle(tester);
+    expect(WindowKey.of(first()), isTrue);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   testWidgets('a link to a host opens it in the window the user is in', (
     tester,
   ) async {
@@ -295,6 +316,120 @@ void main() {
     await _settle(tester);
     expect(runner.closed, isNotEmpty);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  /// A key chord, its modifiers pressed first and let go after.
+  Future<void> chord(
+    WidgetTester tester,
+    List<LogicalKeyboardKey> modifiers,
+    LogicalKeyboardKey key,
+  ) async {
+    for (final modifier in modifiers) {
+      await tester.sendKeyDownEvent(modifier);
+    }
+    await tester.sendKeyEvent(key);
+    for (final modifier in modifiers.reversed) {
+      await tester.sendKeyUpEvent(modifier);
+    }
+    await _settle(tester);
+  }
+
+  Future<void> openLocalShell(WidgetTester tester) async {
+    await tester.tap(
+      find.descendant(
+        of: find.byType(HostsPage),
+        matching: find.text('Local shell'),
+      ),
+    );
+    await _settle(tester);
+  }
+
+  const ctrlShift = [
+    LogicalKeyboardKey.controlLeft,
+    LogicalKeyboardKey.shiftLeft,
+  ];
+  const cmd = [LogicalKeyboardKey.metaLeft];
+  const cmdShift = [LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.shiftLeft];
+
+  testWidgets(
+    'Ctrl+Shift+W closes the tab, then the window, which is the app being '
+    'closed; Ctrl+W alone closes nothing',
+    (tester) async {
+      final runner = await _start(tester, _Shell());
+      await openLocalShell(tester);
+      // The shell's tab is showing: Home is under it.
+      expect(find.byType(HostsPage).hitTestable(), findsNothing);
+
+      await chord(tester, [
+        LogicalKeyboardKey.controlLeft,
+      ], LogicalKeyboardKey.keyW);
+      expect(runner.closed, isEmpty);
+      expect(find.byType(HostsPage).hitTestable(), findsNothing);
+
+      await chord(tester, ctrlShift, LogicalKeyboardKey.keyW);
+      // The tab went, the window did not.
+      expect(runner.closed, isEmpty);
+      expect(find.byType(HostsPage).hitTestable(), findsOneWidget);
+
+      // Nothing left to close but the window: the last, so the app.
+      await chord(tester, ctrlShift, LogicalKeyboardKey.keyW);
+      expect(runner.closed, [0]);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets('⌘W, and ⌘⇧W, close the tab and then the window on a Mac', (
+    tester,
+  ) async {
+    final runner = await _start(tester, _Shell());
+    await openLocalShell(tester);
+    await chord(tester, cmd, LogicalKeyboardKey.keyW);
+    expect(runner.closed, isEmpty);
+    expect(find.byType(HostsPage).hitTestable(), findsOneWidget);
+
+    await openLocalShell(tester);
+    await chord(tester, cmdShift, LogicalKeyboardKey.keyW);
+    expect(runner.closed, isEmpty);
+    expect(find.byType(HostsPage).hitTestable(), findsOneWidget);
+
+    await chord(tester, cmd, LogicalKeyboardKey.keyW);
+    expect(runner.closed, [0]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets(
+    'with Ask before closing on, even the last window asks, and a no keeps it',
+    (tester) async {
+      askBeforeClosing.value = true;
+      addTearDown(() => askBeforeClosing.value = false);
+      final runner = await _start(tester, _Shell());
+      await chord(tester, ctrlShift, LogicalKeyboardKey.keyW);
+      expect(find.text('Close this window?'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Keep it'));
+      await _settle(tester);
+      expect(runner.closed, isEmpty);
+
+      // The window's own button asks the same.
+      runner.say.add(const WindowCloseRequested(0));
+      await _settle(tester);
+      expect(find.text('Close this window?'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Close window'));
+      await _settle(tester);
+      expect(runner.closed, [0]);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets(
+    'with it off, the last window closes with no question, as it did',
+    (tester) async {
+      askBeforeClosing.value = false;
+      final runner = await _start(tester, _Shell());
+      runner.say.add(const WindowCloseRequested(0));
+      await _settle(tester);
+      expect(find.text('Close this window?'), findsNothing);
+      expect(runner.closed, [0]);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
 
   testWidgets('a window with nothing live closes with no question', (
     tester,

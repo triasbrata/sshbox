@@ -29,6 +29,7 @@ import 'telemetry/telemetry.dart';
 import 'ui/bug_report.dart';
 import 'ui/connect_sheet.dart';
 import 'ui/onboarding_page.dart';
+import 'ui/pane_ops.dart' show closeChord;
 import 'ui/settings_page.dart';
 import 'ui/tabs_shell.dart';
 import 'ui/text_size.dart';
@@ -164,13 +165,15 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   Future<bool> _mayCloseWindow(AppWindow window) async {
     final live = window.sessions.liveCount;
     final context = window.navigator.currentContext;
-    if (live == 0 || context == null || !context.mounted) return true;
+    if (context == null || !context.mounted) return true;
+    if (live == 0 && !askBeforeClosing.value) return true;
     return showTuiConfirmDialog(
       context,
       title: 'close window',
       message: 'Close this window?',
-      detail:
-          '$live live ${live == 1 ? 'session' : 'sessions'} in it will end.',
+      detail: live == 0
+          ? null
+          : '$live live ${live == 1 ? 'session' : 'sessions'} in it will end.',
       confirmLabel: 'Close window',
       cancelLabel: 'Keep it',
     );
@@ -240,6 +243,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     _keepAlive.attach();
     WidgetsBinding.instance.addObserver(_resume);
     WidgetsBinding.instance.addObserver(this);
+    _windowSet.alwaysAsk = () => askBeforeClosing.value;
     unawaited(_windowSet.start());
     unawaited(_startNotifications());
     unawaited(_listenForLinks());
@@ -254,7 +258,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     if (isDesktop) {
       FocusManager.instance.addEarlyKeyEventHandler(_onSettingsKey);
       FocusManager.instance.addEarlyKeyEventHandler(_onNewWindowKey);
-      FocusManager.instance.addEarlyKeyEventHandler(_onCloseWindowKey);
+      FocusManager.instance.addEarlyKeyEventHandler(_onCloseKey);
     }
     if (defaultTargetPlatform != TargetPlatform.iOS) {
       FocusManager.instance.addEarlyKeyEventHandler(_zoomKeys.handle);
@@ -380,34 +384,38 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     return KeyEventResult.handled;
   }
 
-  bool _closeWindowKeyDown = false;
+  bool _closeKeyTaken = false;
 
-  /// ⌘W on a Mac closes the window in front, by the same way its red button
-  /// does, the question about live sessions included. Taken here for the
-  /// reason ⌘N is: Flutter hears a ⌘ key before the menu does. Only where
-  /// the runner has several windows.
-  KeyEventResult _onCloseWindowKey(KeyEvent event) {
-    if (defaultTargetPlatform != TargetPlatform.macOS ||
-        !_windowSet.multi ||
-        event.logicalKey != LogicalKeyboardKey.keyW) {
+  /// The close chord (see [closeChord]) closes the smallest thing the user is
+  /// in, in the window in front: the focused pane, the tab, then the window,
+  /// the last of which is the app quitting. Taken here for the reason ⌘N is:
+  /// Flutter hears a ⌘ key before the menu does.
+  KeyEventResult _onCloseKey(KeyEvent event) {
+    if (event.logicalKey != LogicalKeyboardKey.keyW) {
       return KeyEventResult.ignored;
     }
     if (event is KeyUpEvent) {
-      if (!_closeWindowKeyDown) return KeyEventResult.ignored;
-      _closeWindowKeyDown = false;
+      if (!_closeKeyTaken) return KeyEventResult.ignored;
+      _closeKeyTaken = false;
       return KeyEventResult.handled;
     }
     final keys = HardwareKeyboard.instance;
-    if (!keys.isMetaPressed ||
-        keys.isControlPressed ||
-        keys.isAltPressed ||
-        keys.isShiftPressed) {
+    if (!closeChord(
+      event.logicalKey,
+      control: keys.isControlPressed,
+      shift: keys.isShiftPressed,
+      alt: keys.isAltPressed,
+      meta: keys.isMetaPressed,
+      platform: defaultTargetPlatform,
+    )) {
       return KeyEventResult.ignored;
     }
-    _closeWindowKeyDown = true;
+    _closeKeyTaken = true;
     if (event is KeyDownEvent) {
-      appLog.add('action close window');
-      unawaited(_windowSet.closeWindow(_window));
+      appLog.add('action close key');
+      final window = _window;
+      final step = window.sessions.closeSmallest;
+      unawaited(step != null ? step() : _windowSet.closeWindow(window));
     }
     return KeyEventResult.handled;
   }
@@ -868,7 +876,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     localTmux.removeListener(_noTmux.clear);
     FocusManager.instance.removeEarlyKeyEventHandler(_onSettingsKey);
     FocusManager.instance.removeEarlyKeyEventHandler(_onNewWindowKey);
-    FocusManager.instance.removeEarlyKeyEventHandler(_onCloseWindowKey);
+    FocusManager.instance.removeEarlyKeyEventHandler(_onCloseKey);
     WidgetsBinding.instance.removeObserver(this);
     FocusManager.instance.removeEarlyKeyEventHandler(_zoomKeys.handle);
     unawaited(_linkSubscription?.cancel());
@@ -945,7 +953,9 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
           // Every text in the app at the UI size Settings picked, on top of
           // the system's own: a tab's content takes it back out, see
           // ContentText.
-          builder: (context, child) => UiZoomWheel(
+          builder: (context, child) => WindowKey(
+            isKey: _windowSet.focused == window,
+            child: UiZoomWheel(
             onZoom: _zoom,
             child: MediaQuery(
               data: MediaQuery.of(context).copyWith(
@@ -975,6 +985,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
               ),
             ),
           ),
+          ),
           // termul's onboarding before Home, on a fresh install alone: see
           // OnboardingDone.
           home: ValueListenableBuilder(
@@ -985,6 +996,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                     repository: _repository,
                     secrets: _secrets,
                     sessions: window.sessions,
+                    onCloseWindow: () => _windowSet.closeWindow(window),
                     onOpenHost: (hostId) => openHost(
                       hostId,
                       newSession: true,
