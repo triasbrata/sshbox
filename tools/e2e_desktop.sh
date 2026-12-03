@@ -276,7 +276,7 @@ mw_phases_windows() {
       *) rm -rf "$APPDATA/cloud.brata" ;;
     esac
     case "$phase" in
-      t[1-4] | last | mv2 | mv3 | wbuttons | wbuttons_side | whit | walt) home=$(mktemp -d) ;;
+      t[1-4] | last | mv2 | mv3 | wbuttons | wbuttons_side | whit | walt | wdrop) home=$(mktemp -d) ;;
       *) home=$data ;;
     esac
     # The runner's own log of what it does to each window and how the process
