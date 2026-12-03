@@ -480,7 +480,7 @@ LRESULT FlutterWindow::HitTest(HWND hwnd, LPARAM lparam) {
   }
   POINT at{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
   ScreenToClient(hwnd, &at);
-  if (!IsZoomed(hwnd) && at.y >= 0 && at.y < FrameHeight(hwnd)) return HTTOP;
+  if (!IsZoomed(hwnd) && at.y >= 0 && at.y < FrameHeight(hwnd)) return HTCLIENT;
   // Windows 11 opens its snap layouts over what it is told is a maximize
   // button.
   if (PtInRect(&maximize_button_, at)) return HTMAXBUTTON;
