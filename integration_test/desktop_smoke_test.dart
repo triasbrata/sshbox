@@ -8342,18 +8342,26 @@ touch '${done.path}'
             for (final step in before as List<String>)
               step.startsWith('move +') ? at(step) : step,
           ];
-          await _osMouse(tester, steps);
-          // A context menu left open takes the scroll itself: said, and for
-          // the Escape case a failure of its own, since then the key never
-          // arrived and the scroll below says nothing about the terminal.
-          final menuOpen = _label('Select all').evaluate().isNotEmpty;
-          debugPrint(
-            'a context menu is open after the steps: $menuOpen ($name)',
-          );
-          if ('$name'.contains('Escape')) {
+          final barriers = find.byType(ModalBarrier).evaluate().length;
+          final escapeAt = steps.indexOf('escape');
+          if (escapeAt < 0) {
+            await _osMouse(tester, steps);
+          } else {
+            // The OS steps are not pumped while they go, so a menu the
+            // right-click opens is not there yet when the next step is the
+            // Escape: the click first, the frames, and then the key.
+            await _osMouse(tester, steps.sublist(0, escapeAt));
+            await tester.pump(const Duration(milliseconds: 800));
             expect(
-              menuOpen,
-              isFalse,
+              find.byType(ModalBarrier).evaluate().length,
+              greaterThan(barriers),
+              reason: 'the right-click opened no menu to close',
+            );
+            await _osMouse(tester, steps.sublist(escapeAt));
+            await tester.pump(const Duration(milliseconds: 800));
+            expect(
+              find.byType(ModalBarrier).evaluate().length,
+              barriers,
               reason: 'the Escape did not close the context menu',
             );
           }
