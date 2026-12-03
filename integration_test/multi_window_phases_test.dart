@@ -2950,6 +2950,7 @@ Future<void> _mButtons(WidgetTester tester) async {
   final after = (await _rect(ids[0])).split(' ').map(int.parse).toList();
   _trace('mbuttons: tab drag, window $now -> $after');
   expect(after, now, reason: 'a drag on a tab moved the window');
+}
 
 // ---- Windows (#377 1.6, #102): a file dragged from Explorer onto the second
 // window goes to that window's shell. The drag is a real OLE drag: a small
