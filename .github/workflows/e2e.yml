@@ -1335,6 +1335,12 @@ jobs:
           }
           New-Item -ItemType Directory -Force C:\tmp | Out-Null
           icacls C:\tmp /grant 'Everyone:(OI)(CI)F' | Out-Null
+          # The image's sshd_config limits logins to a group the user is not in.
+          $conf = "$env:ProgramData\ssh\sshd_config"
+          Write-Host (Select-String -Path $conf -Pattern '^\s*(Allow|Deny)(Groups|Users)' | Out-String)
+          (Get-Content $conf) | Where-Object { $_ -notmatch '^\s*(Allow|Deny)(Groups|Users)\b' } | Set-Content $conf -Encoding ascii
+          Add-Content $conf "`nPasswordAuthentication yes"
+          Restart-Service sshd -ErrorAction SilentlyContinue
           Start-Service sshd
           Set-Service -Name sshd -StartupType Manual
           for ($i = 0; $i -lt 20; $i++) {
