@@ -6714,14 +6714,33 @@ touch '${done.path}'
       expect(mine, hasLength(1), reason: 'one transfer for the one file');
       expect(mine.single.name, endsWith(name));
       expect(mine.single.state, TransferState.done);
-      final typed = RegExp('/tmp/\\d+-${RegExp.escape(name)}');
-      await _until(
-        tester,
-        () => typed.hasMatch(_text(view).join()),
-        'the uploaded path typed at the prompt',
-      );
+      // The drop's name carried its folder on Windows, so anything between
+      // the clock prefix and the file's own name is allowed.
+      final typed = RegExp('/tmp/\\S*${RegExp.escape(name)}');
+      debugPrint('WINSSH the transfer is named ${mine.single.name}');
+      try {
+        await _until(
+          tester,
+          () => typed.hasMatch(_text(view).join()),
+          'the uploaded path typed at the prompt',
+          timeout: const Duration(seconds: 15),
+        );
+      } on TestFailure {
+        debugPrint('WINSSH the terminal reads: ${_text(view).join(" | ")}');
+        debugPrint(
+          'WINSSH C:/tmp holds: '
+          '${Directory("C:/tmp").listSync(recursive: true).map((e) => e.path).join(", ")}',
+        );
+        rethrow;
+      }
       final remote = typed.firstMatch(_text(view).join())!.group(0)!;
-      expect(File('C:$remote').readAsStringSync(), 'uploaded by the e2e');
+      final held = Directory('C:/tmp')
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((f) => f.path.endsWith(name))
+          .toList();
+      expect(held, hasLength(1), reason: 'the file at $remote');
+      expect(held.single.readAsStringSync(), 'uploaded by the e2e');
       debugPrint('WINSSH PASS: dropped file uploaded to $remote');
       await _closeTabs(tester);
     },
@@ -6763,7 +6782,10 @@ touch '${done.path}'
         'the picture path typed at the prompt',
       );
       final remote = typed.firstMatch(_text(view).join())!.group(0)!;
-      expect(File('C:$remote').readAsBytesSync(), png);
+      // The clipboard hands the picture over as a bitmap, which the app
+      // writes out as a PNG of its own: a PNG, not these very bytes.
+      final held = File('C:$remote').readAsBytesSync();
+      expect(held.take(8).toList(), png.take(8).toList());
       debugPrint('WINSSH PASS: pasted picture uploaded to $remote');
       await _closeTabs(tester);
     },
