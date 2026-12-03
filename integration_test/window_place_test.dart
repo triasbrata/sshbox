@@ -86,12 +86,14 @@ void main() {
           expect(
             rect.width,
             lessThanOrEqualTo(screen.width),
-            reason: 'saved wider than the screen, it came back $rect on $screen',
+            reason:
+                'saved wider than the screen, it came back $rect on $screen',
           );
           expect(
             rect.height,
             lessThanOrEqualTo(screen.height),
-            reason: 'saved taller than the screen, it came back $rect on $screen',
+            reason:
+                'saved taller than the screen, it came back $rect on $screen',
           );
           expect(
             screen.intersect(rect),

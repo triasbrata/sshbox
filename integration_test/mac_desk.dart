@@ -132,3 +132,43 @@ Future<String> macDump() async {
   return 'on screen: ${on.replaceAll('\n', ' | ')}; screen $screen; '
       'all: ${all.replaceAll(RegExp(r'\s+'), ' ').replaceAll('# ', '| #')}';
 }
+
+/// A drag with the left button between two points of the screen, in points.
+Future<String> macDrag(double x1, double y1, double x2, double y2) =>
+    _tool(['drag', '$x1', '$y1', '$x2', '$y2']);
+
+/// The window's three buttons, from accessibility, as "x y width height" each
+/// in screen points: close, minimize and full screen, in that order.
+Future<List<String>> macTrafficLights(String rect) async {
+  final p = rect.split(' ').map(int.parse).toList();
+  final script =
+      '''
+tell application "System Events" to tell process "Jeansh"
+  repeat with w in windows
+    set q to position of w
+    if (item 1 of q) is ${p[0]} and (item 2 of q) is ${p[1]} then
+      set out to ""
+      repeat with r in {"AXCloseButton", "AXMinimizeButton", "AXFullScreenButton"}
+        try
+          set b to first button of w whose subrole is r
+          set bp to position of b
+          set bs to size of b
+          set out to out & (item 1 of bp) & " " & (item 2 of bp) & " " & (item 1 of bs) & " " & (item 2 of bs) & ";"
+        end try
+      end repeat
+      return out
+    end if
+  end repeat
+  return "none"
+end tell
+''';
+  final found = await Process.run('osascript', ['-e', script]);
+  final out = '${found.stdout}'.trim();
+  if (found.exitCode != 0 || out == 'none' || out.isEmpty) {
+    throw StateError('no buttons for $rect: $out ${found.stderr}');
+  }
+  return [
+    for (final one in out.split(';'))
+      if (one.trim().isNotEmpty) one.trim().replaceAll(',', ''),
+  ];
+}

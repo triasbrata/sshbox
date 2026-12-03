@@ -438,9 +438,12 @@ pane_phases_macos() {
   unset TMUX TMUX_PANE
   for phase in ${E2E_PANE_PHASES:-m1 m2}; do
     echo "experiment: pane phase: $phase"
-    tmux kill-server 2>/dev/null
-    defaults delete "$domain" >/dev/null 2>&1
-    defaults write "$domain" flutter.sshbox.onboarding.done -bool true
+    # h5 is the app started again on h4's data and tmux server (#393).
+    if [ "$phase" != h5 ]; then
+      tmux kill-server 2>/dev/null
+      defaults delete "$domain" >/dev/null 2>&1
+      defaults write "$domain" flutter.sshbox.onboarding.done -bool true
+    fi
     rm -f "$data/pane-$phase.result"
     JEANSH_E2E_PANE_DIR="$data" JEANSH_E2E_MW_TOOL="$tool" flutter test \
       integration_test/pane_close_move_test.dart -d macos \
@@ -452,7 +455,9 @@ pane_phases_macos() {
       echo "trace: $(tr '\n' '|' <"$data/pane-trace.txt" 2>/dev/null | tail -c 3000)"
       rc=1
     fi
-    tmux kill-server 2>/dev/null
+    if [ "$phase" != h4 ]; then
+      tmux kill-server 2>/dev/null
+    fi
     sleep 3
   done
   defaults delete "$domain" >/dev/null 2>&1
