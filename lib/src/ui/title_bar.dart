@@ -303,7 +303,7 @@ class WindowButtons extends StatelessWidget {
         _WindowButton(
           icon: Icons.remove,
           label: 'Minimize',
-          onTap: () => _ask('minimize', null, View.of(context).viewId),
+          onTap: () {},
         ),
         ValueListenableBuilder(
           valueListenable: windowMaximizedOf(View.of(context).viewId),
