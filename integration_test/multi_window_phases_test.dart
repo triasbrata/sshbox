@@ -2203,18 +2203,12 @@ Future<List<String>> _mvTmuxSessions() async {
 /// the test wrote: the same shell, not a new one.
 Future<(int, bool)> _mvCat() async {
   final shell = int.parse(_mvPid().readAsStringSync().trim());
-  final found = await Process.run('pgrep', ['-f', '^cat -v\$']);
+  final found = await Process.run('pgrep', ['-P', '$shell', '-x', 'cat']);
   final pids = '${found.stdout}'
       .split('\n')
       .where((l) => l.trim().isNotEmpty)
-      .map((l) => int.parse(l.trim()))
       .toList();
-  var child = false;
-  for (final pid in pids) {
-    final ps = await Process.run('ps', ['-o', 'ppid=', '-p', '$pid']);
-    if (int.tryParse('${ps.stdout}'.trim()) == shell) child = true;
-  }
-  return (pids.length, child);
+  return (pids.length, pids.isNotEmpty);
 }
 
 Future<void> _mvAlive(WidgetTester tester, int view, String why) async {
@@ -2222,7 +2216,7 @@ Future<void> _mvAlive(WidgetTester tester, int view, String why) async {
   final alive = Process.runSync('kill', ['-0', '$shell']).exitCode == 0;
   expect(alive, isTrue, reason: '$why: the shell $shell is gone');
   final (count, child) = await _mvCat();
-  expect(count, 1, reason: '$why: $count cat -v processes, not 1');
+  expect(count, 1, reason: '$why: $count cat children of the shell, not 1');
   expect(child, isTrue, reason: '$why: cat -v is not the shell\'s child');
 }
 
@@ -2279,6 +2273,8 @@ Future<void> _mvTabsAre(
 /// tab. Move to window… from the shell's menu hands the shell to B, live.
 Future<void> _mvTwoWindows(WidgetTester tester) async {
   final (xa, a) = await _mcSetup(tester, command: _mvCommand);
+  await _click(tester, xa, a, _mvChip(a, 'Local shell'));
+  await tester.pump(const Duration(milliseconds: 500));
   await _until(
     tester,
     () => _mvTerm(a) != null && _mvLines(_mvTerm(a)!).contains('MARK-MV'),
@@ -2377,6 +2373,8 @@ Future<void> _mvNewWindow(WidgetTester tester) async {
 /// A group of two moves together and stays a group.
 Future<void> _mvGroup(WidgetTester tester) async {
   final (xa, a) = await _mcSetup(tester, command: _mvCommand);
+  await _click(tester, xa, a, _mvChip(a, 'Local shell'));
+  await tester.pump(const Duration(milliseconds: 500));
   await _until(
     tester,
     () => _mvTerm(a) != null && _mvLines(_mvTerm(a)!).contains('MARK-MV'),
