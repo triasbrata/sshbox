@@ -8284,6 +8284,12 @@ touch '${done.path}'
       ['rdown', 'sleep 40', 'rup', 'sleep 700', 'escape', 'sleep 300'],
     ],
     [
+      'after a right-click menu and Escape, settled',
+      false,
+      'trackpad',
+      ['rdown', 'sleep 40', 'rup', 'sleep 700', 'escape', 'sleep 300'],
+    ],
+    [
       'after ⌘= and ⌘− change the text size',
       false,
       'trackpad',
@@ -8351,6 +8357,27 @@ touch '${done.path}'
               reason: 'the Escape did not close the context menu',
             );
           }
+          // #419: what is under the pointer, who has the focus and how many
+          // routes and barriers there are, before the scroll and after it.
+          void diagnose(String when) {
+            if (!'$name'.contains('Escape')) return;
+            final hit = HitTestResult();
+            WidgetsBinding.instance.hitTestInView(hit, c, tester.view.viewId);
+            final path = [
+              for (final e in hit.path.take(10)) '${e.target.runtimeType}',
+            ];
+            final navigators = find.byType(Navigator).evaluate().toList();
+            debugPrint(
+              'DIAG $when ($name): hit ${path.join(' > ')}; '
+              'navigators ${navigators.length}, '
+              'first can pop ${navigators.isEmpty ? null : Navigator.of(navigators.first).canPop()}, '
+              'modal barriers ${find.byType(ModalBarrier).evaluate().length}, '
+              'primary focus ${FocusManager.instance.primaryFocus}',
+            );
+          }
+
+          if ('$name'.contains('settled')) await tester.pumpAndSettle();
+          diagnose('before the scroll');
           await Clipboard.setData(const ClipboardData(text: 'untouched'));
           scroll.position.jumpTo(scroll.position.maxScrollExtent - 600);
           await tester.pump();
@@ -8363,6 +8390,7 @@ touch '${done.path}'
           } else {
             await _trackpad(tester, c);
           }
+          diagnose('after the scroll');
 
           expect(
             scroll.position.pixels,
