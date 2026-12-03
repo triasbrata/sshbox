@@ -817,7 +817,7 @@ jobs:
 
       - name: Drive the path links
         timeout-minutes: 25
-        run: tools/e2e_desktop.sh linux --plain-name 'a path with escaped or quoted spaces'
+        run: tools/e2e_desktop.sh linux --name 'a path (with escaped|printed with bare)'
 
   # Linux, Move to window… (#411): two windows under openbox, the live shell
   # handed over, saved, and moved to a new window. Report-only.
