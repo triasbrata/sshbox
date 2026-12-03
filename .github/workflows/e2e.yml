@@ -48,7 +48,7 @@ on:
       only:
         description: Run every job, or one of them alone
         type: choice
-        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, windows-block, macos-block]
+        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, windows-block, macos-block, windows-buttons]
         default: all
       plain_name:
         description: Linux desktop only, a hand run - run just the smoke tests whose name contains this
@@ -1130,6 +1130,39 @@ jobs:
           E2E_PANE_ONLY: "1"
         run: tools/e2e_desktop.sh macos
 
+  # Windows, B's own buttons (#401 2.3, #377 1.7): Minimize, Maximize, Minimize
+  # while maximized, Close, tabs on top and down the side. A job of its own: a
+  # runner that dies here has taken a whole job's log with it before.
+  # Report-only; dispatch only=windows-buttons (windows-block runs it too).
+  desktop-windows-buttons:
+    if: ${{ inputs.only == 'windows-buttons' || inputs.only == 'windows-block' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: The window buttons, along the top and down the side
+        timeout-minutes: 12
+        env:
+          E2E_MW_ONLY: "1"
+          E2E_MW_PHASES: "wbuttons wbuttons_side"
+        run: |
+          feed=http://127.0.0.1:47719
+          tools/e2e_desktop.sh windows \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
+
+
   # Windows, the UAT steps no test reached (#401 2.3, #377 1.7, #120, #101,
   # #155, #417 1.x): the window buttons along the top and down the side, hover
   # and hit tests, resizing from every edge, Alt and F10 in a terminal, a
@@ -1157,18 +1190,6 @@ jobs:
 
       - uses: ./.github/actions/flutter
         timeout-minutes: 15
-
-      - name: The window buttons, along the top and down the side
-        timeout-minutes: 20
-        env:
-          E2E_MW_ONLY: "1"
-          E2E_MW_PHASES: "wbuttons wbuttons_side"
-        run: |
-          feed=http://127.0.0.1:47719
-          tools/e2e_desktop.sh windows \
-            --dart-define=JEANSH_UPDATE_HOST=$feed \
-            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
-            --dart-define=JEANSH_VERSION=1.0.0+1
 
       - name: Hover, hit tests, edge resizing, and Alt/F10
         if: ${{ !cancelled() }}
