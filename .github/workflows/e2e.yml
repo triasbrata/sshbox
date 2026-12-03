@@ -1326,7 +1326,7 @@ jobs:
           # Windows' password policy wants three classes: one of each first.
           $password = 'Aa1' + (-join (1..21 | ForEach-Object { $chars | Get-Random }))
           Write-Host "::add-mask::$password"
-          net user e2e $password /add
+          net user e2e $password /add /y
           if ($LASTEXITCODE -ne 0) { throw 'the throwaway user was not made' }
           $cap = Get-WindowsCapability -Online -Name 'OpenSSH.Server*'
           Write-Host "OpenSSH.Server: $($cap.State)"
