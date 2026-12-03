@@ -32,11 +32,11 @@ UNITS=(smoke connect_and_keybar
   chat_version chat_code_copy chat_scroll chat_tool_rows chat_mermaid chat_two_way
   html_tab html_site tab_close_narrow chat_session_status chat_progress
   chat_working_backstop
-  chat_images chat_attach_deliver chat_subagents chat_usage chat_compact chat_model
+  chat_images chat_start_race chat_attach_deliver chat_subagents chat_usage chat_compact chat_model
   chat_effort chat_cwd
   folder_zip chat_outbox chat_outbox_reconnect chat_fixes
   chat_edit_previous chat_ask_watched chat_slash chat_ask chat_follow_jump
-  chat_tasks bug_button tmux_mouse_reattach pane_menu host_resume text_size_home soft_backspace
+  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip close_ask host_resume text_size_home soft_backspace
   # Near the end, since they leave their session's tab open; text_size last.
   md_rich_text md_rich_caret md_rich_speed md_touch_scroll md_mermaid md_chrome editor_save file_editor text_size)
 if [ "${E2E_UNITS:-}" = list ]; then
@@ -2561,6 +2561,77 @@ print(" ".join(str(r["pid"]) for r in json.load(open(sys.argv[1]))
   return "$status"
 }
 
+# #400: a new chat with a picture keeps waiting for its session's transcript.
+# The stand-in writes it at once (the baseline: no extra wait), 25 s after the
+# message is typed into the session (the answer must still show, with no "No
+# transcript" notice), and never (nothing is watched after the waits, and the
+# answer is not drawn). chat_images' own step 3 is the same new chat.
+chat_start_race() {
+  app_fresh
+  local status=0 as=(sudo -u "$SSH_USER" -H) log=/home/$SSH_USER/.e2e-pics.log
+  local delay=/home/$SSH_USER/.e2e-transcript-delay
+  local transcript=/home/$SSH_USER/.claude/projects/-home-$SSH_USER/e2e0000a-0000-4000-8000-00000000000a.jsonl
+  pics_host || return 1
+  "${as[@]}" rm -f "$delay"
+  pics open -e "SESSION=E2E pictures own" || status=1
+
+  echo "::group::chat_start_race 1: the transcript at once"
+  sudo rm -f "$transcript"
+  sudo truncate -s 0 "$log"
+  pics new-quick || status=1
+  sudo grep -q '"ev": "enter"' "$log" ||
+    { echo "::error::1: no message was typed into the new session"; status=1; }
+  sudo grep -q '"ev": "delay"' "$log" &&
+    { echo "::error::1: the stand-in delayed with no delay set"; status=1; }
+  echo "::endgroup::"
+
+  echo "::group::chat_start_race 2: the transcript 25 s after the message"
+  echo 25 | "${as[@]}" tee "$delay" >/dev/null
+  sudo rm -f "$transcript"
+  sudo truncate -s 0 "$log"
+  pics new-late || status=1
+  sudo grep -q '"ev": "delay"' "$log" ||
+    { echo "::error::2: the stand-in never delayed, so the race was not run"; status=1; }
+  sudo test -s "$transcript" ||
+    { echo "::error::2: the session's transcript was never written"; status=1; }
+  echo "::endgroup::"
+
+  echo "::group::chat_start_race 3: the transcript never written, then written, then Retry"
+  echo never | "${as[@]}" tee "$delay" >/dev/null
+  sudo rm -f "$transcript"
+  sudo truncate -s 0 "$log"
+  pics new-never || status=1
+  sudo grep -q '"ev": "never"' "$log" ||
+    { echo "::error::3: the stand-in did not hold its transcript back"; status=1; }
+  sudo test -e "$transcript" &&
+    { echo "::error::3: a transcript was written"; status=1; }
+  # The session writes it now, as the real one would, and Retry finds it.
+  "${as[@]}" python3 - "$transcript" <<'PY' || status=1
+import json, sys
+path = sys.argv[1]
+with open(path, 'a') as f:
+    for e in ({'type': 'user', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': 'new one'}]}},
+              {'type': 'assistant', 'message': {'role': 'assistant', 'stop_reason': 'end_turn',
+               'content': [{'type': 'text', 'text': 'The picture is red. Echo: new one'}]}},
+              {'type': 'system', 'subtype': 'turn_duration', 'durationMs': 1000}):
+        f.write(json.dumps(e) + '\n')
+PY
+  pics new-retry || status=1
+  local bgs enters
+  bgs=$(sudo grep -c '"ev": "bg"' "$log")
+  enters=$(sudo grep -c '"ev": "enter"' "$log")
+  if [ "$bgs" = 1 ]; then echo "✅ 3: one --bg"; else echo "::error::3: $bgs --bg, not 1"; status=1; fi
+  if [ "$enters" = 1 ]; then echo "✅ 3: one send"; else echo "::error::3: $enters sends, not 1"; status=1; fi
+  echo "::endgroup::"
+
+  "${as[@]}" rm -f "$delay"
+  keep_shots 'chat-start-race-*.png'
+  sudo -u "$SSH_USER" -H tmux kill-session -t e2e-pics 2>/dev/null
+  for pid in "${pics_pids[@]}"; do sudo kill "$pid" 2>/dev/null; done
+  stand_in ''
+  return "$status"
+}
+
 # Typing into a running `claude --bg` session through `claude attach`
 # (.maestro/chat_attach_deliver.yaml), against chat_images' host and its
 # "E2E pictures live" session, whose attach is the stand-in's raw input line.
@@ -3379,6 +3450,155 @@ pane_menu_expect() {
         return 1
       fi ;;
   esac
+}
+
+# #392: a finger reorders the tab strip from a long press and a move, with no
+# menu; a long press with no move opens the menu on release; a swipe with no
+# long press reorders nothing. Two tabs (.maestro/tab_strip_a), then adb's own
+# touches on the strip, asking after each what the app saved of the order
+# (shared_prefs: the "order" of sshbox.tabs.v1, there only once a tab was
+# dragged) and what is on screen.
+tab_strip() {
+  local status=0 chips x1 y1 x2 y2
+  flow tab_strip_a || status=1
+  chips=$(strip_chips)
+  echo "tab_strip chips: $(printf '%s' "$chips" | tr '\n' '|')"
+  if [ "$(printf '%s\n' "$chips" | grep -c .)" -lt 2 ]; then
+    echo "::error::tab strip: fewer than two tab chips found on the strip"
+    return 1
+  fi
+  read -r x1 y1 <<<"$(printf '%s\n' "$chips" | sed -n 1p)"
+  read -r x2 y2 <<<"$(printf '%s\n' "$chips" | sed -n 2p)"
+
+  # Negative: a long press that does not move opens the menu on release,
+  # and reorders nothing.
+  adb shell input swipe "$x1" "$y1" "$x1" "$y1" 1000
+  sleep 1
+  if strip_dump | grep -q 'Duplicate session'; then
+    echo "✅ tab strip: a long press with no move opened the tab's menu"
+  else
+    echo "::error::tab strip: a long press with no move opened no menu"
+    status=1
+  fi
+  adb shell input keyevent 4
+  sleep 1
+  strip_expect_order none "after the long press with no move" || status=1
+
+  # Negative: a swipe with no long press reorders nothing.
+  adb shell input swipe "$x1" "$y1" "$((x2 + 60))" "$y1" 150
+  sleep 2
+  strip_expect_order none "after a swipe with no long press" || status=1
+  if strip_dump | grep -q 'Duplicate session'; then
+    echo "::error::tab strip: a swipe opened the tab's menu"
+    status=1
+  fi
+
+  # Positive: a long press, then a move past the second tab.
+  adb shell input motionevent DOWN "$x1" "$y1"
+  sleep 1
+  adb shell input motionevent MOVE "$((x1 + 60))" "$y1"
+  sleep 0.2
+  adb shell input motionevent MOVE "$((x2 + 60))" "$y1"
+  sleep 0.2
+  adb shell input motionevent MOVE "$((x2 + 80))" "$y1"
+  sleep 0.2
+  adb shell input motionevent UP "$((x2 + 80))" "$y1"
+  sleep 2
+  strip_expect_order saved "after a long press and a move" || status=1
+  if strip_dump | grep -q 'Duplicate session'; then
+    echo "::error::tab strip: the drag opened the tab's menu"
+    status=1
+  else
+    echo "✅ tab strip: the drag opened no menu"
+  fi
+
+  flow tab_strip_b || status=1
+  find "$ROOT" "$HOME/.maestro" -maxdepth 6 -name 'tab-strip-*.png' \
+    -exec mv -f {} "$EVIDENCE/" \; 2>/dev/null
+  return "$status"
+}
+
+# The view tree, as uiautomator dumps it.
+strip_dump() {
+  adb shell uiautomator dump /sdcard/strip.xml >/dev/null 2>&1
+  adb shell cat /sdcard/strip.xml
+}
+
+# "x y" of each tab chip on the strip, left to right: the nodes named after
+# the host in the top band of the screen.
+strip_chips() {
+  strip_dump | python3 -c '
+import re, sys
+x = sys.stdin.read()
+seen, out = set(), []
+for node in re.findall(r"<node [^>]*>", x):
+    words = " ".join(re.findall(r"(?:text|content-desc)=\"([^\"]*)\"", node))
+    b = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", node)
+    if not b or "WSL via" not in words:
+        continue
+    l, t, r, bt = map(int, b.groups())
+    if t > 260 or (r - l) < 40 or (l, t, r, bt) in seen:
+        continue
+    seen.add((l, t, r, bt))
+    out.append(((l + r) // 2, (t + bt) // 2, l))
+for cx, cy, l in sorted(out, key=lambda c: c[2]):
+    print(cx, cy)
+'
+}
+
+# Whether the app has saved an order for the tabs: none until one is dragged.
+strip_expect_order() {
+  local want=$1 when=$2 i have=0
+  for i in 1 2 3 4 5; do
+    if adb shell "run-as $APP_PKG cat shared_prefs/FlutterSharedPreferences.xml" 2>/dev/null |
+      grep -q '&quot;order&quot;:\['; then
+      have=1
+      break
+    fi
+    [ "$want" = saved ] || break
+    sleep 2
+  done
+  if { [ "$want" = saved ] && [ "$have" = 1 ]; } || { [ "$want" = none ] && [ "$have" = 0 ]; }; then
+    echo "✅ tab strip: $([ "$want" = saved ] && echo "an order was saved" || echo "no order was saved") $when"
+  else
+    echo "::error::tab strip: $([ "$have" = 1 ] && echo "an order was saved" || echo "no order was saved") $when, wanted $want"
+    return 1
+  fi
+}
+
+# #391: Settings' Ask before closing, the one half of the close chain a phone
+# has (no key to close with): its switch saves on and off. Read off what the
+# app saved (shared_prefs: flutter.sshbox.close.ask), nothing there until the
+# switch is first tapped.
+close_ask() {
+  local status=0
+  close_ask_value none "before the switch is tapped" || status=1
+  flow close_ask_a || status=1
+  close_ask_value true "after the switch was tapped" || status=1
+  flow close_ask_b || status=1
+  close_ask_value false "after the switch was tapped again" || status=1
+  find "$ROOT" "$HOME/.maestro" -maxdepth 6 -name 'close-ask-*.png' \
+    -exec mv -f {} "$EVIDENCE/" \; 2>/dev/null
+  return "$status"
+}
+
+# What the app saved of the switch: true, false, or none.
+close_ask_value() {
+  local want=$1 when=$2 have i
+  for i in 1 2 3 4 5; do
+    have=$(adb shell "run-as $APP_PKG cat shared_prefs/FlutterSharedPreferences.xml" 2>/dev/null |
+      grep -o 'name="flutter.sshbox.close.ask" value="[a-z]*"' | sed 's/.*value="//; s/"//')
+    [ -n "$have" ] || have=none
+    [ "$have" = "$want" ] && break
+    [ "$want" = none ] && break
+    sleep 2
+  done
+  if [ "$have" = "$want" ]; then
+    echo "✅ close ask: the saved setting is $have $when"
+  else
+    echo "::error::close ask: the saved setting is $have $when, wanted $want"
+    return 1
+  fi
 }
 
 # #216: Home's Text size control and Settings' slider (.maestro/text_size_home).
@@ -4537,6 +4757,7 @@ u_html_tab() { gate html_tab html_tab; }
 u_html_site() { report_bare html_site html_site; }
 u_tab_close_narrow() { report_bare tab_close_narrow tab_close_narrow; }
 u_chat_images() { gate chat_images chat_images; }
+u_chat_start_race() { report_bare chat_start_race chat_start_race; }
 u_chat_attach_deliver() { report_bare chat_attach_deliver chat_attach_deliver; }
 u_chat_usage() { gate chat_usage chat_usage; }
 for name in chat_session_status chat_progress chat_working_backstop \
@@ -4550,7 +4771,7 @@ u_chat_fixes() { report_bare chat_fixes chat_fixes; }
 u_chat_edit_previous() { gate chat_edit_previous chat_edit_previous; }
 u_chat_follow_jump() { gate chat_follow_jump chat_follow_jump; }
 for name in chat_ask_watched chat_slash chat_ask \
-  chat_tasks bug_button tmux_mouse_reattach pane_menu host_resume text_size_home soft_backspace; do
+  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip close_ask host_resume text_size_home soft_backspace; do
   eval "u_$name() { report $name $name; }"
 done
 # Not swipe_cursor, which reads the shell's working directory off the tab's

@@ -74,6 +74,8 @@ void main() {
             await _p6(tester);
           case 'p7':
             await _p7(tester);
+          case 'c1':
+            await _c1(tester);
           case 'h1':
             await _h1(tester);
           case 'h2':
@@ -700,27 +702,19 @@ Future<void> _p4(WidgetTester tester) async {
   _run(_focused(), 'cat -v');
   await tester.pump(const Duration(milliseconds: 600));
   await _key('ctrl+shift+Left');
-  await _key('ctrl+shift+w');
-  // cat prints a line when it is ended.
+  // Ctrl+Shift+W is not sent to the program any more (#391): with one pane it
+  // closes the tab, which the close chain's own phases check.
   await _key('Return');
-  await _until(
-    tester,
-    // What the terminal makes of Ctrl+Shift+W is the letter itself: cat -v
-    // gives it back as a line of its own. (It sends nothing for Ctrl+Shift
-    // with an arrow, so the arrows are checked by nothing moving, below.)
-    () => _text(_focused()).where((l) => l.trim() == 'W').length >= 2,
-    'the program to hear Ctrl+Shift+W (typed and given back)',
-  );
   await tester.pump(const Duration(seconds: 1));
   expect(await _panes(), hasLength(1));
   expect(
     await _sessionAlive(),
     isTrue,
-    reason: 'Ctrl+Shift+W closed the only pane',
+    reason: 'Ctrl+Shift+Left closed the only pane',
   );
   expect(_tabCloses, findsOneWidget);
   _trace(
-    'p4: with one pane the keys reached the program: ${_text(_focused()).where((l) => l.contains('^')).toList()}',
+    'p4: with one pane nothing moved: ${_text(_focused()).where((l) => l.contains('^')).toList()}',
   );
   await _key('ctrl+c');
   await tester.pump(const Duration(milliseconds: 500));
@@ -876,49 +870,38 @@ Future<void> _p7(WidgetTester tester) async {
   expect(presses, 1);
 }
 
-/// m1 (macOS). ⌘W closes the window, not a pane: with one pane in a tab
-/// that runs a shell, in a window beside another, it asks to close the
-/// window and closes nothing else; ⌘⇧W and ⌘⇧← with one pane close and move
-/// nothing.
+/// m1 (macOS). With one pane in a tab that runs a shell, ⌘⇧← moves nothing;
+/// ⌘⇧W closes the smallest thing the user is in (#391), the tab, with no
+/// question while Ask before closing is off, and the window stays.
 Future<void> _m1(WidgetTester tester) async {
   await _shell(tester);
-  // Negative: one pane, the pane chords do nothing.
-  await _key('cmd+shift+w');
+  // Negative: one pane, the move chord does nothing.
   await _key('cmd+shift+left');
   await tester.pump(const Duration(seconds: 2));
   expect(
     await _panes(),
     hasLength(1),
-    reason: 'a pane chord changed a lone pane',
+    reason: 'the move chord changed a lone pane',
   );
   expect(await _sessionAlive(), isTrue);
   expect(_tabCloses, findsOneWidget);
+  expect((await macWindows()), hasLength(1));
+  _trace('m1: with one pane ⌘⇧← moved nothing');
+
+  // Positive: ⌘⇧W closes the tab, not the window.
+  await _key('cmd+shift+w');
+  await _until(
+    tester,
+    () async => _tabCloses.evaluate().isEmpty,
+    '⌘⇧W to close the tab of a lone pane',
+  );
+  await tester.pump(const Duration(seconds: 2));
   expect(
     (await macWindows()),
     hasLength(1),
-    reason: 'a pane chord closed the window',
+    reason: '⌘⇧W closed the window with a tab to close',
   );
-  _trace('m1: with one pane ⌘⇧W and ⌘⇧← closed and moved nothing');
-
-  // ⌘N opens a second window, so closing the first leaves the app running.
-  await _key('cmd+n');
-  await _until(
-    tester,
-    () async => (await macWindows()).length == 2,
-    'a second window',
-  );
-  await _focusWindow();
-  await tester.pump(const Duration(seconds: 1));
-  await _key('cmd+w');
-  await _until(
-    tester,
-    () =>
-        _label('Close this window?').evaluate().isNotEmpty ||
-        find.textContaining('Close this window?').evaluate().isNotEmpty,
-    'the question ⌘W asks of a window with a shell',
-  );
-  expect(await _panes(), hasLength(1), reason: '⌘W closed a pane');
-  _trace('m1: ⌘W asked to close the window, and no pane went');
+  _trace('m1: ⌘⇧W closed the lone pane\'s tab and kept the window');
 }
 
 /// m2 (macOS). With two panes ⌘⇧← moves the focused pane left and ⌘⇧W
@@ -1175,4 +1158,74 @@ Future<void> _h5(WidgetTester tester) async {
   await tester.pump(const Duration(seconds: 2));
   expect(await _sessionNames(), ['mine'], reason: 'the restart made a session');
   _trace('h5: the restored tab is attached to mine, no sshbox- session');
+}
+
+// ---- #391: the close chord and the pane focused before.
+
+Future<void> _focusPaneAt(WidgetTester tester, int index) async {
+  final view = _terminalsInOrder(tester)[index];
+  await _click(tester, tester.getCenter(find.byWidget(view)));
+  await tester.pump(const Duration(milliseconds: 600));
+}
+
+Future<String> _activePane() async =>
+    (await _panes()).firstWhere((p) => p.active).id;
+
+/// c1. Three panes, focused 1, 3, 2 (the first, the third, the second):
+/// Ctrl+Shift+W closes the second and the third, the one focused before it,
+/// is the one in front, the tab staying. And a × on a pane that is not
+/// focused closes that pane and leaves the focus where it was.
+Future<void> _c1(WidgetTester tester) async {
+  await _shell(tester);
+  await _splitVertically(tester);
+  await _splitVertically(tester, panes: 3);
+  final ids = [for (final p in await _panes()) p.id];
+  await _focusPaneAt(tester, 0);
+  await _focusPaneAt(tester, 2);
+  await _focusPaneAt(tester, 1);
+  expect(await _activePane(), ids[1], reason: 'pane 2 is not the active one');
+  _trace('c1: three panes $ids, focused 1, 3, 2');
+
+  await _key('ctrl+shift+w');
+  await _until(
+    tester,
+    () async => (await _panes()).length == 2,
+    'the chord to close the focused pane',
+  );
+  final left = [for (final p in await _panes()) p.id];
+  expect(left, [ids[0], ids[2]], reason: 'the chord closed another pane');
+  expect(
+    await _activePane(),
+    ids[2],
+    reason: 'the pane focused before did not take the focus',
+  );
+  expect(_tabCloses, findsOneWidget, reason: 'the chord closed the tab');
+  expect(await _sessionAlive(), isTrue);
+  // The app's own focus is on that pane too, not only tmux's.
+  expect(
+    _terminalsInOrder(tester).indexOf(_focused()),
+    1,
+    reason: 'the pane focused before does not hold the app focus',
+  );
+  _trace('c1: the chord closed pane 2, pane 3 has the focus, the tab stays');
+
+  // Negative: a × on a pane that is not focused.
+  await _splitVertically(tester, panes: 3);
+  final three = [for (final p in await _panes()) p.id];
+  await _focusPaneAt(tester, 0);
+  final focused = await _activePane();
+  expect(focused, three[0]);
+  await _click(tester, _centers(tester, _closeKey)[2]);
+  await _until(
+    tester,
+    () async => (await _panes()).length == 2,
+    'the × to close the unfocused pane',
+  );
+  expect(
+    await _activePane(),
+    focused,
+    reason: 'closing an unfocused pane moved the focus',
+  );
+  expect(_tabCloses, findsOneWidget);
+  _trace('c1: a × on an unfocused pane left the focus where it was');
 }

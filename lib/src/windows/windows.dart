@@ -3,11 +3,34 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart' show GlobalKey, NavigatorState;
+import 'package:flutter/widgets.dart'
+    show BuildContext, GlobalKey, InheritedWidget, NavigatorState;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../session/session_manager.dart';
 import '../telemetry/app_log.dart';
+
+/// Whether the window a widget is in is the one the user is in, the key
+/// window.
+///
+/// Flutter keeps one focus for every view, and a view whose scope gains it
+/// asks the platform to make its window key. So a widget that takes the
+/// focus, or a key, for its page while its window is not the key one pulls
+/// that window forward again, and the click that switched windows is undone:
+/// the user clicks until it holds. A page that takes focus by itself asks
+/// [WindowKey.of] first. With no [WindowKey] above, a single window or a test,
+/// it is always true.
+class WindowKey extends InheritedWidget {
+  const WindowKey({super.key, required this.isKey, required super.child});
+
+  final bool isKey;
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<WindowKey>()?.isKey ?? true;
+
+  @override
+  bool updateShouldNotify(WindowKey old) => isKey != old.isKey;
+}
 
 /// Where a window is: its top left, its size, and whether it is maximized.
 /// What the runner reports as a window moves, and what is saved to open the
@@ -438,6 +461,10 @@ class WindowSet extends ChangeNotifier {
   /// it. Left unset, a window closes with no question.
   Future<bool> Function(AppWindow window)? mayClose;
 
+  /// Whether every close asks, the last window's included, which otherwise
+  /// quits the app with no question. Null: never.
+  bool Function()? alwaysAsk;
+
   List<AppWindow> get windows => List.unmodifiable(_windows.values);
 
   /// The window the user last focused, the first one at first.
@@ -564,13 +591,15 @@ class WindowSet extends ChangeNotifier {
       _log('close ignored: id=${window.id} is no window of the set $_state');
       return null;
     }
-    // The last window closing is the app quitting, which asks nothing.
-    if (_windows.length <= 1) {
+    Future<void> Function() quit() => () async {
+      await backend.close(window.id);
+      _log('runner close ${window.id} answered');
+    };
+    // The last window closing is the app quitting, which asks nothing unless
+    // every close is asked.
+    if (_windows.length <= 1 && alwaysAsk?.call() != true) {
       _log('close of the last window id=${window.id}: the app quits');
-      return () async {
-        await backend.close(window.id);
-        _log('runner close ${window.id} answered');
-      };
+      return quit();
     }
     final ask = mayClose;
     if (ask != null && !await ask(window)) {
@@ -581,6 +610,10 @@ class WindowSet extends ChangeNotifier {
     if (!identical(_windows[window.id], window)) {
       _log('close ignored after asking: id=${window.id} went meanwhile');
       return null;
+    }
+    if (_windows.length <= 1) {
+      _log('close of the last window id=${window.id}: the app quits');
+      return quit();
     }
     if (window.id == 0) {
       return _handOver(window);

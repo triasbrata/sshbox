@@ -328,14 +328,18 @@ mw_phases_macos() {
     echo "❌ multi-window: the mac input tool did not compile"
     return 1
   }
-  for phase in ${E2E_MW_PHASES:-t1 t2 t3 t4 save restore churn last}; do
+  for phase in ${E2E_MW_PHASES:-t1 t2 t3 t4 save restore churn wf last}; do
     echo "experiment: macos phase: $phase"
     case "$phase" in
       restore) ;;
       # The first-run slides are done: their Skip is tapped through the test
       # binding's own first view, which a runner with several views has not.
       *) defaults delete "$domain" >/dev/null 2>&1
-         defaults write "$domain" flutter.sshbox.onboarding.done -bool true ;;
+         defaults write "$domain" flutter.sshbox.onboarding.done -bool true
+         # The close chain's phases that count presses and not questions.
+         case "$phase" in
+           mc4) defaults write "$domain" flutter.sshbox.close.ask -bool true ;;
+         esac ;;
     esac
     rm -f "$runner_log"
     JEANSH_E2E_MW_DIR="$data" JEANSH_E2E_MW_TOOL="$tool" \
@@ -368,6 +372,14 @@ mw_phases_macos() {
         else
           echo "❌ multi-window: $rounds of 10 A+B+C rounds"
           echo "trace: $(tr '\n' ' ' <"$data/jeansh-e2e-mw-trace.txt" 2>/dev/null | tail -c 6000)"
+          rc=1
+        fi ;;
+      wf)
+        # #394: the verdict is the trace's own line, not flutter's exit code.
+        if grep -q 'wf: held' "$data/jeansh-e2e-mw-trace.txt" 2>/dev/null; then
+          echo "✅ window-focus: one click switched windows, and no window took the key back"
+        else
+          echo "❌ window-focus: $(tr '\n' ' ' <"$data/jeansh-e2e-mw-trace.txt" 2>/dev/null | tail -c 5000)"
           rc=1
         fi ;;
       *)
@@ -450,7 +462,7 @@ if [ "$target" = pane-phases ]; then
   rc=0
   data=$(mktemp -d)
   set +e
-  for phase in ${E2E_PANE_PHASES:-p1 p2 p3 p4 p5 p6 p7}; do
+  for phase in ${E2E_PANE_PHASES:-p1 p2 p3 p4 p5 p6 p7 c1}; do
     echo "experiment: pane phase: $phase"
     # No tmux server of a phase before, and a clean app: no tab restored; but
     # h5 is the app started again on h4's data and tmux server (#393).
@@ -477,6 +489,75 @@ if [ "$target" = pane-phases ]; then
     sleep 3
   done
   rm -rf "$data"
+  kill $wm 2>/dev/null || true
+  exit $rc
+fi
+
+# Reordering tabs and the Tab position setting (#392), a process a phase: real
+# X input from xdotool under a window manager. r2 and s2 are the app started
+# again on the data folder r1 and s1 left; every other phase has a clean one.
+# A phase writes "done" to a file of its own after its checks, read here rather
+# than flutter test's exit code.
+if [ "$target" = strip-phases ]; then
+  openbox >/dev/null 2>&1 &
+  wm=$!
+  sleep 1
+  rc=0
+  data=$(mktemp -d)
+  home=
+  set +e
+  for phase in ${E2E_STRIP_PHASES:-r1 r2 s1 s2 s3}; do
+    echo "experiment: strip phase: $phase"
+    case "$phase" in r2 | s2) ;; *) rm -rf "$home"; home=$(mktemp -d) ;; esac
+    rm -f "$data/strip-$phase.result"
+    JEANSH_E2E_STRIP_DIR=$data XDG_DATA_HOME=$home timeout 300 flutter test \
+      integration_test/tab_strip_test.dart -d linux \
+      --dart-define=JEANSH_E2E_STRIP=$phase 2>&1 | tee "$data/$phase.log"
+    if [ "$(cat "$data/strip-$phase.result" 2>/dev/null)" = done ]; then
+      echo "✅ tab-strip: $phase passed"
+    else
+      echo "❌ tab-strip: $phase failed: $(cat "$data/strip-$phase.result" 2>/dev/null)"
+      echo "trace: $(tr '\n' '|' <"$data/strip-trace.txt" 2>/dev/null | tail -c 3000)"
+      rc=1
+    fi
+    sleep 2
+  done
+  rm -rf "$data" "$home"
+  kill $wm 2>/dev/null || true
+  exit $rc
+fi
+
+# The close chord and Ask before closing (#391), a process a phase: real X
+# keys from xdotool under a window manager, a clean data folder each. A phase
+# writes "done" to a file of its own after its checks, or "ready" when its last
+# step is the app ending (the last window closing), read here rather than
+# flutter test's exit code.
+if [ "$target" = close-phases ]; then
+  openbox >/dev/null 2>&1 &
+  wm=$!
+  sleep 1
+  rc=0
+  data=$(mktemp -d)
+  home=
+  set +e
+  for phase in ${E2E_CLOSE_PHASES:-k1 k2 k3 k4}; do
+    echo "experiment: close phase: $phase"
+    rm -rf "$home"; home=$(mktemp -d)
+    rm -f "$data/close-$phase.result"
+    JEANSH_E2E_CLOSE_DIR=$data XDG_DATA_HOME=$home timeout 300 flutter test \
+      integration_test/close_chain_test.dart -d linux \
+      --dart-define=JEANSH_E2E_CLOSE=$phase 2>&1 | tee "$data/$phase.log"
+    verdict=$(cat "$data/close-$phase.result" 2>/dev/null)
+    if [ "$verdict" = done ] || [ "$verdict" = ready ]; then
+      echo "✅ close-chain: $phase passed ($verdict)"
+    else
+      echo "❌ close-chain: $phase failed: $verdict"
+      echo "trace: $(tr '\n' '|' <"$data/close-trace.txt" 2>/dev/null | tail -c 3000)"
+      rc=1
+    fi
+    sleep 2
+  done
+  rm -rf "$data" "$home"
   kill $wm 2>/dev/null || true
   exit $rc
 fi
@@ -548,6 +629,10 @@ case "$target" in
         [ -z "$E2E_MW_ONLY" ] || exec "$0" mw-phases
         # E2E_PANE_ONLY=1: the pane phases alone, no smoke run.
         [ -z "$E2E_PANE_ONLY" ] || exec "$0" pane-phases
+        # E2E_STRIP_ONLY=1: the tab strip phases alone.
+        [ -z "$E2E_STRIP_ONLY" ] || exec "$0" strip-phases
+        # E2E_CLOSE_ONLY=1: the close chain phases alone.
+        [ -z "$E2E_CLOSE_ONLY" ] || exec "$0" close-phases
         rc=0
         flutter test "$tests" -d linux "$@" || rc=1
         # Only after a whole run, as above.

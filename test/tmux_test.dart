@@ -778,6 +778,53 @@ void main() {
     expect(sent('kill-pane'), ['kill-pane -t %2']);
   });
 
+  testWidgets(
+    'closing the focused pane focuses the pane focused before it, by select-'
+    'pane after the kill, and closing another pane selects nothing',
+    (tester) async {
+      const three = 'b25d,80x24,0,0{26x24,0,0,1,26x24,27,0,2,26x24,54,0,3}';
+      final fake = _FakeTmux(three);
+      final tmux = TmuxSession(
+        name: 'sshbox-test',
+        channel: fake.channel,
+        newTerminal: Terminal.new,
+        transform: (data) => data,
+        onChanged: () {},
+        onEnded: () {},
+      );
+      addTearDown(tmux.dispose);
+      fake.say('%session-changed \$1 sshbox-test');
+      await tester.pump();
+      await tester.pump();
+      expect(tmux.panes, hasLength(3));
+      expect(tmux.focused?.id, 1);
+
+      // Focused 1, then 3, then 2: the one before 2 is 3, and before it, 1.
+      tmux.focus(tmux.panes[2]);
+      tmux.focus(tmux.panes[1]);
+      expect(tmux.recentPane(excluding: tmux.focused!)?.id, 3);
+
+      fake.commands.clear();
+      await tmux.closePane(tmux.focused);
+      expect(fake.commands, ['kill-pane -t %2', 'select-pane -t %3']);
+      expect(tmux.focused?.id, 3);
+
+      // tmux says the layout now: %2 is gone. The one before 3 is 1, not 2.
+      fake.say(
+        '%layout-change @1 b25d,80x24,0,0{40x24,0,0,1,39x24,41,0,3} '
+        'b25d,80x24,0,0{40x24,0,0,1,39x24,41,0,3} *',
+      );
+      await tester.pump();
+      expect(tmux.panes.map((p) => p.id), [1, 3]);
+      expect(tmux.recentPane(excluding: tmux.focused!)?.id, 1);
+
+      // A pane that is not the focused one goes with nothing selected.
+      fake.commands.clear();
+      await tmux.closePane(tmux.panes.first);
+      expect(fake.commands, ['kill-pane -t %1']);
+    },
+  );
+
   testWidgets('a lone tmux pane has no × and no handle', (tester) async {
     const style = TerminalStyle(fontSize: 8);
     final fake = _FakeTmux('b25d,80x24,0,0,1');
