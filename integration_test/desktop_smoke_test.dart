@@ -2564,7 +2564,7 @@ touch '${done.path}'
       );
       await _launch(tester);
       final view = await _localShell(tester);
-      _run(view, 'cd $d; cat list.txt; ls');
+      _run(view, 'cd $d; cat list.txt; ls -d $d/*');
       final lines = view.terminal.buffer.lines;
       int rowWhere(bool Function(String) test) {
         for (var i = 0; i < lines.length; i++) {
@@ -2576,7 +2576,7 @@ touch '${done.path}'
       await _until(
         tester,
         () =>
-            rowWhere((l) => l.contains("'other file.txt'")) >= 0 &&
+            rowWhere((l) => l.contains("other file.txt'")) >= 0 &&
             rowWhere((l) => l.contains('; rm -rf victim')) >= 0,
         'the list and ls to be drawn',
       );
@@ -2675,7 +2675,7 @@ touch '${done.path}'
       await backToShell();
 
       // Positive 2: ls's quoted name, Ctrl+click.
-      final quoted = rowWhere((l) => l.contains("'other file.txt'"));
+      final quoted = rowWhere((l) => l.contains("other file.txt'"));
       final quotedCol = lines[quoted].getText().indexOf('other file');
       await ctrlClick(cell(quotedCol + 3, quoted));
       await _until(
