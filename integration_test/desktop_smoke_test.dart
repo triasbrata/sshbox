@@ -6808,10 +6808,13 @@ touch '${done.path}'
       final picture = File('${dir.path}/picture.png')..writeAsBytesSync(png);
       await _putPicture(picture.path);
       final view = await _winSshTab(tester);
-      final ready = File('${dir.path}/ready');
-      final got = File('${dir.path}/got');
-      final stop = File('${dir.path}/stop');
-      final script = File('${dir.path}/record.ps1')
+      // Where the throwaway user can read and write, as C:/tmp is.
+      final shared = Directory('C:/tmp').createTempSync('rec-');
+      addTearDown(() => shared.deleteSync(recursive: true));
+      final ready = File('${shared.path}/ready');
+      final got = File('${shared.path}/got');
+      final stop = File('${shared.path}/stop');
+      final script = File('${shared.path}/record.ps1')
         ..writeAsStringSync(
           r'$e = [char]27; [Console]::Write("$e[?2004h")'
           '\n'
