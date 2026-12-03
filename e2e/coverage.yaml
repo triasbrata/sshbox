@@ -1007,3 +1007,13 @@ chat-in-a-desktop-local-shell-no-longer:
   by: test/claude_chat_test.dart, integration_test/desktop_smoke_test.dart
   platforms: linux
   why: "covered on the user's word of 2026-11-27: 'a chat closed mid-call opens nothing more' on a fake transport; the desktop Local-shell chat test; per docs/uat-sweep-2026-11-27.md"
+
+rich-text-follow-ups-only-the-sections-an:
+  guard: e2e-android
+  by: tools/e2e_android.sh, .maestro/md_rich_speed.yaml, .maestro/md_rich_text.yaml, test/markdown_rich_editor_test.dart, test/markdown_rich_speed_test.dart
+  why: "covered on the user's word of 2026-12-03 (UAT #329): typing in a long file on a real device (md_rich_speed), the Rich text editor's re-read of only the touched sections in its widget and speed tests"
+
+chat-outbox-every-message-sent-in-chat-is:
+  guard: e2e-android
+  by: tools/e2e_android.sh, .maestro/chat_outbox.yaml, test/outbox_test.dart, test/claude_chat_test.dart, test/chat_page_test.dart
+  why: "covered on the user's word of 2026-12-03 (UAT #293): messages kept on the device across a dropped connection and a relaunch, sent once, on the CI emulator (chat_outbox) and in the outbox unit tests"
