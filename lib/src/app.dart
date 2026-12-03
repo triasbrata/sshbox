@@ -774,7 +774,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       shell.host,
       secrets: _secrets,
       transport: shell.transport,
-      pickTmux: true,
+      pickTmux: false,
     );
   }
 
