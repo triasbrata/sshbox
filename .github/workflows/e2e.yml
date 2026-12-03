@@ -1135,11 +1135,37 @@ jobs:
       - uses: ./.github/actions/flutter
         timeout-minutes: 15
 
-      - name: Drive the window buttons, hit tests, Alt, and Move to window
-        timeout-minutes: 40
+      - name: The window buttons, along the top and down the side
+        timeout-minutes: 20
         env:
           E2E_MW_ONLY: "1"
-          E2E_MW_PHASES: "wbuttons wbuttons_side whit walt mv1 mvr mv2 mv3"
+          E2E_MW_PHASES: "wbuttons wbuttons_side"
+        run: |
+          feed=http://127.0.0.1:47719
+          tools/e2e_desktop.sh windows \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
+
+      - name: Hover, hit tests, edge resizing, and Alt/F10
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        env:
+          E2E_MW_ONLY: "1"
+          E2E_MW_PHASES: "whit walt"
+        run: |
+          feed=http://127.0.0.1:47719
+          tools/e2e_desktop.sh windows \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
+
+      - name: Move to window
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        env:
+          E2E_MW_ONLY: "1"
+          E2E_MW_PHASES: "mv1 mvr mv2 mv3"
         run: |
           feed=http://127.0.0.1:47719
           tools/e2e_desktop.sh windows \

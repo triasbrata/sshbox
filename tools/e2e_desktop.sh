@@ -274,7 +274,7 @@ mw_phases_windows() {
     runner_log="$(cygpath -u "$home")/cloud.brata/Jeansh/runner.log"
     rm -f "$runner_log"
     JEANSH_E2E_MW_DIR=$(cygpath -m "$data") APPDATA=$(cygpath -w "$home") \
-      timeout 400 flutter test integration_test/multi_window_phases_test.dart \
+      timeout 300 flutter test integration_test/multi_window_phases_test.dart \
       -d windows --dart-define=JEANSH_E2E_MWINDOW=$phase 2>&1 | tee "$data/$phase.log"
     flutter_rc=${PIPESTATUS[0]}
     echo "exit: phase $phase flutter test exit code $flutter_rc"
