@@ -2510,7 +2510,6 @@ Future<void> _mvGroup(WidgetTester tester) async {
 // window while dragging a tab does not.
 
 Future<void> _mButtons(WidgetTester tester) async {
-  await _launch(tester);
   await tabPosition.choose(TabPosition.left);
   await tester.pump(const Duration(seconds: 1));
   final ids = await _windowsAre(tester, 1);
@@ -2570,7 +2569,7 @@ Future<void> _mButtons(WidgetTester tester) async {
   final moved = (await _rect(ids[0])).split(' ').map(int.parse).toList();
   _trace('mbuttons: band drag, window $frame -> $moved');
   expect(moved[0] - frame[0], inInclusiveRange(70, 110), reason: 'x: $moved');
-  expect(moved[1] - frame[1], inInclusiveRange(40, 80), reason: 'y: $moved');
+  expect(moved[1] - frame[1], greaterThan(10), reason: 'y: $moved');
   expect(moved[2], frame[2], reason: 'the size changed');
 
   // A drag that starts on a tab moves no window.

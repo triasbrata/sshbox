@@ -8337,6 +8337,20 @@ touch '${done.path}'
               step.startsWith('move +') ? at(step) : step,
           ];
           await _osMouse(tester, steps);
+          // A context menu left open takes the scroll itself: said, and for
+          // the Escape case a failure of its own, since then the key never
+          // arrived and the scroll below says nothing about the terminal.
+          final menuOpen = _label('Select all').evaluate().isNotEmpty;
+          debugPrint(
+            'a context menu is open after the steps: $menuOpen ($name)',
+          );
+          if ('$name'.contains('Escape')) {
+            expect(
+              menuOpen,
+              isFalse,
+              reason: 'the Escape did not close the context menu',
+            );
+          }
           await Clipboard.setData(const ClipboardData(text: 'untouched'));
           scroll.position.jumpTo(scroll.position.maxScrollExtent - 600);
           await tester.pump();
