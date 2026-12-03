@@ -352,8 +352,6 @@ void FlutterWindow::ApplyPlacement(RECT rect, bool maximized) {
   MONITORINFO info{sizeof(info)};
   GetMonitorInfo(monitor, &info);
   const RECT& work = info.rcWork;
-  width = std::min(width, work.right - work.left);
-  height = std::min(height, work.bottom - work.top);
   if (seen) {
     rect.left = std::clamp(rect.left, work.left, work.right - width);
     rect.top = std::clamp(rect.top, work.top, work.bottom - height);
