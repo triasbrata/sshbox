@@ -2609,12 +2609,22 @@ Future<void> _wMinMax(WidgetTester tester) async {
   Future<void> press(String label) async {
     await winHover(ids[1], 300, 300);
     await tester.pump(const Duration(milliseconds: 300));
-    await _click(
-      tester,
+    final target = await _first(tester, _semantic(label), b, 'B\'s $label');
+    // What the window itself answers at the button's centre, and where the
+    // button is, so a click that does something else can be explained.
+    final at = await _wCenter(target, b);
+    final origin = await _winClientOrigin(ids[1]);
+    final hit = winHitTest(
       ids[1],
-      b,
-      await _first(tester, _semantic(label), b, 'B\'s $label'),
+      origin.$1 + at.dx.round(),
+      origin.$2 + at.dy.round(),
     );
+    _trace(
+      'wbuttons: $label at client ${at.dx.round()},${at.dy.round()} '
+      '(window ${await _rect(ids[1])}, ${await _state(ids[1])}); '
+      'WM_NCHITTEST there says $hit',
+    );
+    await _click(tester, ids[1], b, target);
     await tester.pump(const Duration(milliseconds: 600));
   }
 
