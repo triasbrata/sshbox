@@ -417,10 +417,18 @@ void FlutterWindow::HandleWindowCall(
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
   HWND hwnd = GetHandle();
   if (method == "drag") {
+    runner_log::Write("window id %d: drag asked (zoomed %d)", id_,
+                      IsZoomed(hwnd) ? 1 : 0);
     BeginMove();
   } else if (method == "minimize") {
+    runner_log::Write("window id %d: minimize asked (zoomed %d iconic %d)", id_,
+                      IsZoomed(hwnd) ? 1 : 0, IsIconic(hwnd) ? 1 : 0);
     ShowWindow(hwnd, SW_MINIMIZE);
+    runner_log::Write("window id %d: minimize done (zoomed %d iconic %d)", id_,
+                      IsZoomed(hwnd) ? 1 : 0, IsIconic(hwnd) ? 1 : 0);
   } else if (method == "maximize") {
+    runner_log::Write("window id %d: maximize asked (zoomed %d)", id_,
+                      IsZoomed(hwnd) ? 1 : 0);
     ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
   } else if (method == "close") {
     PostMessage(hwnd, WM_CLOSE, 0, 0);
@@ -727,6 +735,8 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       if (wparam == HTMAXBUTTON) return 0;
       break;
     case WM_NCLBUTTONUP:
+      runner_log::Write("window id %d: WM_NCLBUTTONUP hit %d", id_,
+                        static_cast<int>(wparam));
       if (wparam == HTMAXBUTTON) {
         ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
         return 0;
@@ -771,6 +781,8 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       }
       break;
     case WM_SIZE:
+      runner_log::Write("window id %d: WM_SIZE type %d", id_,
+                        static_cast<int>(wparam));
       if (wparam != SIZE_MINIMIZED && g_windows.window_channel != nullptr) {
         bool maximized = wparam == SIZE_MAXIMIZED;
         if (maximized != maximized_) {
@@ -804,6 +816,8 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       }
       break;
     case WM_SYSCOMMAND:
+      runner_log::Write("window id %d: WM_SYSCOMMAND 0x%x", id_,
+                        static_cast<unsigned>(wparam & 0xFFF0));
       // Alt, F10 or Alt+letter would put the keyboard in the window menu,
       // and a terminal wants those keys for its program. Alt+Space, the
       // window menu, still opens.

@@ -331,65 +331,32 @@ class WindowButtons extends StatelessWidget {
 /// Tells Windows where the maximize button is, in the view's physical
 /// pixels, whenever it may have moved: the runner answers that spot as the
 /// window's own maximize button, for the snap layouts. Linux needs nothing.
-///
-/// It looks after every frame rather than when this widget rebuilds: the
-/// button moves with its strip (a window resized or maximized, tabs put on
-/// the left, a strip that settles a frame later) without this widget being
-/// built again, and a rectangle left where the button once was is answered
-/// as the maximize button by whatever now sits there — Minimize, when the
-/// window has grown.
-class _MaximizeButton extends StatefulWidget {
+class _MaximizeButton extends StatelessWidget {
   const _MaximizeButton({required this.child});
 
   final Widget child;
 
   @override
-  State<_MaximizeButton> createState() => _MaximizeButtonState();
-}
-
-class _MaximizeButtonState extends State<_MaximizeButton> {
-  List<double>? _told;
-
-  @override
-  void initState() {
-    super.initState();
-    if (defaultTargetPlatform == TargetPlatform.windows) {
-      WidgetsBinding.instance.addPersistentFrameCallback(_afterFrame);
-    }
+  Widget build(BuildContext context) {
+    if (defaultTargetPlatform != TargetPlatform.windows) return child;
+    // Built again as the window resizes, the button moving with its edge.
+    MediaQuery.sizeOf(context);
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!context.mounted) return;
+      final box = context.findRenderObject() as RenderBox?;
+      if (box == null || !box.hasSize) return;
+      final rect = box.localToGlobal(Offset.zero) & box.size;
+      // A Float64List, which the runner reads as a vector of doubles: a
+      // plain list would reach it as a list of values, and be refused.
+      final sent = Float64List.fromList([
+        for (final edge in [rect.left, rect.top, rect.right, rect.bottom])
+          (edge * ratio).roundToDouble(),
+      ]);
+      _ask('maximizeButton', sent, View.of(context).viewId);
+    });
+    return child;
   }
-
-  // Persistent callbacks cannot be removed; this one stops being useful
-  // when the button leaves the tree.
-  void _afterFrame(Duration _) {
-    if (!mounted) return;
-    final box = context.findRenderObject() as RenderBox?;
-    if (box == null || !box.hasSize || !box.attached) return;
-    final ratio = View.of(context).devicePixelRatio;
-    final rect = box.localToGlobal(Offset.zero) & box.size;
-    final edges = [
-      for (final edge in [rect.left, rect.top, rect.right, rect.bottom])
-        (edge * ratio).roundToDouble(),
-    ];
-    final told = _told;
-    if (told != null &&
-        told[0] == edges[0] &&
-        told[1] == edges[1] &&
-        told[2] == edges[2] &&
-        told[3] == edges[3]) {
-      return;
-    }
-    _told = edges;
-    // A Float64List, which the runner reads as a vector of doubles: a
-    // plain list would reach it as a list of values, and be refused.
-    _ask(
-      'maximizeButton',
-      Float64List.fromList(edges),
-      View.of(context).viewId,
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) => widget.child;
 }
 
 class _WindowButton extends StatefulWidget {
