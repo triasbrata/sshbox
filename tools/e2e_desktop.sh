@@ -272,11 +272,11 @@ mw_phases_windows() {
     # APPDATA says: a phase that is not the second half of one starts without
     # them.
     case "$phase" in
-      restore) ;;
+      restore | mvr) ;;
       *) rm -rf "$APPDATA/cloud.brata" ;;
     esac
     case "$phase" in
-      t[1-4] | last) home=$(mktemp -d) ;;
+      t[1-4] | last | mv2 | mv3 | wbuttons | wbuttons_side | whit | walt) home=$(mktemp -d) ;;
       *) home=$data ;;
     esac
     # The runner's own log of what it does to each window and how the process
@@ -285,7 +285,7 @@ mw_phases_windows() {
     runner_log="$(cygpath -u "$home")/cloud.brata/Jeansh/runner.log"
     rm -f "$runner_log"
     JEANSH_E2E_MW_DIR=$(cygpath -m "$data") APPDATA=$(cygpath -w "$home") \
-      timeout 400 flutter test integration_test/multi_window_phases_test.dart \
+      timeout 300 flutter test integration_test/multi_window_phases_test.dart \
       -d windows --dart-define=JEANSH_E2E_MWINDOW=$phase 2>&1 | tee "$data/$phase.log"
     flutter_rc=${PIPESTATUS[0]}
     echo "exit: phase $phase flutter test exit code $flutter_rc"
@@ -671,6 +671,8 @@ case "$target" in
   windows | macos)
     # E2E_MW_ONLY=1: the several-windows phases alone, no smoke run.
     if [ -n "${E2E_WINDOW_ONLY:-}" ]; then
+      # No window of a run before is saved in the profile to come back.
+      [ "$target" != windows ] || rm -rf "$APPDATA/cloud.brata"
       window_phases "$target"
       exit $?
     fi
