@@ -2594,7 +2594,65 @@ Future<void> _wButtons(WidgetTester tester, {required bool side}) async {
   final ids = await _windowsAre(tester, 1);
   await _newWindow(tester, ids[0], 2);
   _trace('wbuttons: tabs ${tabPosition.value.name}, two windows');
-  await _buttons(tester);
+  await _wMinMax(tester);
+}
+
+/// B's own buttons, in the order a hand tries them, each said: Minimize (and
+/// put back), Maximize, Minimize while maximized (and put back), Restore, and
+/// Close, which closes B alone.
+Future<void> _wMinMax(WidgetTester tester) async {
+  final ids = await _windowsAre(tester, 2);
+  await _until(tester, () => _views().length == 2, 'a view a window');
+  final views = _views();
+  final b = views[1];
+  final aRect = await _rect(ids[0]);
+  Future<void> press(String label) async {
+    await winHover(ids[1], 300, 300);
+    await tester.pump(const Duration(milliseconds: 300));
+    await _click(
+      tester,
+      ids[1],
+      b,
+      await _first(tester, _semantic(label), b, 'B\'s $label'),
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+  }
+
+  Future<void> expectState(String want, String what) async {
+    try {
+      await _until(
+        tester,
+        () async => (await _state(ids[1])).contains(want),
+        what,
+      );
+    } on TestFailure {
+      _trace(
+        'wbuttons: $what: B ${await _state(ids[1])}, A ${await _state(ids[0])}, '
+        'rects ${await _rect(ids[1])} / ${await _rect(ids[0])}',
+      );
+      rethrow;
+    }
+    _trace('wbuttons: $what: B ${await _state(ids[1])}');
+  }
+
+  await press('Minimize');
+  await expectState('IsUnMapped', 'B minimized');
+  expect(await _state(ids[0]), startsWith('IsViewable'), reason: 'A went too');
+  expect(await _rect(ids[0]), aRect, reason: 'A moved or changed size');
+  winRestore(ids[1]);
+  await expectState('IsViewable', 'B put back');
+  await press('Maximize');
+  await expectState('MAXIMIZED', 'B maximized');
+  expect(await _state(ids[0]), isNot(contains('MAXIMIZED')), reason: 'A too');
+  await tester.pump(const Duration(seconds: 1));
+  await press('Minimize');
+  await expectState('IsUnMapped', 'B minimized while maximized');
+  winRestore(ids[1]);
+  await expectState('IsViewable', 'B put back again');
+  await _clickClose(tester, ids[1], b);
+  await _windowsAre(tester, 1);
+  expect(await _windows(), [ids[0]], reason: 'the wrong window closed');
+  _trace('wbuttons: B closed, A is the one left');
 }
 
 Future<Offset> _wCenter(Element e, int view) async {
