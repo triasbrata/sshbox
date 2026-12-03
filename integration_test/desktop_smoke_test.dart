@@ -625,6 +625,10 @@ Future<void> _drag(
   Directory dir, {
   List<String> more = const [],
 }) async {
+  if (Platform.isMacOS) {
+    await _dragMac(tester, path, dir, more: more);
+    return;
+  }
   if (Platform.isWindows) {
     // Explorer's drag: an OLE source, then the pointer onto the middle of the
     // terminal showing, in screen pixels.
@@ -676,6 +680,109 @@ Future<void> _drag(
   } finally {
     process.kill();
   }
+}
+
+/// A Mac file manager's drag, in one Swift process: a small window offering
+/// the files (an NSDraggingSource, as Finder is), and, a moment after it is
+/// up, CoreGraphics events — pointer to the window, button down, a drag in
+/// steps onto the point in Jeansh's window it was given, button up.
+const _macDragSource = r"""
+import AppKit
+import CoreGraphics
+
+let args = CommandLine.arguments
+let pid = pid_t(args[1])!
+let viewX = Double(args[2])!
+let viewY = Double(args[3])!
+let viewHeight = Double(args[4])!
+let urls = args.dropFirst(5).map { URL(fileURLWithPath: $0) }
+
+final class Source: NSView, NSDraggingSource {
+  func draggingSession(
+    _ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext
+  ) -> NSDragOperation { .copy }
+  override func mouseDown(with event: NSEvent) {
+    let items = urls.map { url -> NSDraggingItem in
+      let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+      item.setDraggingFrame(NSRect(x: 0, y: 0, width: 40, height: 40), contents: nil)
+      return item
+    }
+    beginDraggingSession(with: items, event: event, source: self)
+  }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.regular)
+let window = NSWindow(
+  contentRect: NSRect(x: 20, y: 20, width: 220, height: 80), styleMask: [.titled],
+  backing: .buffered, defer: false)
+window.title = "e2e drag source"
+window.contentView = Source(frame: NSRect(x: 0, y: 0, width: 220, height: 80))
+window.level = .floating
+window.makeKeyAndOrderFront(nil)
+app.activate(ignoringOtherApps: true)
+
+func post(_ type: CGEventType, _ at: CGPoint) {
+  let e = CGEvent(
+    mouseEventSource: nil, mouseType: type, mouseCursorPosition: at, mouseButton: .left)!
+  e.post(tap: .cghidEventTap)
+  usleep(30_000)
+}
+
+DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+  let screen = NSScreen.main!.frame.height
+  let f = window.frame
+  let from = CGPoint(x: f.midX, y: screen - f.midY)
+  let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]]
+  guard let target = list.first(where: {
+    ($0[kCGWindowOwnerPID as String] as? pid_t) == pid && ($0[kCGWindowLayer as String] as? Int) == 0
+  }), let bounds = CGRect(dictionaryRepresentation: target[kCGWindowBounds as String] as! CFDictionary)
+  else { print("no Jeansh window"); exit(1) }
+  let to = CGPoint(x: bounds.minX + viewX, y: bounds.maxY - viewHeight + viewY)
+  post(.mouseMoved, from)
+  usleep(300_000)
+  post(.leftMouseDown, from)
+  usleep(200_000)
+  for i in 1...20 {
+    let t = Double(i) / 20
+    post(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t))
+    usleep(50_000)
+  }
+  usleep(400_000)
+  post(.leftMouseUp, to)
+  usleep(1_500_000)
+  print("dragged to \(Int(to.x)),\(Int(to.y))")
+  exit(0)
+}
+app.run()
+""";
+
+/// [path] and [more] dragged onto the middle of the terminal showing, as a
+/// Mac file manager's drag, by [_macDragSource].
+Future<void> _dragMac(
+  WidgetTester tester,
+  String path,
+  Directory dir, {
+  List<String> more = const [],
+}) async {
+  final script = File('${dir.path}/drag_source.swift')
+    ..writeAsStringSync(_macDragSource);
+  final at = tester.getCenter(find.byType(TerminalView).first);
+  final ratio = tester.view.devicePixelRatio;
+  final size = tester.view.physicalSize / ratio;
+  final ran = await Process.run('swift', [
+    script.path,
+    '$pid',
+    '${at.dx}',
+    '${at.dy}',
+    '${size.height}',
+    path,
+    ...more,
+  ]);
+  debugPrint('The drag said: ${ran.stdout}${ran.stderr}');
+  expect(ran.exitCode, 0, reason: 'the drag: ${ran.stderr}${ran.stdout}');
+  await tester.pump(const Duration(milliseconds: 800));
 }
 
 /// Why the Windows SSH tests skip: they want the job's own sshd, with its
@@ -6522,8 +6629,9 @@ touch '${done.path}'
   // and xdotool presses on it, moves onto Jeansh's terminal and lets go.
   _test(
     'a file or folder dropped on a Local shell pastes its escaped path',
-    skip: !Platform.isLinux
-        ? 'the drag is a real X drag, made with xdotool and a GTK window'
+    skip: !(Platform.isLinux || Platform.isMacOS)
+        ? 'the drag is a real drag: X with xdotool and a GTK window, or a '
+              "Mac's with CoreGraphics and an AppKit source"
         : Platform.environment['CI'] != 'true'
         ? "off CI it would drag with the user's own pointer"
         : null,
