@@ -1256,6 +1256,17 @@ jobs:
             --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
             --dart-define=JEANSH_VERSION=1.0.0+1
 
+      - name: A file dragged from a Finder-like source
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        run: |
+          feed=http://127.0.0.1:47719
+          tools/e2e_desktop.sh macos \
+            --name 'a file or folder dropped on a Local shell' \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
+
       - name: A window saved bigger than the screen
         if: ${{ !cancelled() }}
         timeout-minutes: 15
