@@ -2193,7 +2193,7 @@ Future<void> _mvPickWindow(WidgetTester tester, String xid, int view) async {
   } on TestFailure {
     _trace(
       'mv: no window choice; sheet options now '
-          '${[for (final e in find.byType(TuiSheetOption).evaluate()) (e.widget as TuiSheetOption).label]}',
+      '${[for (final e in find.byType(TuiSheetOption).evaluate()) (e.widget as TuiSheetOption).label]}'
       ' texts in view $view: ${[for (final e in _in(find.byType(Text), view)) (e.widget as Text).data ?? (e.widget as Text).textSpan?.toPlainText()].whereType<String>().where((t) => t.trim().isNotEmpty).toList()}',
     );
     rethrow;
