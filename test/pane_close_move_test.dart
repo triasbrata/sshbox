@@ -283,7 +283,7 @@ void main() {
     }, variant: _linux);
 
     testWidgets(
-      'Ctrl+Shift+W closes and Ctrl+Shift+arrows move the focused pane, the '
+      'the close step closes and Ctrl+Shift+arrows move the focused pane, the '
       'terminal hearing neither',
       (tester) async {
         await grouped(tester);
@@ -301,7 +301,9 @@ void main() {
         expect(terminals(tester), [left, right]);
         expect(shells.expand((shell) => shell.sent), isEmpty);
 
-        await chord(tester, LogicalKeyboardKey.keyW);
+        // Closing is the close chord's, which the app hears: its step.
+        await manager.closeSmallest!();
+        await tester.pumpAndSettle();
         expect(find.byType(TerminalView), findsOneWidget);
         expect(shells.expand((shell) => shell.sent), isEmpty);
       },
@@ -309,13 +311,13 @@ void main() {
     );
 
     testWidgets(
-      'a lone terminal gets Ctrl+Shift+W as before, and so does a group\'s '
-      'with no Shift',
+      'the strip takes no W chord of its own (the app\'s close step does): '
+      'the terminal hears it, with Shift or without',
       (tester) async {
         await pump(tester);
         await chord(tester, LogicalKeyboardKey.keyW);
-        // Nothing took the chord: the one tab is still there, and what the
-        // terminal made of it went to the shell.
+        // Nothing here took the chord: the one tab is still there, and what
+        // the terminal made of it went to the shell.
         expect(find.byType(TerminalView), findsOneWidget);
         final heard = shells.single.sent.join();
         expect(heard, isNotEmpty);
@@ -324,7 +326,7 @@ void main() {
         for (final shell in shells) {
           shell.sent.clear();
         }
-        // Without Shift it is no pane chord, even in a group.
+        // Without Shift it is no chord either, even in a group.
         await chord(tester, LogicalKeyboardKey.keyW, shift: false);
         expect(find.byType(TerminalView), findsNWidgets(2));
         expect(shells.expand((shell) => shell.sent).join(), isNotEmpty);
@@ -511,8 +513,8 @@ void main() {
       expect(paneEdgeAt(Offset.zero, Size.zero), isNull);
     });
 
-    test('paneChord: Ctrl+Shift, or ⌘⇧ on a Mac, with W or an arrow', () {
-      ({bool close, PaneDirection? direction})? chordOf(
+    test('paneChord: Ctrl+Shift, or ⌘⇧ on a Mac, with an arrow; never W', () {
+      PaneDirection? chordOf(
         LogicalKeyboardKey key, {
         bool control = false,
         bool shift = true,
@@ -527,17 +529,16 @@ void main() {
         meta: meta,
         platform: platform,
       );
-      expect(chordOf(LogicalKeyboardKey.keyW, control: true)?.close, isTrue);
       expect(
-        chordOf(LogicalKeyboardKey.arrowUp, control: true)?.direction,
+        chordOf(LogicalKeyboardKey.arrowUp, control: true),
         PaneDirection.up,
       );
       expect(
-        chordOf(LogicalKeyboardKey.arrowDown, control: true)?.direction,
+        chordOf(LogicalKeyboardKey.arrowDown, control: true),
         PaneDirection.down,
       );
       expect(
-        chordOf(LogicalKeyboardKey.arrowRight, control: true)?.direction,
+        chordOf(LogicalKeyboardKey.arrowRight, control: true),
         PaneDirection.right,
       );
       expect(
@@ -545,44 +546,35 @@ void main() {
           LogicalKeyboardKey.arrowLeft,
           meta: true,
           platform: TargetPlatform.macOS,
-        )?.direction,
+        ),
         PaneDirection.left,
       );
-      // ⌘⇧W on a Mac; ⌘W alone stays the window's.
+      // Closing is closeChord's, not a pane chord.
+      expect(chordOf(LogicalKeyboardKey.keyW, control: true), isNull);
       expect(
         chordOf(
           LogicalKeyboardKey.keyW,
           meta: true,
-          platform: TargetPlatform.macOS,
-        )?.close,
-        isTrue,
-      );
-      expect(
-        chordOf(
-          LogicalKeyboardKey.keyW,
-          meta: true,
-          shift: false,
           platform: TargetPlatform.macOS,
         ),
         isNull,
       );
-      // Not Ctrl on a Mac, nor ⌘ elsewhere, nor with Alt, with no Shift, or
-      // on another key.
+      // Not Ctrl on a Mac, nor ⌘ elsewhere, nor with Alt or no Shift.
       expect(
         chordOf(
-          LogicalKeyboardKey.keyW,
+          LogicalKeyboardKey.arrowUp,
           control: true,
           platform: TargetPlatform.macOS,
         ),
         isNull,
       );
-      expect(chordOf(LogicalKeyboardKey.keyW, meta: true), isNull);
+      expect(chordOf(LogicalKeyboardKey.arrowUp, meta: true), isNull);
       expect(
-        chordOf(LogicalKeyboardKey.keyW, control: true, alt: true),
+        chordOf(LogicalKeyboardKey.arrowUp, control: true, alt: true),
         isNull,
       );
       expect(
-        chordOf(LogicalKeyboardKey.keyW, control: true, shift: false),
+        chordOf(LogicalKeyboardKey.arrowUp, control: true, shift: false),
         isNull,
       );
       expect(chordOf(LogicalKeyboardKey.keyA, control: true), isNull);

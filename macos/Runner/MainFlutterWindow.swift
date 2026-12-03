@@ -655,7 +655,12 @@ final class Windows {
   }
 
   func didFocus(_ id: Int) {
+    RunnerLog.write("window id \(id): became key")
     channel?.invokeMethod("focused", arguments: id)
+  }
+
+  func didResign(_ id: Int) {
+    RunnerLog.write("window id \(id): resigned key")
   }
 
   func didMove(_ id: Int) {
@@ -697,6 +702,8 @@ final class WindowObserver: NSObject, NSWindowDelegate {
   }
 
   func windowDidBecomeKey(_ notification: Notification) { windows.didFocus(id) }
+
+  func windowDidResignKey(_ notification: Notification) { windows.didResign(id) }
 
   func windowDidMove(_ notification: Notification) { moved() }
 
