@@ -2881,6 +2881,122 @@ touch '${done.path}'
       await _closeTabs(tester);
     },
   );
+  // The user's real case (#395, path-links-local): Claude Code shows a dropped
+  // file's path with its spaces bare, `…/message (48).txt`, so the first word
+  // is no file; the host is asked about the longer names, longest first. A
+  // Ctrl+click on the first word of such a line opens the file; the escaped
+  // form still does; a bare path naming nothing says "Not found" and opens no
+  // tab. Plain shell and tmux pane both.
+  for (final tmux in [false, true]) {
+    _test(
+      'a path printed with bare spaces opens the file the host has, '
+      '${tmux ? 'in a tmux pane' : 'in a plain shell'}',
+      skip: Platform.isWindows
+          ? _powershell
+          : tmux && Process.runSync('which', ['tmux']).exitCode != 0
+          ? 'no tmux on this machine'
+          : null,
+      (tester) async {
+        final dir = _scratch();
+        final d = dir.path;
+        File('$d/message (48).txt').writeAsStringSync('bare one\n');
+        File('$d/memo (12).txt').writeAsStringSync('escaped one\n');
+        File('$d/list.txt').writeAsStringSync(
+          'see $d/message (48).txt\n'
+          'see $d/memo\\ \\(12\\).txt\n'
+          'see $d/ghost note (3).txt\n',
+        );
+        await _launch(tester);
+        final view = await _localShell(tester, tmux: tmux);
+        _run(view, 'cat $d/list.txt');
+        final lines = view.terminal.buffer.lines;
+        int rowWhere(bool Function(String) test) {
+          for (var i = 0; i < lines.length; i++) {
+            if (test(lines[i].getText())) return i;
+          }
+          return -1;
+        }
+
+        await _until(
+          tester,
+          () => rowWhere((l) => l.contains('ghost note (3).txt')) >= 0,
+          'the list to be drawn',
+        );
+        Offset cell(int col, int row) {
+          final render = tester
+              .state<TerminalViewState>(find.byType(TerminalView))
+              .renderTerminal;
+          return render.localToGlobal(
+            render.getOffset(CellOffset(col, row)) +
+                Offset(render.cellSize.width / 2, render.lineHeight / 2),
+          );
+        }
+
+        int tabs() => find
+            .byWidgetPredicate(
+              (w) =>
+                  w is Tooltip &&
+                  (w.message ?? '').startsWith('Close ') &&
+                  (w.message ?? '').contains(' · '),
+            )
+            .evaluate()
+            .length;
+        Future<void> ctrlClickWord(String text, int inside) async {
+          final row = rowWhere((l) => l.contains(text));
+          final col = lines[row].getText().indexOf(text) + inside;
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+          await tester.tapAt(cell(col, row), kind: PointerDeviceKind.mouse);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+          await tester.pump(const Duration(milliseconds: 300));
+        }
+
+        Future<void> backToShell() async {
+          await tester.tap(find.text('Local shell').first);
+          await tester.pump(const Duration(milliseconds: 500));
+          await _until(
+            tester,
+            () => find.byType(TerminalView).hitTestable().evaluate().isNotEmpty,
+            'the shell tab to show again',
+          );
+        }
+
+        // Negative first: a bare path naming nothing opens no tab and says so.
+        await ctrlClickWord('$d/ghost', 4);
+        await _until(
+          tester,
+          () => find.textContaining('Not found').evaluate().isNotEmpty,
+          'the missing path to be said "Not found"',
+        );
+        await Future<void>.delayed(const Duration(seconds: 2));
+        await tester.pump();
+        expect(tabs(), 0, reason: 'a path that is no file opened a tab');
+
+        await _until(
+          tester,
+          () => find.byType(TuiToastCard).evaluate().isEmpty,
+          'the toast to go',
+          timeout: const Duration(seconds: 20),
+        );
+        // Positive: the bare path, on its first word.
+        await ctrlClickWord('$d/message', 4);
+        await _until(
+          tester,
+          () => tabs() == 1,
+          'Ctrl+click on the bare-space path to open its file',
+        );
+        await backToShell();
+
+        // And the escaped form still opens its own.
+        await ctrlClickWord('$d/memo', 4);
+        await _until(
+          tester,
+          () => tabs() == 2,
+          'Ctrl+click on the escaped path to open its file',
+        );
+        await _closeTabs(tester);
+      },
+    );
+  }
 
   // #131, then #333: a terminal selection holding Mermaid is shown as a
   // diagram from the right-click menu. A flowchart is drawn natively, so it
@@ -3079,6 +3195,98 @@ touch '${done.path}'
     expect(logged('action tab duplicate'), dups + 1);
     await _closeTabs(tester);
   });
+
+  // #34, Linux: a host saved with a password has it in the desktop's Secret
+  // Service, found by libsecret's own tool as another program would find it.
+  // flutter_secure_storage_linux keeps every key in one secret, a JSON map under
+  // the attribute account=<application id>.secureStorage. A 2x2 through the real
+  // host editor: a password typed is in the map under sshbox.password.<id>,
+  // and the host saved with none adds no such key (negative). Mutation: a
+  // store that never writes the password fails the first.
+  _test(
+    'a saved host\'s password is in the desktop\'s Secret Service, and a host '
+    'saved with none adds no entry',
+    skip: !Platform.isLinux
+        ? 'the Secret Service is the Linux desktop\'s'
+        : Process.runSync('sh', ['-c', 'command -v secret-tool']).exitCode != 0
+        ? 'secret-tool (libsecret-tools) is not installed'
+        : null,
+    (tester) async {
+      Future<Map<String, dynamic>> stored() async {
+        final r = await Process.run('secret-tool', [
+          'lookup',
+          'account',
+          'cloud.brata.terminal.secureStorage',
+        ]);
+        if (r.exitCode != 0 || '${r.stdout}'.trim().isEmpty) return const {};
+        return jsonDecode('${r.stdout}') as Map<String, dynamic>;
+      }
+
+      Iterable<MapEntry<String, dynamic>> passwords(Map<String, dynamic> m) =>
+          m.entries.where((e) => e.key.startsWith('sshbox.password.'));
+
+      Future<void> saveHost(String label, {String password = ''}) async {
+        await tester.tap(_label('Add'));
+        await tester.pump(const Duration(milliseconds: 600));
+        await _pick(tester, 'Host');
+        final plain = find.byWidgetPredicate(
+          (w) => w is EditableText && !w.obscureText,
+        );
+        await _until(
+          tester,
+          () => plain.evaluate().length >= 4,
+          'the host editor\'s fields',
+        );
+        // Label, Host, Port, Username: the editor's first four.
+        await tester.enterText(plain.at(0), label);
+        await tester.enterText(plain.at(1), '127.0.0.1');
+        await tester.enterText(plain.at(3), 'e2e');
+        if (password.isNotEmpty) {
+          final hidden = find.byWidgetPredicate(
+            (w) => w is EditableText && w.obscureText,
+          );
+          await tester.ensureVisible(hidden.first);
+          await tester.enterText(hidden.first, password);
+        }
+        // The editor's own Save, in its header: the one under the form can
+        // sit beneath the page's end.
+        await tester.tap(_label('Save'));
+        await _until(
+          tester,
+          () => _label(label).evaluate().isNotEmpty,
+          'the saved host to be on Home',
+        );
+      }
+
+      await _launch(tester);
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final secret = 'pw-$stamp-sentinel';
+      final before = passwords(await stored()).length;
+
+      await saveHost('with-$stamp', password: secret);
+      await _until(
+        tester,
+        () async => passwords(await stored()).any((e) => e.value == secret),
+        'the typed password to be in the Secret Service',
+      );
+      expect(
+        passwords(await stored()).where((e) => e.value == secret),
+        hasLength(1),
+        reason: 'the password is not held once, as typed',
+      );
+      final withOne = passwords(await stored()).length;
+      expect(withOne, before + 1);
+
+      // Negative: no password typed, no entry made.
+      await saveHost('without-$stamp');
+      await tester.pump(const Duration(seconds: 2));
+      expect(
+        passwords(await stored()).length,
+        withOne,
+        reason: 'a host saved with no password made an entry',
+      );
+    },
+  );
 
   // #223 part 2: a tap on one of the app's own controls is a line with a
   // fixed name and where it was, and no name a host or a user chose.

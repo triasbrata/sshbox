@@ -144,6 +144,26 @@ void main() {
     }
   });
 
+  testWidgets('a path with bare spaces, selected whole, opens and downloads '
+      'as itself; one with shell syntax does not', (tester) async {
+    var items = await menu(tester, '/Users/x/Downloads/message (48).txt');
+    items['Open selection']!.value();
+    items['Download /Users/x/Downloads/message (48).txt']!.value();
+    expect(opened.single, '/Users/x/Downloads/message (48).txt');
+    expect(downloaded.single, '/Users/x/Downloads/message (48).txt');
+
+    for (final selected in [
+      '/Users/x/a b; rm -rf ~',
+      r'/tmp/a $(id)',
+      '/tmp/a | cat',
+      '/tmp/a b/',
+    ]) {
+      items = await menu(tester, selected);
+      expect(items['Open selection']!.enabled, isFalse, reason: selected);
+      expect(items['Download with scp']!.enabled, isFalse, reason: selected);
+    }
+  });
+
   testWidgets('with nothing selected, none of them is on', (tester) async {
     final items = await menu(tester, '  ');
     for (final label in [

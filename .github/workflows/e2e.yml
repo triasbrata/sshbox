@@ -48,8 +48,12 @@ on:
       only:
         description: Run every job, or one of them alone
         type: choice
-        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, macos-block, macos-escape]
+        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape]
         default: all
+      plain_name:
+        description: Linux desktop only, a hand run - run just the smoke tests whose name contains this
+        type: string
+        default: ''
       block:
         description: One Android block to run alone after seed_host, or empty for every flow
         type: string
@@ -555,14 +559,27 @@ jobs:
       # window-buttons test starts to maximize a window under Xvfb, with
       # x11-utils' xwininfo to find where the window is, and ffmpeg, which
       # grabs the display as evidence for a person to look at.
+      # --no-install-recommends, on all four Linux jobs: a download of
+      # pocketsphinx-en-us (27 MB, ffmpeg's recommend) from the Azure mirror
+      # hung and timed the step out twice in a row (runs 46977870131,
+      # 46977875273). Compared by simulation on ubuntu-22.04, the packages left
+      # out are exactly these 15, none used by a job or a script here:
+      # gnome-keyring-pkcs11, libpam-gnome-keyring, i965-va-driver,
+      # intel-media-va-driver, mesa-va-drivers, mesa-vdpau-drivers,
+      # va-driver-all, vdpau-driver-all, libigdgmm12, libaacs0, libbdplus0,
+      # libdecor-0-plugin-1-cairo, obconf, scrot, pocketsphinx-en-us. The
+      # runner image already carries the rest of what a recommend would bring
+      # (xauth, x11-xkb-utils, fonts-dejavu-core, adwaita-icon-theme,
+      # gsettings-desktop-schemas, shared-mime-info).
       - name: Install the Linux build and Xvfb
         timeout-minutes: 10
         uses: ./.github/actions/apt-install
         with:
           args: >-
-            -yq clang cmake ninja-build pkg-config libgtk-3-dev
+            -yq --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev
             liblzma-dev libstdc++-12-dev libsecret-1-dev xvfb dbus-x11 gnome-keyring
             tmux xclip dunst xdotool python3-gi gir1.2-gtk-3.0 openbox x11-utils ffmpeg
+            libsecret-tools
 
       # A host for the chat-drop test: this runner's own sshd on loopback,
       # a throwaway user and password made here and gone with the runner, as
@@ -588,9 +605,15 @@ jobs:
         env:
           E2E_SHOTS: ${{ runner.temp }}/shots
           JEANSH_E2E_SHARD: ${{ matrix.shard }}/2
+          # A hand run's plain_name narrows the smoke tests to those whose name
+          # contains it (flutter test --plain-name), in both shards; empty
+          # (always, for a release) runs them all.
+          PLAIN_NAME: ${{ inputs.plain_name }}
         run: |
           feed=http://127.0.0.1:47719
-          tools/e2e_desktop.sh linux \
+          narrow=()
+          [ -z "$PLAIN_NAME" ] || narrow=(--plain-name "$PLAIN_NAME")
+          tools/e2e_desktop.sh linux "${narrow[@]}" \
             --dart-define=JEANSH_UPDATE_HOST=$feed \
             --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
             --dart-define=JEANSH_VERSION=1.0.0+1
@@ -659,7 +682,7 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           args: >-
-            -yq clang cmake ninja-build pkg-config libgtk-3-dev
+            -yq --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev
             liblzma-dev libstdc++-12-dev libsecret-1-dev xvfb dbus-x11 gnome-keyring
             tmux xclip dunst xdotool openbox x11-utils
 
@@ -697,7 +720,7 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           args: >-
-            -yq clang cmake ninja-build pkg-config libgtk-3-dev
+            -yq --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev
             liblzma-dev libstdc++-12-dev libsecret-1-dev xvfb dbus-x11 gnome-keyring
             tmux xclip dunst xdotool openbox x11-utils
 
@@ -732,7 +755,7 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           args: >-
-            -yq clang cmake ninja-build pkg-config libgtk-3-dev
+            -yq --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev
             liblzma-dev libstdc++-12-dev libsecret-1-dev xvfb dbus-x11 gnome-keyring
             tmux xclip dunst xdotool openbox x11-utils
 
@@ -744,6 +767,47 @@ jobs:
         env:
           E2E_CLOSE_ONLY: "1"
         run: tools/e2e_desktop.sh linux
+
+  # Linux, the release tarball as shipped (#138): built the way release.yml
+  # builds it, on ubuntu-22.04 with tools/build_desktop.sh, then started in a
+  # clean ubuntu:22.04 container under Xvfb (it stays up, no GLIBC error) and
+  # in ubuntu:20.04, where the same tarball must be refused with one
+  # (tools/e2e_tarball.sh). Report-only. A hand run alone: only: linux-tarball.
+  desktop-tarball:
+    if: ${{ inputs.only == 'linux-tarball' || inputs.only == 'linux-desktop' || !inputs.only || inputs.only == 'all' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Set the version
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          sed -i.orig "s/^version: .*/version: $VERSION/" pubspec.yaml && rm pubspec.yaml.orig
+
+      - name: Install the Linux build
+        timeout-minutes: 10
+        uses: ./.github/actions/apt-install
+        with:
+          args: >-
+            -yq --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev
+            liblzma-dev libstdc++-12-dev libsecret-1-dev
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: Build the release tarball
+        timeout-minutes: 20
+        run: tools/build_desktop.sh --skip-checks linux
+
+      - name: Start it in clean containers
+        timeout-minutes: 10
+        run: tools/e2e_tarball.sh "$(ls dist/*/Jeansh-*-linux-*.tar.gz | head -1)"
 
   # Linux, Resume session… on the Local shell's row (#393): a private tmux
   # server, real X clicks under a window manager, tmux asked what it holds, and
@@ -817,7 +881,7 @@ jobs:
 
       - name: Drive the path links
         timeout-minutes: 25
-        run: tools/e2e_desktop.sh linux --plain-name 'a path with escaped or quoted spaces'
+        run: tools/e2e_desktop.sh linux --name 'a path (with escaped|printed with bare)'
 
   # Linux, Move to window… (#411): two windows under openbox, the live shell
   # handed over, saved, and moved to a new window. Report-only.
