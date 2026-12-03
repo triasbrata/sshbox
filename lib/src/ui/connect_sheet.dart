@@ -30,11 +30,15 @@ Future<LiveSession?> openInSheet(
   TransportMaker? transport,
   bool pickTmux = false,
 }) async {
+  // Resume lists the host's own tmux sessions whatever the host's setting
+  // says: its sessions exist either way. The tab gets tmux for itself alone —
+  // the saved host is untouched, and a new tab on it is still a plain shell.
+  final forced = pickTmux && !host.useTmux;
   final session = sessions.create(
-    host,
+    forced ? host.copyWith(useTmux: true) : host,
     transport: transport,
     pickTmux: pickTmux,
-  );
+  )..tmuxForced = forced;
   final kept = await connectInSheet(
     context,
     session,
@@ -284,7 +288,8 @@ class _ConnectSheetState extends State<_ConnectSheet> {
               Align(
                 alignment: Alignment.centerRight,
                 child: TuiButton(
-                  label: 'Cancel', logName: 'Cancel',
+                  label: 'Cancel',
+                  logName: 'Cancel',
                   variant: TuiButtonVariant.ghost,
                   onPressed: () => Navigator.of(context).pop(false),
                 ),
@@ -294,9 +299,15 @@ class _ConnectSheetState extends State<_ConnectSheet> {
                 message: error,
                 // A tab brought back after its tmux session went: trying again
                 // finds the same, so it offers a new one.
-                retryLabel: _session.tmuxGone ? 'Start a new session' : null,
+                retryLabel: _session.tmuxGone
+                    ? 'Start a new session'
+                    : _session.tmuxNone
+                    ? 'New session'
+                    : null,
                 onRetry: () {
-                  if (_session.tmuxGone) _session.startNewTmux();
+                  if (_session.tmuxGone || _session.tmuxNone) {
+                    _session.startNewTmux();
+                  }
                   unawaited(_connect());
                 },
                 onClose: () => Navigator.of(context).pop(false),
@@ -417,7 +428,8 @@ class _HostKeyPrompt extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
             TuiButton(
-              label: 'Cancel', logName: 'Cancel',
+              label: 'Cancel',
+              logName: 'Cancel',
               variant: TuiButtonVariant.ghost,
               onPressed: () => onAnswer(false),
             ),
@@ -482,7 +494,12 @@ class AuthCheckPrompt extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 20),
-        TuiButton(label: 'Open link', logName: 'Open link', prefix: '↗', onPressed: onOpen),
+        TuiButton(
+          label: 'Open link',
+          logName: 'Open link',
+          prefix: '↗',
+          onPressed: onOpen,
+        ),
         const SizedBox(height: 12),
         SelectableText(
           url.toString(),
@@ -549,7 +566,7 @@ class TmuxSessionList extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Attach to a tmux session', style: theme.textTheme.titleMedium),
+        Text('Resume a tmux session', style: theme.textTheme.titleMedium),
         if (headings) heading("Jeansh's own"),
         for (final session in mine) row(session),
         if (headings) heading('Started on the host'),

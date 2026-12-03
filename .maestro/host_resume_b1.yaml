@@ -1,0 +1,24 @@
+# #393, no session on the host: Resume session… says so and offers New session,
+# and makes nothing by itself. The block checks that no sshbox- session exists
+# yet, then runs host_resume_b2.
+appId: cloud.brata.terminal
+env:
+  HOST_LABEL: "WSL via"
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 15000
+- tapOn: "Show menu"
+- tapOn: "Resume session…"
+- tapOn:
+    text: "Trust"
+    optional: true
+- extendedWaitUntil:
+    visible: "(?s).*No tmux sessions are running.*"
+    timeout: 30000
+- assertVisible: "New session"
+- assertNotVisible: "Resume a tmux session"
+- takeScreenshot: host-resume-empty

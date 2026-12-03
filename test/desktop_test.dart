@@ -39,6 +39,8 @@ import 'package:sshbox/src/ui/terminal_paste.dart' show desktopClipboard;
 import 'package:xterm2/xterm.dart' show TerminalView;
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
+import 'package:sshbox/src/ui/tabs_shell.dart';
+import 'package:sshbox/src/ui/termul/tui_menu.dart';
 import 'fake_drop.dart';
 import 'fake_web_view.dart';
 
@@ -282,6 +284,8 @@ Future<void> _pumpHome(
   WidgetTester tester, {
   Future<void> Function()? onOpenLocal,
   Future<void> Function(String distro)? onOpenWsl,
+  Future<void> Function()? onResumeLocal,
+  Future<void> Function(String distro)? onResumeWsl,
   Future<List<String>> Function()? findWslDistros,
   List<HostProfile> hosts = const [],
   SessionManager? sessions,
@@ -301,6 +305,8 @@ Future<void> _pumpHome(
         onOpenHost: (_) async {},
         onOpenLocal: onOpenLocal,
         onOpenWsl: onOpenWsl,
+        onResumeLocal: onResumeLocal,
+        onResumeWsl: onResumeWsl,
         findWslDistros: findWslDistros ?? wslDistros,
       ),
     ),
@@ -416,6 +422,53 @@ void main() {
       await tester.tap(find.text('Local shell'));
       await tester.pump();
       expect(opened, 1);
+    }, variant: _desktop);
+
+    testWidgets('Resume session… is in its menu, and picking it opens no '
+        'shell', (tester) async {
+      var opened = 0;
+      var resumed = 0;
+      await _pumpHome(
+        tester,
+        onOpenLocal: () async => opened++,
+        onResumeLocal: () async => resumed++,
+      );
+      await tester.tap(find.byType(TuiMenuButton<VoidCallback>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Resume session…'));
+      await tester.pumpAndSettle();
+      expect((resumed, opened), (1, 0));
+    }, variant: _desktop);
+
+    testWidgets('Resume session… reaches Home through the tab shell', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      final secrets = InMemorySecretStore();
+      var resumed = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TabsShell(
+            repository: HostRepository(secrets),
+            secrets: secrets,
+            sessions: SessionManager(),
+            onOpenHost: (_) async {},
+            onOpenLocal: () async {},
+            onResumeLocal: () async => resumed++,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(TuiMenuButton<VoidCallback>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Resume session…'));
+      await tester.pumpAndSettle();
+      expect(resumed, 1);
+    }, variant: _desktop);
+
+    testWidgets('has no menu when nothing can resume', (tester) async {
+      await _pumpHome(tester, onOpenLocal: () async {});
+      expect(find.byType(TuiMenuButton<VoidCallback>), findsNothing);
     }, variant: _desktop);
 
     testWidgets('counts the shells already open on this machine', (
