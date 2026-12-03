@@ -565,7 +565,7 @@ class _TerminalPageState extends State<TerminalPage> {
       var kind = await browser.stat(path);
       // Nothing at the first word: a longer name the program printed with
       // bare spaces may be the file.
-      for (final name in kind == null ? longer : const <String>[]) {
+      for (final name in const <String>[]) {
         final found = await _hostPath(name);
         final foundKind = await browser.stat(found.path);
         if (foundKind != null) {
