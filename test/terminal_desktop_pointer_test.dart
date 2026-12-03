@@ -119,6 +119,58 @@ void main() {
     expect(scroll.position.pixels, lessThan(bottom));
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  group('after a right-click menu, a trackpad still scrolls', () {
+    Future<void> rightClick(WidgetTester tester) async {
+      final g = await tester.startGesture(
+        tester.getCenter(find.byType(TerminalView)),
+        kind: PointerDeviceKind.mouse,
+        pointer: 20,
+        buttons: kSecondaryMouseButton,
+      );
+      await g.up();
+      await tester.pumpAndSettle();
+    }
+
+    Future<double> scrolled(
+      WidgetTester tester,
+      Future<void> Function() close,
+    ) async {
+      await pumpPage(tester);
+      for (var i = 0; i < 200; i++) {
+        session.terminal.write('line $i\r\n');
+      }
+      await tester.pump();
+      final scroll = tester.state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byType(TerminalView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      final bottom = scroll.position.pixels;
+      await rightClick(tester);
+      await close();
+      await tester.pumpAndSettle();
+      await trackpad(tester, const Offset(0, 20));
+      return bottom - scroll.position.pixels;
+    }
+
+    testWidgets('Escape', (tester) async {
+      final moved = await scrolled(tester, () async {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      });
+      expect(moved, greaterThan(0));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('a click outside', (tester) async {
+      final moved = await scrolled(tester, () async {
+        await tester.tapAt(const Offset(2, 2));
+      });
+      expect(moved, greaterThan(0));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+  });
+
   testWidgets('a trackpad scroll reaches a program that reads the mouse at '
       'the pointer, not at the last click', (tester) async {
     await pumpPage(tester);
