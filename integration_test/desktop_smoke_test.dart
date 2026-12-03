@@ -2601,7 +2601,17 @@ touch '${done.path}'
         );
       }
 
-      int tabs() => find.byType(FileEditorPage).evaluate().length;
+      // File tabs on the strip (a hidden page is not built, so the pages
+      // themselves cannot be counted): their chips read "host · file".
+      int tabs() => find
+          .byWidgetPredicate(
+            (w) =>
+                w is Tooltip &&
+                (w.message ?? '').startsWith('Close ') &&
+                (w.message ?? '').contains(' · '),
+          )
+          .evaluate()
+          .length;
       Future<void> ctrlClick(Offset at) async {
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.tapAt(at, kind: PointerDeviceKind.mouse);
