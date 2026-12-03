@@ -196,7 +196,7 @@ mw_phases() {
       # a failed check throws first and writes "failed" instead.
       out=$data/$phase.log
       done_before=$(grep -c "phase $phase done," "$data/jeansh-e2e-mw-trace.txt" 2>/dev/null || true)
-      if ! JEANSH_E2E_MW_DIR=$data XDG_DATA_HOME=$home flutter test \
+      if ! JEANSH_E2E_MW_DIR=$data XDG_DATA_HOME=$home timeout 420 flutter test \
         integration_test/multi_window_phases_test.dart -d linux \
         --dart-define=JEANSH_E2E_MWINDOW=$phase 2>&1 | tee "$out"; then
         done_now=$(grep -c "phase $phase done," "$data/jeansh-e2e-mw-trace.txt" 2>/dev/null || true)
