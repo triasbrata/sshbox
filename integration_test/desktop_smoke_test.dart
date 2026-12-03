@@ -2715,6 +2715,123 @@ touch '${done.path}'
     },
   );
 
+  // The user's real case (#395, path-links-local): Claude Code shows a dropped
+  // file's path with its spaces bare, `…/message (48).txt`, so the first word
+  // is no file; the host is asked about the longer names, longest first. A
+  // Ctrl+click on the first word of such a line opens the file; the escaped
+  // form still does; a bare path naming nothing says "Not found" and opens no
+  // tab. Plain shell and tmux pane both.
+  for (final tmux in [false, true]) {
+    _test(
+      'a path printed with bare spaces opens the file the host has, '
+      '${tmux ? 'in a tmux pane' : 'in a plain shell'}',
+      skip: Platform.isWindows
+          ? _powershell
+          : tmux && Process.runSync('which', ['tmux']).exitCode != 0
+          ? 'no tmux on this machine'
+          : null,
+      (tester) async {
+        final dir = _scratch();
+        final d = dir.path;
+        File('$d/message (48).txt').writeAsStringSync('bare one\n');
+        File('$d/memo (12).txt').writeAsStringSync('escaped one\n');
+        File('$d/list.txt').writeAsStringSync(
+          'see $d/message (48).txt\n'
+          'see $d/memo\\ \\(12\\).txt\n'
+          'see $d/ghost note (3).txt\n',
+        );
+        await _launch(tester);
+        final view = await _localShell(tester, tmux: tmux);
+        _run(view, 'cat $d/list.txt');
+        final lines = view.terminal.buffer.lines;
+        int rowWhere(bool Function(String) test) {
+          for (var i = 0; i < lines.length; i++) {
+            if (test(lines[i].getText())) return i;
+          }
+          return -1;
+        }
+
+        await _until(
+          tester,
+          () => rowWhere((l) => l.contains('ghost note (3).txt')) >= 0,
+          'the list to be drawn',
+        );
+        Offset cell(int col, int row) {
+          final render = tester
+              .state<TerminalViewState>(find.byType(TerminalView))
+              .renderTerminal;
+          return render.localToGlobal(
+            render.getOffset(CellOffset(col, row)) +
+                Offset(render.cellSize.width / 2, render.lineHeight / 2),
+          );
+        }
+
+        int tabs() => find
+            .byWidgetPredicate(
+              (w) =>
+                  w is Tooltip &&
+                  (w.message ?? '').startsWith('Close ') &&
+                  (w.message ?? '').contains(' · '),
+            )
+            .evaluate()
+            .length;
+        Future<void> ctrlClickWord(String text, int inside) async {
+          final row = rowWhere((l) => l.contains(text));
+          final col = lines[row].getText().indexOf(text) + inside;
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+          await tester.tapAt(cell(col, row), kind: PointerDeviceKind.mouse);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+          await tester.pump(const Duration(milliseconds: 300));
+        }
+
+        Future<void> backToShell() async {
+          await tester.tap(find.text('Local shell').first);
+          await tester.pump(const Duration(milliseconds: 500));
+          await _until(
+            tester,
+            () => find.byType(TerminalView).hitTestable().evaluate().isNotEmpty,
+            'the shell tab to show again',
+          );
+        }
+
+        // Negative first: a bare path naming nothing opens no tab and says so.
+        await ctrlClickWord('$d/ghost', 4);
+        await _until(
+          tester,
+          () => find.textContaining('Not found').evaluate().isNotEmpty,
+          'the missing path to be said "Not found"',
+        );
+        await Future<void>.delayed(const Duration(seconds: 2));
+        await tester.pump();
+        expect(tabs(), 0, reason: 'a path that is no file opened a tab');
+
+        await _until(
+          tester,
+          () => find.byType(TuiToastCard).evaluate().isEmpty,
+          'the toast to go',
+          timeout: const Duration(seconds: 20),
+        );
+        // Positive: the bare path, on its first word.
+        await ctrlClickWord('$d/message', 4);
+        await _until(
+          tester,
+          () => tabs() == 1,
+          'Ctrl+click on the bare-space path to open its file',
+        );
+        await backToShell();
+
+        // And the escaped form still opens its own.
+        await ctrlClickWord('$d/memo', 4);
+        await _until(
+          tester,
+          () => tabs() == 2,
+          'Ctrl+click on the escaped path to open its file',
+        );
+        await _closeTabs(tester);
+      },
+    );
+  }
+
   // #131, then #333: a terminal selection holding Mermaid is shown as a
   // diagram from the right-click menu. A flowchart is drawn natively, so it
   // is offered on every desktop; a pie only Mermaid in a web view draws, so
@@ -9138,7 +9255,11 @@ touch '${done.path}'
           // Whether the window maximized and only the label is missing, or the
           // click did nothing at all (run 46966210364).
           final win = await _window();
-          final state = await Process.run('xprop', ['-id', win, '_NET_WM_STATE']);
+          final state = await Process.run('xprop', [
+            '-id',
+            win,
+            '_NET_WM_STATE',
+          ]);
           debugPrint(
             'maximize diag: window ${await _windowRect()}, view '
             '${tester.view.physicalSize} (was $restored), focus '

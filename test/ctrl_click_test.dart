@@ -119,6 +119,50 @@ void main() {
     });
   });
 
+  test('the dropped-file path, escaped as iTerm2 writes it, is one link on '
+      'any row of a wrapped line', () {
+    const path = r'/Users/triasbratayudhana/Downloads/message\ \(48\).txt';
+    for (final width in [80, 40, 30, 17]) {
+      final terminal = Terminal()..resize(width, 8);
+      terminal.write('\$ open $path now');
+      final rows = (('\$ open $path now').length / width).ceil();
+      for (var row = 0; row < rows; row++) {
+        for (var x = 0; x < width; x++) {
+          final at = row * width + x;
+          if (at < 7 || at >= 7 + path.length) continue;
+          expect(
+            linkAt(terminal.buffer, CellOffset(x, row))?.target,
+            '/Users/triasbratayudhana/Downloads/message (48).txt',
+            reason: 'width $width cell $x,$row',
+          );
+        }
+      }
+    }
+  });
+
+  test('a path printed with bare spaces: the link is its first word and the '
+      'longer names come back longest first', () {
+    final terminal = Terminal()..resize(80, 4);
+    terminal.write(
+      '> /Users/x/Downloads/message (48).txt, then /etc/hosts\r\n'
+      'ls /etc/hosts\r\n'
+      '/tmp/a.txt:3 x',
+    );
+    final first = CellOffset(10, 0);
+    expect(
+      linkAt(terminal.buffer, first)?.target,
+      '/Users/x/Downloads/message',
+    );
+    expect(pathExtensions(terminal.buffer, first), [
+      '/Users/x/Downloads/message (48).txt, then',
+      '/Users/x/Downloads/message (48).txt',
+    ]);
+    // Another path on the line ends the extending; a line number, a path
+    // already at line end and a path with no more words have none.
+    expect(pathExtensions(terminal.buffer, const CellOffset(5, 1)), isEmpty);
+    expect(pathExtensions(terminal.buffer, const CellOffset(3, 2)), isEmpty);
+  });
+
   test('a path the terminal wrapped is found whole, from either row', () {
     final terminal = Terminal()..resize(20, 5);
     // "open lib/src/ui/term" | "inal_page.dart now"

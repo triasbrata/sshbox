@@ -559,12 +559,24 @@ jobs:
       # window-buttons test starts to maximize a window under Xvfb, with
       # x11-utils' xwininfo to find where the window is, and ffmpeg, which
       # grabs the display as evidence for a person to look at.
+      # --no-install-recommends, on all four Linux jobs: a download of
+      # pocketsphinx-en-us (27 MB, ffmpeg's recommend) from the Azure mirror
+      # hung and timed the step out twice in a row (runs 46977870131,
+      # 46977875273). Compared by simulation on ubuntu-22.04, the packages left
+      # out are exactly these 15, none used by a job or a script here:
+      # gnome-keyring-pkcs11, libpam-gnome-keyring, i965-va-driver,
+      # intel-media-va-driver, mesa-va-drivers, mesa-vdpau-drivers,
+      # va-driver-all, vdpau-driver-all, libigdgmm12, libaacs0, libbdplus0,
+      # libdecor-0-plugin-1-cairo, obconf, scrot, pocketsphinx-en-us. The
+      # runner image already carries the rest of what a recommend would bring
+      # (xauth, x11-xkb-utils, fonts-dejavu-core, adwaita-icon-theme,
+      # gsettings-desktop-schemas, shared-mime-info).
       - name: Install the Linux build and Xvfb
         timeout-minutes: 10
         uses: ./.github/actions/apt-install
         with:
           args: >-
-            -yq clang cmake ninja-build pkg-config libgtk-3-dev
+            -yq --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev
             liblzma-dev libstdc++-12-dev libsecret-1-dev xvfb dbus-x11 gnome-keyring
             tmux xclip dunst xdotool python3-gi gir1.2-gtk-3.0 openbox x11-utils ffmpeg
             libsecret-tools
@@ -670,7 +682,7 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           args: >-
-            -yq clang cmake ninja-build pkg-config libgtk-3-dev
+            -yq --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev
             liblzma-dev libstdc++-12-dev libsecret-1-dev xvfb dbus-x11 gnome-keyring
             tmux xclip dunst xdotool openbox x11-utils
 
@@ -708,7 +720,7 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           args: >-
-            -yq clang cmake ninja-build pkg-config libgtk-3-dev
+            -yq --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev
             liblzma-dev libstdc++-12-dev libsecret-1-dev xvfb dbus-x11 gnome-keyring
             tmux xclip dunst xdotool openbox x11-utils
 
@@ -743,7 +755,7 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           args: >-
-            -yq clang cmake ninja-build pkg-config libgtk-3-dev
+            -yq --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev
             liblzma-dev libstdc++-12-dev libsecret-1-dev xvfb dbus-x11 gnome-keyring
             tmux xclip dunst xdotool openbox x11-utils
 
@@ -828,7 +840,7 @@ jobs:
 
       - name: Drive the path links
         timeout-minutes: 25
-        run: tools/e2e_desktop.sh linux --plain-name 'a path with escaped or quoted spaces'
+        run: tools/e2e_desktop.sh linux --name 'a path (with escaped|printed with bare)'
 
   # Linux, Move to window… (#411): two windows under openbox, the live shell
   # handed over, saved, and moved to a new window. Report-only.
