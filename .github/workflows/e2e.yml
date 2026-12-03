@@ -48,7 +48,7 @@ on:
       only:
         description: Run every job, or one of them alone
         type: choice
-        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape]
+        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape, macos-drop]
         default: all
       plain_name:
         description: Linux desktop only, a hand run - run just the smoke tests whose name contains this
@@ -923,6 +923,32 @@ jobs:
 
   # macOS, #419: the scroll after a right-click menu and Escape, with what is
   # under the pointer printed. Report-only; dispatch only=macos-escape.
+  # macOS: a file dragged from a Finder-like source (#377, #102), a job of its
+  # own, so what the drag does to a runner takes no other log with it.
+  desktop-macos-drop:
+    if: ${{ inputs.only == 'macos-drop' }}
+    runs-on: macos-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: A file dragged from a Finder-like source
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        run: |
+          feed=http://127.0.0.1:47719
+          tools/e2e_desktop.sh macos \
+            --name 'a file or folder dropped on a Local shell' \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
+
   desktop-macos-escape:
     if: ${{ inputs.only == 'macos-escape' }}
     runs-on: macos-latest
@@ -1252,17 +1278,6 @@ jobs:
           feed=http://127.0.0.1:47719
           tools/e2e_desktop.sh macos \
             --name '(the scrollback moves and nothing else does|a trackpad scroll still works|a Markdown file with thirty)' \
-            --dart-define=JEANSH_UPDATE_HOST=$feed \
-            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
-            --dart-define=JEANSH_VERSION=1.0.0+1
-
-      - name: A file dragged from a Finder-like source
-        if: ${{ !cancelled() }}
-        timeout-minutes: 15
-        run: |
-          feed=http://127.0.0.1:47719
-          tools/e2e_desktop.sh macos \
-            --name 'a file or folder dropped on a Local shell' \
             --dart-define=JEANSH_UPDATE_HOST=$feed \
             --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
             --dart-define=JEANSH_VERSION=1.0.0+1
