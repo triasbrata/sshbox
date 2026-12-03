@@ -2580,13 +2580,27 @@ touch '${done.path}'
             rowWhere((l) => l.contains('; rm -rf victim')) >= 0,
         'the list and ls to be drawn',
       );
-      final render = tester
-          .state<TerminalViewState>(find.byType(TerminalView))
-          .renderTerminal;
-      Offset cell(int col, int row) => render.localToGlobal(
-        render.getOffset(CellOffset(col, row)) +
-            Offset(render.cellSize.width / 2, render.lineHeight / 2),
-      );
+      Offset cell(int col, int row) {
+        final render = tester
+            .state<TerminalViewState>(find.byType(TerminalView))
+            .renderTerminal;
+        return render.localToGlobal(
+          render.getOffset(CellOffset(col, row)) +
+              Offset(render.cellSize.width / 2, render.lineHeight / 2),
+        );
+      }
+
+      // A file tab covers the shell when it opens: back to the shell's own.
+      Future<void> backToShell() async {
+        await tester.tap(find.text('Local shell').first);
+        await tester.pump(const Duration(milliseconds: 500));
+        await _until(
+          tester,
+          () => find.byType(TerminalView).hitTestable().evaluate().isNotEmpty,
+          'the shell tab to show again',
+        );
+      }
+
       int tabs() => find.byType(FileEditorPage).evaluate().length;
       Future<void> ctrlClick(Offset at) async {
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
@@ -2658,6 +2672,7 @@ touch '${done.path}'
         () => tabs() == 1,
         'Ctrl+click on the escaped path to open a file tab',
       );
+      await backToShell();
 
       // Positive 2: ls's quoted name, Ctrl+click.
       final quoted = rowWhere((l) => l.contains("'other file.txt'"));
@@ -2668,6 +2683,7 @@ touch '${done.path}'
         () => tabs() == 2,
         "Ctrl+click on ls's quoted name to open a file tab",
       );
+      await backToShell();
 
       // Positive 3: a selection of the escaped path, Open selection.
       final third = rowWhere(
