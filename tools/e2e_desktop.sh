@@ -654,6 +654,8 @@ case "$target" in
   windows | macos)
     # E2E_MW_ONLY=1: the several-windows phases alone, no smoke run.
     if [ -n "${E2E_WINDOW_ONLY:-}" ]; then
+      # No window of a run before is saved in the profile to come back.
+      [ "$target" != windows ] || rm -rf "$APPDATA/cloud.brata"
       window_phases "$target"
       exit $?
     fi

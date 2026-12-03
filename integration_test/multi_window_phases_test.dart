@@ -775,6 +775,10 @@ Future<void> _buttons(WidgetTester tester) async {
   debugPrint(
     'multi-window: B ${await _state(ids[1])}; A ${await _state(ids[0])}',
   );
+  // Its buttons moved with its edge as it grew: laid out before they are found.
+  await tester.pump(const Duration(seconds: 1));
+  await Future<void>.delayed(const Duration(milliseconds: 600));
+  await tester.pump(const Duration(milliseconds: 400));
 
   await _click(
     tester,
@@ -2443,7 +2447,8 @@ Future<void> _mvTwoWindows(WidgetTester tester) async {
 
   // B: the shell, live, and in front.
   await _mvTabsAre(tester, b, 1, 'B to hold the moved tab');
-  expect(_mvTabs(b).single, contains('Local shell'));
+  // A Windows shell names its own tab (PowerShell's path), not the host.
+  if (!Platform.isWindows) expect(_mvTabs(b).single, contains('Local shell'));
   await _mvAssertLive(tester, b);
   await _mvFront(ids[1]);
   expect(
