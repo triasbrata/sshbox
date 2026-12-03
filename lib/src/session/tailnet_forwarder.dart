@@ -44,7 +44,8 @@ class TailnetForwarder {
 
   /// Whether another session on the same host already forwards a port, so two
   /// tabs on one box do not put the same server on the tailnet twice.
-  final bool Function(int port)? forwardedElsewhere;
+  /// Settable: a session moved to another window is asked by that window.
+  bool Function(int port)? forwardedElsewhere;
 
   final _forwards = <int, PortForward>{};
 

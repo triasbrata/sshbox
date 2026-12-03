@@ -160,6 +160,22 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     return done.future.whenComplete(limit.cancel);
   }
 
+  /// The windows other than [from], each named by the tab it is showing,
+  /// numbered where two share a name.
+  List<MoveTarget> _moveTargets(AppWindow from) {
+    final others = [
+      for (final window in _windowSet.windows)
+        if (!identical(window, from)) window,
+    ];
+    final names = windowNames([
+      for (final window in others) activeTabName(window.sessions),
+    ]);
+    return [
+      for (final (i, window) in others.indexed)
+        (window: window, name: names[i]),
+    ];
+  }
+
   /// Closing a window that is not the last: asked when a tab of it holds a
   /// live session, whose shell would end with it.
   Future<bool> _mayCloseWindow(AppWindow window) async {
@@ -997,6 +1013,18 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                     secrets: _secrets,
                     sessions: window.sessions,
                     onCloseWindow: () => _windowSet.closeWindow(window),
+                    groups: window.groups,
+                    // Only where the runner can open a second window.
+                    onMove: _windowSet.multi
+                        ? (move, to) async {
+                            await _windowSet.moveTabs(
+                              window,
+                              move,
+                              to: to?.window,
+                            );
+                          }
+                        : null,
+                    moveTargets: () => _moveTargets(window),
                     onOpenHost: (hostId) => openHost(
                       hostId,
                       newSession: true,

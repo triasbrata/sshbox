@@ -125,6 +125,7 @@ List<TuiMenuEntry<VoidCallback>> paneMenuEntries(
     item('Split pane horizontally', tab?.splitStacked),
     item('Move into a group…', tab?.groupWith),
     item('Take out of group', tab?.takeOutOfGroup),
+    item(tab?.moveLabel ?? 'Move to window…', tab?.moveToWindow),
     item('Swap with the next pane', tab?.swap),
     item('Move pane left', tab?.move[PaneDirection.left]),
     item('Move pane right', tab?.move[PaneDirection.right]),

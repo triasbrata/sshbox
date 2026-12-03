@@ -15,6 +15,7 @@ import 'package:sshbox/src/telemetry/app_log.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/settings_page.dart' show askBeforeClosing;
+import 'package:sshbox/src/ui/tabs_shell.dart' show TabStrip;
 import 'package:sshbox/src/ui/web_page.dart';
 import 'package:sshbox/src/windows/windows.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
@@ -57,8 +58,10 @@ class _Runner implements WindowBackend {
   @override
   Future<void> close(int id) async => closed.add(id);
 
+  final activated = <int>[];
+
   @override
-  Future<void> activate(int id) async {}
+  Future<void> activate(int id) async => activated.add(id);
 
   @override
   Future<void> place(int id, WindowFrame frame) async {}
@@ -290,6 +293,44 @@ void main() {
       await tester.tap(find.bySemanticsLabel('Close window'));
       await _settle(tester);
       expect(runner.closed, [1]);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets(
+    'a tab moves to a new window from its menu, its shell kept, and the '
+    'window it left stays on its host list',
+    (tester) async {
+      final shell = _Shell();
+      final runner = await _start(tester, shell);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(HostsPage),
+          matching: find.text('Local shell'),
+        ),
+      );
+      await _settle(tester);
+      // The toast the shell's start leaves is over the menu's place.
+      await tester.pump(const Duration(seconds: 10));
+      final connections = shell.connected.length;
+      final tab = find.descendant(
+        of: find.byType(TabStrip),
+        matching: find.text('Local shell'),
+      );
+      await tester.longPress(tab);
+      await _settle(tester);
+      await tester.tap(
+        find.widgetWithText(PopupMenuItem<VoidCallback>, 'Move to new window'),
+      );
+      await _settle(tester);
+      // A window was opened for it and brought to the front, and the shell
+      // was not connected again.
+      expect(runner.opened, hasLength(1));
+      expect(runner.activated, [1]);
+      expect(shell.connected, hasLength(connections));
+      // The first window is on its host list, with no tab left.
+      expect(tab, findsNothing);
+      expect(runner.closed, isEmpty);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
   );
