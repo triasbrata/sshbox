@@ -84,6 +84,8 @@ class TabsShell extends StatefulWidget {
     this.onDuplicate,
     this.onOpenLocal,
     this.onOpenWsl,
+    this.onResumeLocal,
+    this.onResumeWsl,
     this.openDatabase,
     this.onCloseWindow,
     this.groups,
@@ -111,6 +113,11 @@ class TabsShell extends StatefulWidget {
   /// Opens a shell in a WSL distro, on the Windows build alone: see
   /// `wslDistros`. Null elsewhere.
   final Future<void> Function(String distro)? onOpenWsl;
+
+  /// Resume session… on this machine's shell and on a WSL distro's: see
+  /// [HostsPage.onResumeLocal].
+  final Future<void> Function()? onResumeLocal;
+  final Future<void> Function(String distro)? onResumeWsl;
 
   /// What a database's tab connects with: [DbSession.open], unless a test
   /// brings a stand-in.
@@ -1005,6 +1012,8 @@ class _TabsShellState extends State<TabsShell> {
               onOpenHost: widget.onOpenHost,
               onOpenLocal: widget.onOpenLocal,
               onOpenWsl: widget.onOpenWsl,
+              onResumeLocal: widget.onResumeLocal,
+              onResumeWsl: widget.onResumeWsl,
             ),
             for (final slot in slots)
               slot is TabGroup

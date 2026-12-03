@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:ui' show Color;
 
 import 'package:xterm2/xterm.dart';
@@ -40,12 +41,189 @@ const _closing = '"\'`)]}>.,;:!?';
 
 /// Every URL and path in [text], left to right.
 ///
-/// Words are split on whitespace, so a path with a space in it is not found:
-/// quoting does not help, a terminal shows the quotes and the words the same.
-List<LinkCandidate> findLinks(String text) => [
-  for (final word in _word.allMatches(text))
-    ?_candidate(word.group(0)!, word.start),
-];
+/// Words are split on whitespace, except for a path written the way a shell
+/// protects its spaces: `~/my\ file\(1\).txt`, `'~/my file.txt'`, `"./a b"`
+/// and `ls`'s `$'caf\303\251 b'`. Those are found whole first, and [target] is
+/// the real file name, unescaped. `foo\ bar` with no path in front of it
+/// stays two words.
+List<LinkCandidate> findLinks(String text) {
+  // A `$'…'` that decodes to nothing openable (a newline, bad UTF-8) is
+  // blanked too, so its words are not taken for a path.
+  final skipped = <(int, int)>[];
+  final quoted = _quotedPaths(text, skipped);
+  var rest = text;
+  for (final (start, end) in [
+    for (final link in quoted) (link.start, link.end),
+    ...skipped,
+  ]) {
+    rest = rest.replaceRange(start, end, ' ' * (end - start));
+  }
+  return [
+    ...quoted,
+    for (final word in _word.allMatches(rest))
+      ?_candidate(word.group(0)!, word.start),
+  ]..sort((a, b) => a.start.compareTo(b.start));
+}
+
+final _pathPrefix = RegExp(r'(?:/|~/|\./|\.\./)');
+final _quotedName = RegExp(r'^[\w.() &\[\]+,@-]+\.[A-Za-z0-9]{1,8}$');
+final _backslashed = RegExp(r'\\(.)');
+const _boundary = '([{<="\',;';
+
+bool _hasControl(String s) =>
+    s.runes.any((c) => c < 0x20 || c == 0x7f || (c >= 0x80 && c < 0xa0));
+
+/// Paths written with quotes or backslash escapes, which can hold a space or
+/// something else a plain word cannot.
+List<LinkCandidate> _quotedPaths(String text, List<(int, int)> skipped) {
+  final found = <LinkCandidate>[];
+  bool boundary(int at) =>
+      at == 0 ||
+      text[at - 1].trim().isEmpty ||
+      _boundary.contains(text[at - 1]);
+  var i = 0;
+  while (i < text.length) {
+    if (!boundary(i)) {
+      i++;
+      continue;
+    }
+    final c = text[i];
+    final ansi = c == r'$' && i + 1 < text.length && text[i + 1] == "'";
+    if (c == "'" || c == '"' || ansi) {
+      final open = ansi ? i + 2 : i + 1;
+      final quote = ansi ? "'" : c;
+      final escapes = quote != "'" || ansi;
+      var j = open;
+      while (j < text.length && text[j] != quote) {
+        j += escapes && text[j] == r'\' ? 2 : 1;
+      }
+      if (j >= text.length) {
+        i++;
+        continue;
+      }
+      final raw = text.substring(open, j);
+      final name = ansi
+          ? _ansiC(raw)
+          : quote == '"'
+          ? raw.replaceAllMapped(RegExp(r'\\([\\"$`])'), (m) => m[1]!)
+          : raw;
+      final link = name == null ? null : _classifyQuoted(name, open, j);
+      if (link != null) found.add(link);
+      // A quoted string that is no path is not searched inside either.
+      if (ansi && link == null) skipped.add((i, j + 1));
+      i = j + 1;
+      continue;
+    }
+    if (_pathPrefix.matchAsPrefix(text, i) == null) {
+      i++;
+      continue;
+    }
+    // ~/my\ file\(1\).txt: every backslash protects the next character.
+    var j = i;
+    var escaped = false;
+    final isEscaped = <bool>[];
+    while (j < text.length) {
+      if (text[j] == r'\' && j + 1 < text.length) {
+        escaped = true;
+        isEscaped
+          ..add(false)
+          ..add(true);
+        j += 2;
+      } else if (text[j].trim().isEmpty) {
+        break;
+      } else {
+        isEscaped.add(false);
+        j++;
+      }
+    }
+    if (!escaped) {
+      i = j;
+      continue;
+    }
+    var end = j;
+    while (end > i &&
+        !isEscaped[end - i - 1] &&
+        _closing.contains(text[end - 1])) {
+      end--;
+    }
+    final slice = text.substring(i, end);
+    final suffix = _lineSuffix.firstMatch(slice);
+    final target = (suffix?.group(1) ?? slice).replaceAllMapped(
+      _backslashed,
+      (m) => m[1]!,
+    );
+    if (!_hasControl(target) &&
+        !target.contains('://') &&
+        target.contains(RegExp('[^/]'))) {
+      found.add((
+        kind: LinkKind.path,
+        target: target,
+        line: suffix == null ? null : int.parse(suffix.group(2)!),
+        start: i,
+        end: i + slice.length - (suffix?.group(4)?.length ?? 0),
+      ));
+    }
+    i = j;
+  }
+  return found;
+}
+
+LinkCandidate? _classifyQuoted(String name, int start, int end) {
+  if (name.isEmpty || _hasControl(name) || name.contains('://')) return null;
+  final LinkKind kind;
+  if (_pathPrefix.matchAsPrefix(name) != null) {
+    if (!name.contains(RegExp('[^/]'))) return null;
+    kind = LinkKind.path;
+  } else if (name.contains(RegExp(r'[^\w.-]')) && _quotedName.hasMatch(name)) {
+    kind = LinkKind.name;
+  } else {
+    return null;
+  }
+  return (kind: kind, target: name, line: null, start: start, end: end);
+}
+
+/// The text of a bash `$'…'` string, or null when it is not valid UTF-8.
+/// `ls` writes a name holding odd bytes this way, as `$'caf\303\251'`.
+String? _ansiC(String raw) {
+  const simple = {
+    'n': 10,
+    't': 9,
+    'r': 13,
+    'a': 7,
+    'b': 8,
+    'e': 27,
+    'f': 12,
+    'v': 11,
+  };
+  final bytes = <int>[];
+  var i = 0;
+  while (i < raw.length) {
+    if (raw[i] != r'\' || i + 1 >= raw.length) {
+      bytes.addAll(utf8.encode(raw[i]));
+      i++;
+      continue;
+    }
+    final after = raw.substring(i + 1);
+    final octal = RegExp(r'^[0-7]{1,3}').firstMatch(after);
+    final hex = RegExp(r'^x([0-9a-fA-F]{1,2})').firstMatch(after);
+    if (octal != null) {
+      bytes.add(int.parse(octal.group(0)!, radix: 8) & 0xff);
+      i += 1 + octal.group(0)!.length;
+    } else if (hex != null) {
+      bytes.add(int.parse(hex.group(1)!, radix: 16));
+      i += 1 + hex.group(0)!.length;
+    } else {
+      final n = raw[i + 1];
+      bytes.addAll(simple.containsKey(n) ? [simple[n]!] : utf8.encode(n));
+      i += 2;
+    }
+  }
+  try {
+    return utf8.decode(bytes);
+  } on FormatException {
+    return null;
+  }
+}
 
 LinkCandidate? _candidate(String word, int at) {
   final url = _url.firstMatch(word);

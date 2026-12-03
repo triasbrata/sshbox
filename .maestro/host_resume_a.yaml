@@ -1,0 +1,29 @@
+# #393: a host's ⋮ menu offers Resume session… (whatever the host's Use tmux
+# says), which lists the tmux sessions already running on the host, and one
+# picked is joined in a tab of its own. tools/e2e_android.sh's host_resume makes
+# the session first (e2e-mine) and asks tmux afterwards what it holds.
+appId: cloud.brata.terminal
+env:
+  HOST_LABEL: "WSL via"
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 15000
+- tapOn: "Show menu"
+- tapOn: "Resume session…"
+- tapOn:
+    text: "Trust"
+    optional: true
+- extendedWaitUntil:
+    visible: "Resume a tmux session"
+    timeout: 30000
+- assertVisible: "(?s).*e2e-mine.*"
+- takeScreenshot: host-resume-list
+- tapOn: "(?s).*e2e-mine.*"
+- extendedWaitUntil:
+    visible: "Upload a file to /tmp"
+    timeout: 30000
+- takeScreenshot: host-resume-attached

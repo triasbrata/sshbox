@@ -983,7 +983,10 @@ Future<void> _windowManagerReady(WidgetTester tester) async {
     if (DateTime.now().isAfter(end)) {
       fail('the window manager did not settle: $last');
     }
-    final wm = await Process.run('xprop', ['-root', '_NET_SUPPORTING_WM_CHECK']);
+    final wm = await Process.run('xprop', [
+      '-root',
+      '_NET_SUPPORTING_WM_CHECK',
+    ]);
     final up = wm.exitCode == 0 && '${wm.stdout}'.contains('window id');
     final rect = up ? await _windowRect() : null;
     steady = rect != null && rect == last ? steady + 1 : 0;
@@ -2532,6 +2535,182 @@ touch '${done.path}'
         reason: 'the right-click menu copied the selection without its gaps',
       );
 
+      await _closeTabs(tester);
+    },
+  );
+
+  // #395: a path with escaped or quoted spaces is one link. Printed the way a
+  // shell writes one, `ini\ file\(20\).txt`, or the way ls quotes one,
+  // `'other file.txt'`, a Ctrl+click opens it in a file tab; a selection of one
+  // opens from the right-click menu; and what is not a path (`foo\ bar`, a
+  // selection with `; rm -rf victim` after it) opens nothing and runs nothing.
+  // Mouse and key events through the test binding, as the link test above.
+  _test(
+    'a path with escaped or quoted spaces opens as one link, and no more',
+    skip: Platform.isWindows ? _powershell : null,
+    (tester) async {
+      final dir = _scratch();
+      final d = dir.path;
+      File('$d/ini file(20).txt').writeAsStringSync('first\n');
+      File('$d/other file.txt').writeAsStringSync('second\n');
+      File('$d/third file.txt').writeAsStringSync('third\n');
+      final victim = Directory('$d/victim')..createSync();
+      File('${victim.path}/keep').writeAsStringSync('keep\n');
+      File('$d/list.txt').writeAsStringSync(
+        'see $d/ini\\ file\\(20\\).txt\n'
+        'see foo\\ bar\n'
+        'see $d/third\\ file.txt\n'
+        'see $d/third\\ file.txt; rm -rf victim\n',
+      );
+      await _launch(tester);
+      final view = await _localShell(tester);
+      _run(view, 'cd $d; cat list.txt; ls -d $d/*');
+      final lines = view.terminal.buffer.lines;
+      int rowWhere(bool Function(String) test) {
+        for (var i = 0; i < lines.length; i++) {
+          if (test(lines[i].getText())) return i;
+        }
+        return -1;
+      }
+
+      await _until(
+        tester,
+        () =>
+            rowWhere((l) => l.contains("other file.txt'")) >= 0 &&
+            rowWhere((l) => l.contains('; rm -rf victim')) >= 0,
+        'the list and ls to be drawn',
+      );
+      Offset cell(int col, int row) {
+        final render = tester
+            .state<TerminalViewState>(find.byType(TerminalView))
+            .renderTerminal;
+        return render.localToGlobal(
+          render.getOffset(CellOffset(col, row)) +
+              Offset(render.cellSize.width / 2, render.lineHeight / 2),
+        );
+      }
+
+      // A file tab covers the shell when it opens: back to the shell's own.
+      Future<void> backToShell() async {
+        await tester.tap(find.text('Local shell').first);
+        await tester.pump(const Duration(milliseconds: 500));
+        await _until(
+          tester,
+          () => find.byType(TerminalView).hitTestable().evaluate().isNotEmpty,
+          'the shell tab to show again',
+        );
+      }
+
+      // File tabs on the strip (a hidden page is not built, so the pages
+      // themselves cannot be counted): their chips read "host · file".
+      int tabs() => find
+          .byWidgetPredicate(
+            (w) =>
+                w is Tooltip &&
+                (w.message ?? '').startsWith('Close ') &&
+                (w.message ?? '').contains(' · '),
+          )
+          .evaluate()
+          .length;
+      Future<void> ctrlClick(Offset at) async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      // Drags from column [from] to [to] (inclusive) of [row], a cell at a time.
+      Future<void> select(int row, int from, int to) async {
+        final mouse = await tester.startGesture(
+          cell(from, row),
+          kind: PointerDeviceKind.mouse,
+        );
+        for (var col = from + 1; col <= to; col++) {
+          await mouse.moveTo(cell(col, row));
+          await tester.pump();
+        }
+        await mouse.up();
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      Future<void> menuAt(Offset at) async {
+        await tester.tapAt(
+          at,
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        await tester.pump();
+        await _until(
+          tester,
+          () => find.byType(TuiToastCard).evaluate().isEmpty,
+          'the toasts to go',
+        );
+      }
+
+      // Negatives first: nothing opens.
+      final foo = rowWhere((l) => l.startsWith('see foo'));
+      await ctrlClick(cell(7, foo));
+      await Future<void>.delayed(const Duration(seconds: 2));
+      await tester.pump();
+      expect(tabs(), 0, reason: 'Ctrl+click on foo\\ bar opened a file');
+
+      // A selection with a command behind the path: Open selection does
+      // nothing, and nothing runs.
+      final unsafe = rowWhere((l) => l.contains('; rm -rf victim'));
+      final unsafeEnd = lines[unsafe].getText().trimRight().length - 1;
+      await select(unsafe, 4, unsafeEnd);
+      await menuAt(cell(10, unsafe));
+      await _pick(tester, 'Open selection');
+      await Future<void>.delayed(const Duration(seconds: 2));
+      await tester.pump();
+      expect(tabs(), 0, reason: 'Open selection opened a path with a command');
+      expect(
+        File('${victim.path}/keep').existsSync(),
+        isTrue,
+        reason: 'the selection ran its rm -rf',
+      );
+      await tester.tapAt(cell(0, unsafe), kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Positive 1: an escaped path, Ctrl+click.
+      final ini = rowWhere((l) => l.contains('ini\\ file\\(20\\).txt'));
+      final iniCol = lines[ini].getText().indexOf('ini\\');
+      await ctrlClick(cell(iniCol + 2, ini));
+      await _until(
+        tester,
+        () => tabs() == 1,
+        'Ctrl+click on the escaped path to open a file tab',
+      );
+      await backToShell();
+
+      // Positive 2: ls's quoted name, Ctrl+click.
+      final quoted = rowWhere((l) => l.contains("other file.txt'"));
+      final quotedCol = lines[quoted].getText().indexOf('other file');
+      debugPrint('ls row $quoted col $quotedCol: ${lines[quoted].getText()}');
+      await ctrlClick(cell(quotedCol + 3, quoted));
+      await _until(
+        tester,
+        () => tabs() == 2,
+        "Ctrl+click on ls's quoted name to open a file tab",
+      );
+      await backToShell();
+
+      // Positive 3: a selection of the escaped path, Open selection.
+      final third = rowWhere(
+        (l) =>
+            l.trimRight().endsWith('third\\ file.txt') && l.startsWith('see'),
+      );
+      final thirdEnd = lines[third].getText().trimRight().length - 1;
+      await select(third, 4, thirdEnd);
+      await menuAt(cell(10, third));
+      await _pick(tester, 'Open selection');
+      await _until(
+        tester,
+        () => tabs() == 3,
+        'Open selection to open the third file in a tab',
+      );
+      expect(File('${victim.path}/keep').existsSync(), isTrue);
       await _closeTabs(tester);
     },
   );
