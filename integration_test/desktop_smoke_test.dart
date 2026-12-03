@@ -87,6 +87,9 @@ import 'package:sshbox/src/ui/text_size.dart';
 import 'package:re_editor/re_editor.dart' show CodeEditor;
 import 'package:xterm2/xterm.dart';
 
+import 'win_desk.dart' show winRect, winWindows;
+import 'win_ole_drag.dart';
+
 /// Where [_shot] writes, from `--dart-define=JEANSH_SHOTS=folder`; empty, as
 /// on CI, writes nothing.
 const _shots = String.fromEnvironment('JEANSH_SHOTS');
@@ -622,6 +625,21 @@ Future<void> _drag(
   Directory dir, {
   List<String> more = const [],
 }) async {
+  if (Platform.isWindows) {
+    // Explorer's drag: an OLE source, then the pointer onto the middle of the
+    // terminal showing, in screen pixels.
+    final r = winRect(winWindows().first).split(' ').map(int.parse).toList();
+    final ratio = tester.view.devicePixelRatio;
+    final at = tester.getCenter(find.byType(TerminalView).first);
+    await winOleDrag(
+      dir,
+      path,
+      (r[0] + at.dx * ratio).round(),
+      (r[1] + at.dy * ratio).round(),
+    );
+    await tester.pump(const Duration(milliseconds: 800));
+    return;
+  }
   final source = File('${dir.path}/drag_source.py')
     ..writeAsStringSync(_dragSource);
   final process = await Process.start('python3', [source.path, path, ...more]);
@@ -658,6 +676,60 @@ Future<void> _drag(
   } finally {
     process.kill();
   }
+}
+
+/// Why the Windows SSH tests skip: they want the job's own sshd, with its
+/// throwaway user, on this machine.
+final _winSshSkip = !Platform.isWindows
+    ? 'a Windows host: the job starts an OpenSSH server on this runner'
+    : Platform.environment['CI'] != 'true' ||
+          (Platform.environment['SSH_USER'] ?? '').isEmpty ||
+          (Platform.environment['SSH_PASSWORD'] ?? '').isEmpty
+    ? "needs the job's own sshd and its throwaway user"
+    : null;
+
+/// A tab on the job's own sshd, connected and showing a prompt.
+Future<TerminalView> _winSshTab(WidgetTester tester) async {
+  final user = Platform.environment['SSH_USER']!;
+  final password = Platform.environment['SSH_PASSWORD']!;
+  final secrets = KeystoreSecretStore();
+  final hosts = HostRepository(secrets);
+  const id = 'e2e-ssh-win';
+  await secrets
+      .write(SecretKeys.password(id), password)
+      .timeout(
+        const Duration(seconds: 30),
+        onTimeout: () => fail('the credential store never took the password'),
+      );
+  await hosts.upsert(
+    HostProfile(id: id, label: 'e2e sshd', host: '127.0.0.1', username: user),
+  );
+  addTearDown(() => hosts.delete(id));
+  await _launch(tester);
+  await _closeTabs(tester);
+  await tester.tap(_homeCard('e2e sshd'));
+  TerminalView? view() => find
+      .byType(TerminalView)
+      .evaluate()
+      .map((e) => e.widget as TerminalView)
+      .where((v) => v.focusNode?.hasFocus ?? false)
+      .firstOrNull;
+  // The first connection of a run asks to trust the host key; a later one
+  // finds it already trusted.
+  await _until(
+    tester,
+    () {
+      if (_label('Trust').evaluate().isNotEmpty) {
+        tester.tap(_label('Trust'));
+        return false;
+      }
+      final shown = view();
+      return shown != null && _text(shown).isNotEmpty;
+    },
+    'the SSH tab to connect and draw a prompt',
+    timeout: const Duration(seconds: 70),
+  );
+  return view()!;
 }
 
 /// Opens the Git panel from a Local shell and picks [repo] in it.
@@ -1341,7 +1413,17 @@ $r = New-Object W+RECT
 /// [png] on the machine's clipboard as a picture: xclip on Linux's X11,
 /// AppleScript's PNG class on macOS.
 Future<void> _putPicture(String png) async {
-  final put = Platform.isMacOS
+  final put = Platform.isWindows
+      ? await Process.run('powershell', [
+          '-STA',
+          '-NoProfile',
+          '-Command',
+          'Add-Type -AssemblyName System.Windows.Forms; '
+              'Add-Type -AssemblyName System.Drawing; '
+              '[System.Windows.Forms.Clipboard]::SetImage('
+              "[System.Drawing.Image]::FromFile('$png'))",
+        ])
+      : Platform.isMacOS
       ? await Process.run('osascript', [
           '-e', 'on run argv', //
           '-e', 'set the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)',
@@ -6599,6 +6681,205 @@ touch '${done.path}'
       expect(box(), contains('[Image #1]'));
       expect(box(), isNot(contains('e2e-drop.png')));
       debugPrint('STEP 2 PASS: a picture card, not a path: "${box()}"');
+      await _closeTabs(tester);
+    },
+  );
+
+  // #102, over SSH from Windows: a file dragged from Explorer onto an SSH tab
+  // is uploaded (it shows in Transfers) and its path typed at the prompt.
+  // The host is OpenSSH's server on the runner itself, its user throwaway.
+  _test(
+    'a file dropped on an SSH tab is uploaded, shows in Transfers, and its '
+    'path is typed',
+    skip: _winSshSkip,
+    (tester) async {
+      final view = await _winSshTab(tester);
+      final dir = _scratch();
+      final name = 'e2e-drop-$pid.txt';
+      final file = File('${dir.path}/$name')
+        ..writeAsStringSync('uploaded by the e2e');
+      final before = transfers.items.length;
+      await _drag(tester, file.path, dir);
+      await _until(
+        tester,
+        () =>
+            transfers.items.length > before &&
+            transfers.items.every((t) => t.state != TransferState.running),
+        'the upload to finish',
+        timeout: const Duration(seconds: 40),
+      );
+      final mine = transfers.items
+          .take(transfers.items.length - before)
+          .toList();
+      expect(mine, hasLength(1), reason: 'one transfer for the one file');
+      expect(mine.single.name, endsWith(name));
+      expect(mine.single.state, TransferState.done);
+      // The drop's name carried its folder on Windows, so anything between
+      // the clock prefix and the file's own name is allowed.
+      final typed = RegExp('/tmp/\\S*${RegExp.escape(name)}');
+      debugPrint('WINSSH the transfer is named ${mine.single.name}');
+      try {
+        await _until(
+          tester,
+          () => typed.hasMatch(_text(view).join()),
+          'the uploaded path typed at the prompt',
+          timeout: const Duration(seconds: 15),
+        );
+      } on TestFailure {
+        debugPrint('WINSSH the terminal reads: ${_text(view).join(" | ")}');
+        debugPrint(
+          'WINSSH C:/tmp holds: '
+          '${Directory("C:/tmp").listSync(recursive: true).map((e) => e.path).join(", ")}',
+        );
+        rethrow;
+      }
+      final remote = typed.firstMatch(_text(view).join())!.group(0)!;
+      final held = Directory('C:/tmp')
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((f) => f.path.endsWith(name))
+          .toList();
+      expect(held, hasLength(1), reason: 'the file at $remote');
+      expect(held.single.readAsStringSync(), 'uploaded by the e2e');
+      debugPrint('WINSSH PASS: dropped file uploaded to $remote');
+      await _closeTabs(tester);
+    },
+  );
+
+  // #102, over SSH from Windows: Ctrl+V of a picture in an SSH tab uploads it
+  // and types its path.
+  _test(
+    'a picture pasted into an SSH tab is uploaded and its path typed',
+    skip: _winSshSkip,
+    (tester) async {
+      final png = base64.decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAj'
+        'CB0C8AAAAASUVORK5CYII=',
+      );
+      final picture = File('${_scratch().path}/picture.png')
+        ..writeAsBytesSync(png);
+      await _putPicture(picture.path);
+      final view = await _winSshTab(tester);
+      final before = transfers.items.length;
+      await _paste(tester);
+      await _until(
+        tester,
+        () =>
+            transfers.items.length > before &&
+            transfers.items.every((t) => t.state != TransferState.running),
+        'the picture upload to finish',
+        timeout: const Duration(seconds: 40),
+      );
+      final mine = transfers.items
+          .take(transfers.items.length - before)
+          .toList();
+      expect(mine, hasLength(1));
+      expect(mine.single.state, TransferState.done);
+      final typed = RegExp(r'/tmp/\S*pasted-\d{8}-\d{6}\.png');
+      await _until(
+        tester,
+        () => typed.hasMatch(_text(view).join()),
+        'the picture path typed at the prompt',
+      );
+      final remote = typed.firstMatch(_text(view).join())!.group(0)!;
+      // The clipboard hands the picture over as a bitmap, which the app
+      // writes out as a PNG of its own: a PNG, not these very bytes.
+      final held = File('C:$remote').readAsBytesSync();
+      expect(held.take(8).toList(), png.take(8).toList());
+      debugPrint('WINSSH PASS: pasted picture uploaded to $remote');
+      await _closeTabs(tester);
+    },
+  );
+
+  // #102, over SSH from Windows: where the program asked for bracketed paste,
+  // as Claude Code does, the picture's path goes in as a paste, which Claude
+  // Code turns into [Image #N]. The stand-in is a PowerShell script on the
+  // host that asks for it and writes down every key it reads.
+  _test(
+    'a pasted picture\'s path is bracketed in an SSH tab when the program '
+    'asks for it',
+    skip: _winSshSkip,
+    (tester) async {
+      final png = base64.decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAj'
+        'CB0C8AAAAASUVORK5CYII=',
+      );
+      final dir = _scratch();
+      final picture = File('${dir.path}/picture.png')..writeAsBytesSync(png);
+      await _putPicture(picture.path);
+      final view = await _winSshTab(tester);
+      // Where the throwaway user can read and write, as C:/tmp is.
+      final shared = Directory('C:/tmp').createTempSync('rec-');
+      addTearDown(() => shared.deleteSync(recursive: true));
+      final ready = File('${shared.path}/ready');
+      final got = File('${shared.path}/got');
+      final stop = File('${shared.path}/stop');
+      final script = File('${shared.path}/record.ps1')
+        ..writeAsStringSync(
+          r'$e = [char]27; [Console]::Write("$e[?2004h")'
+          '\n'
+          "New-Item '${ready.path}' | Out-Null\n"
+          r"$got = ''"
+          '\n'
+          "while (-not (Test-Path '${stop.path}')) {\n"
+          '  if ([Console]::KeyAvailable) {\n'
+          r'    $k = [Console]::ReadKey($true)'
+          '\n'
+          r'    $got += $k.KeyChar'
+          '\n'
+          "    [IO.File]::WriteAllText('${got.path}', \$got)\n"
+          '  } else { Start-Sleep -Milliseconds 50 }\n'
+          '}\n'
+          r'[Console]::Write("$e[?2004l")'
+          '\n',
+        );
+      _run(
+        view,
+        'powershell -NoProfile -ExecutionPolicy Bypass -File "${script.path}"',
+      );
+      try {
+        await _until(
+          tester,
+          ready.existsSync,
+          'the stand-in to start reading',
+          timeout: const Duration(seconds: 40),
+        );
+      } on TestFailure {
+        debugPrint('WINSSH the terminal reads: ${_text(view).join(" | ")}');
+        rethrow;
+      }
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(view.terminal.bracketedPasteMode, isTrue);
+      // What the app sends the host, taken off the terminal itself: what the
+      // host's console then makes of it is not the app's.
+      final sent = StringBuffer();
+      final before = view.terminal.onOutput;
+      view.terminal.onOutput = (data) {
+        sent.write(data);
+        before?.call(data);
+      };
+      addTearDown(() => view.terminal.onOutput = before);
+      await _paste(tester);
+      final pasted = RegExp(
+        r'\x1b\[200~(/tmp/\S*pasted-\d{8}-\d{6}\.png) \x1b\[201~',
+      );
+      try {
+        await _until(
+          tester,
+          () => pasted.hasMatch(sent.toString()),
+          'the pasted picture\'s path, bracketed, sent to the host',
+          timeout: const Duration(seconds: 40),
+        );
+      } on TestFailure {
+        debugPrint('WINSSH the app sent ${jsonEncode(sent.toString())}');
+        rethrow;
+      }
+      stop.createSync();
+      String read() => got.existsSync() ? got.readAsStringSync() : '';
+      debugPrint(
+        'WINSSH PASS: the app sent ${jsonEncode(sent.toString())}; the '
+        "stand-in's console gave it ${jsonEncode(read())}",
+      );
       await _closeTabs(tester);
     },
   );

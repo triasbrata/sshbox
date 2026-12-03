@@ -48,7 +48,7 @@ on:
       only:
         description: Run every job, or one of them alone
         type: choice
-        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape, windows-block, windows-buttons]
+        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape, windows-block, windows-buttons, windows-ssh]
         default: all
       plain_name:
         description: Linux desktop only, a hand run - run just the smoke tests whose name contains this
@@ -1302,6 +1302,88 @@ jobs:
   # and hit tests, resizing from every edge, Alt and F10 in a terminal, a
   # tab moved to another window, a window saved bigger than the screen.
   # Report-only; dispatch only=windows-block.
+  # Windows over SSH (#102): a file dragged onto an SSH tab and a picture
+  # pasted into one, against OpenSSH's server on the runner, its user
+  # throwaway.
+  desktop-windows-ssh:
+    if: ${{ inputs.only == 'windows-ssh' }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: Start an sshd with a throwaway user
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $chars = [char[]]'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+          # Windows' password policy wants three classes: one of each first.
+          $password = 'Aa1' + (-join (1..21 | ForEach-Object { $chars | Get-Random }))
+          Write-Host "::add-mask::$password"
+          net user e2e $password /add /y
+          if ($LASTEXITCODE -ne 0) { throw 'the throwaway user was not made' }
+          $cap = Get-WindowsCapability -Online -Name 'OpenSSH.Server*'
+          Write-Host "OpenSSH.Server: $($cap.State)"
+          if ($cap.State -ne 'Installed') {
+            Add-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' | Out-Null
+          }
+          New-Item -ItemType Directory -Force C:\tmp | Out-Null
+          icacls C:\tmp /grant 'Everyone:(OI)(CI)F' | Out-Null
+          # The image's sshd_config limits logins to a group the user is not in.
+          $conf = "$env:ProgramData\ssh\sshd_config"
+          Write-Host (Select-String -Path $conf -Pattern '^\s*(Allow|Deny)(Groups|Users)' | Out-String)
+          (Get-Content $conf) | Where-Object { $_ -notmatch '^\s*(Allow|Deny)(Groups|Users)\b' } | Set-Content $conf -Encoding ascii
+          Add-Content $conf "`nPasswordAuthentication yes"
+          Restart-Service sshd -ErrorAction SilentlyContinue
+          Start-Service sshd
+          Set-Service -Name sshd -StartupType Manual
+          for ($i = 0; $i -lt 20; $i++) {
+            if ((Test-NetConnection 127.0.0.1 -Port 22 -WarningAction SilentlyContinue).TcpTestSucceeded) { break }
+            Start-Sleep 1
+          }
+          if (-not (Test-NetConnection 127.0.0.1 -Port 22 -WarningAction SilentlyContinue).TcpTestSucceeded) {
+            Get-Content "$env:ProgramData\ssh\logs\*" -ErrorAction SilentlyContinue | Select-Object -Last 40
+            throw 'sshd did not start'
+          }
+          Write-Host 'sshd answers on 127.0.0.1:22'
+          # A login that works, before the app tries one: ssh asks for the
+          # password through a script of its own, never a terminal.
+          $ask = Join-Path $env:RUNNER_TEMP 'askpass.cmd'
+          # No newline after the password, which an echo would end with CR LF.
+          Set-Content -Path $ask -Encoding ascii -Value "@powershell -NoProfile -NonInteractive -Command `"[Console]::Out.Write('$password')`""
+          $env:SSH_ASKPASS = $ask
+          $env:SSH_ASKPASS_REQUIRE = 'force'
+          $env:DISPLAY = 'x'
+          ssh -o PubkeyAuthentication=no -o StrictHostKeyChecking=no `
+            -o UserKnownHostsFile=NUL -o ConnectTimeout=15 `
+            e2e@127.0.0.1 'echo login-ok'
+          $login = $LASTEXITCODE
+          Remove-Item $ask
+          if ($login -ne 0) {
+            Get-WinEvent -LogName OpenSSH/Operational -MaxEvents 20 -ErrorAction SilentlyContinue | Format-List Message
+            Write-Host '::warning::the precheck login failed; the app is tried anyway'
+          }
+          "SSH_USER=e2e" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
+          "SSH_PASSWORD=$password" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
+
+      - name: A file dropped on an SSH tab, a picture pasted into one
+        shell: bash
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
+        run: |
+          feed=http://127.0.0.1:47719
+          tools/e2e_desktop.sh windows \
+            --name 'an SSH tab' \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
+
   desktop-windows-block:
     if: ${{ inputs.only == 'windows-block' }}
     runs-on: windows-latest
