@@ -354,7 +354,6 @@ class _MaximizeButtonState extends State<_MaximizeButton> {
   void initState() {
     super.initState();
     if (defaultTargetPlatform == TargetPlatform.windows) {
-      WidgetsBinding.instance.addPersistentFrameCallback(_afterFrame);
     }
   }
 
