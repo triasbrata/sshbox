@@ -36,6 +36,7 @@ import 'package:sshbox/src/ui/termul/tui_dialog.dart' show TuiDialog;
 import 'package:sshbox/src/ui/termul/tui_sheet.dart' show TuiSheetOption;
 import 'package:sshbox/src/ui/termul/tui_split.dart' show TuiTabGroupChip;
 import 'package:sshbox/src/ui/termul/tui_toast.dart' show TuiToastCard;
+import 'package:sshbox/src/ui/tab_order.dart' show TabPosition, tabPosition;
 import 'package:sshbox/src/ui/text_size.dart' show uiTextSize;
 
 const _phase = String.fromEnvironment('JEANSH_E2E_MWINDOW');
@@ -188,6 +189,10 @@ Future<String> _xdoWindows(List<String> a) async {
     case 'key':
       _trace('key ${a[1]}, foreground ${winForeground()}');
       winKey(a[1]);
+    case 'windowmap':
+      winRestore(a[1]);
+    case 'windowactivate':
+      winFocus(a[1]);
     case 'windowmove':
       winPlace(a[1], x: int.parse(a[2]), y: int.parse(a[3]));
     case 'windowsize':
@@ -269,6 +274,7 @@ Future<String> _rect(String id) async {
 }
 
 Future<String> _state(String id) async {
+  if (Platform.isWindows) return winState(id);
   final info = await Process.run('xwininfo', ['-id', id]);
   final map = RegExp(r'Map State:\s+(\w+)').firstMatch('${info.stdout}');
   final prop = await Process.run('xprop', ['-id', id, '_NET_WM_STATE']);
@@ -633,6 +639,14 @@ Future<void> _runPhase(WidgetTester tester) async {
       await _mcCtrlW(tester);
     case 'mc4':
       await _mcAsks(tester);
+    case 'wbuttons':
+      await _wButtons(tester, side: false);
+    case 'wbuttons_side':
+      await _wButtons(tester, side: true);
+    case 'whit':
+      await _wHit(tester);
+    case 'walt':
+      await _wAlt(tester);
     case 'mv1':
       await _mvTwoWindows(tester);
     case 'mvr':
@@ -2240,8 +2254,13 @@ Future<void> _mvPickWindow(WidgetTester tester, String xid, int view) async {
 
 File _mvPid() => _note('mvpid');
 
-String get _mvCommand =>
-    'stty -echo; ${_pidCommand(_mvPid())}; seq 1 200; echo MARK-MV; cat -v';
+String get _mvCommand => Platform.isWindows
+    // PowerShell, the Windows Local shell: its pid, 200 lines, the marker and
+    // then a loop that answers every line typed.
+    ? '${_pidCommand(_mvPid())}; 1..200 | ForEach-Object { \$_ }; '
+          '"MARK-MV"; while (\$true) { \$l = [Console]::ReadLine(); '
+          'if (\$null -eq \$l) { break }; "echo:" + \$l }'
+    : 'stty -echo; ${_pidCommand(_mvPid())}; seq 1 200; echo MARK-MV; cat -v';
 
 TerminalView? _mvTerm(int view) {
   final terms = [
@@ -2291,6 +2310,15 @@ Future<(int, bool)> _mvCat() async {
 
 Future<void> _mvAlive(WidgetTester tester, int view, String why) async {
   final shell = int.parse(_mvPid().readAsStringSync().trim());
+  if (Platform.isWindows) {
+    final found = Process.runSync('powershell', [
+      '-NoProfile',
+      '-Command',
+      '(Get-Process -Id $shell -ErrorAction SilentlyContinue).Id',
+    ]);
+    expect('${found.stdout}'.trim(), '$shell', reason: '$why: shell gone');
+    return;
+  }
   final alive = Process.runSync('kill', ['-0', '$shell']).exitCode == 0;
   expect(alive, isTrue, reason: '$why: the shell $shell is gone');
   final (count, child) = await _mvCat();
@@ -2299,9 +2327,11 @@ Future<void> _mvAlive(WidgetTester tester, int view, String why) async {
 }
 
 Future<void> _mvFront(String xid) async {
-  if (!Platform.isLinux) return;
+  if (!Platform.isLinux && !Platform.isWindows) return;
   await Future<void>.delayed(const Duration(milliseconds: 500));
-  final active = await _xdo(['getactivewindow']);
+  final active = Platform.isWindows
+      ? winForeground()
+      : await _xdo(['getactivewindow']);
   _trace('mv: front window $active, wanted $xid');
   expect(active, xid, reason: 'the window the tab went to is not in front');
 }
@@ -2328,7 +2358,13 @@ Future<void> _mvAssertLive(WidgetTester tester, int view) async {
   term.terminal.keyInput(TerminalKey.enter);
   await _until(
     tester,
-    () => _mvLines(term).where((l) => l == 'typed-after-move').isNotEmpty,
+    () => _mvLines(term)
+        .where(
+          (l) => Platform.isWindows
+              ? l.contains('echo:typed-after-move')
+              : l == 'typed-after-move',
+        )
+        .isNotEmpty,
     'a line typed after the move to reach the shell',
   );
 }
@@ -2480,7 +2516,7 @@ Future<void> _mvGroup(WidgetTester tester) async {
   final b = _views().firstWhere((v) => v != a);
   // A group's menu is longer, with pane items: A is made tall enough to hold
   // it, so the item is on the window.
-  await _xdo(['windowsize', xa, _aW, '860']);
+  await _xdo(['windowsize', xa, _aW, Platform.isWindows ? '730' : '860']);
   await tester.pump(const Duration(seconds: 1));
   await Future<void>.delayed(const Duration(milliseconds: 500));
   await tester.pump(const Duration(milliseconds: 500));
@@ -2500,4 +2536,211 @@ Future<void> _mvGroup(WidgetTester tester) async {
     reason: 'A still has a group',
   );
   _trace('mv3: both tabs moved to B and are still one group');
+}
+
+// ---- Windows block (#401 2.3, #377 1.7, #120, #101): the window buttons in
+// the strip, their hover and hit tests, resizing from every edge, and Alt and
+// F10 in a terminal.
+
+/// A window's two: B's Maximize, Minimize, restore and Close act on B alone,
+/// with the tabs along the top or, with [side], down the left.
+Future<void> _wButtons(WidgetTester tester, {required bool side}) async {
+  await _launch(tester);
+  if (side) {
+    await tabPosition.choose(TabPosition.left);
+    await tester.pump(const Duration(seconds: 1));
+  }
+  final ids = await _windowsAre(tester, 1);
+  await _newWindow(tester, ids[0], 2);
+  _trace('wbuttons: tabs ${tabPosition.value.name}, two windows');
+  await _buttons(tester);
+}
+
+Future<Offset> _wCenter(Element e, int view) async {
+  final box = e.renderObject! as RenderBox;
+  final ratio = PlatformDispatcher.instance.view(id: view)!.devicePixelRatio;
+  final at = box.localToGlobal(box.size.center(Offset.zero));
+  return at * ratio;
+}
+
+/// Hover colours, the answers to WM_NCHITTEST at the maximize button and at
+/// every edge and corner, and a real drag of each edge.
+Future<void> _wHit(WidgetTester tester) async {
+  await _launch(tester);
+  final ids = await _windowsAre(tester, 1);
+  final id = ids[0];
+  final view = _views().single;
+  await _xdo(['windowmove', id, '100', '100']);
+  await _xdo(['windowsize', id, '600', '450']);
+  await tester.pump(const Duration(seconds: 1));
+  await Future<void>.delayed(const Duration(milliseconds: 500));
+  await tester.pump(const Duration(milliseconds: 500));
+  await _xdo(['windowfocus', id]);
+
+  // Close turns red under the pointer, and goes back.
+  final red = find.byWidgetPredicate(
+    (w) => w is Container && w.color == const Color(0xFFE81123),
+  );
+  expect(_in(red, view), isEmpty, reason: 'red before any hover');
+  final close = await _first(tester, _close, view, 'Close');
+  final c = await _wCenter(close, view);
+  await winHover(id, c.dx.round(), c.dy.round());
+  await tester.pump(const Duration(milliseconds: 300));
+  expect(_in(red, view), isNotEmpty, reason: 'Close did not turn red');
+  await winHover(id, 300, 300);
+  await tester.pump(const Duration(milliseconds: 300));
+  expect(_in(red, view), isEmpty, reason: 'Close stayed red');
+  _trace('whit: Close turns red under the pointer and back');
+
+  // Maximize: the runner answers its spot as HTMAXBUTTON, which a window with
+  // snap layouts needs, and its hover comes from the runner.
+  final max = await _first(tester, _semantic('Maximize'), view, 'Maximize');
+  final m = await _wCenter(max, view);
+  final origin = winRect(id).split(' ').map(int.parse).toList();
+  // The client area's own origin in the screen, for hit tests in screen pixels.
+  final probe = await _winClientOrigin(id);
+  final mx = probe.$1 + m.dx.round(), my = probe.$2 + m.dy.round();
+  final hit = winHitTest(id, mx, my);
+  _trace('whit: WM_NCHITTEST at the maximize button says $hit');
+  expect(hit, 9, reason: 'the maximize button is not HTMAXBUTTON ($hit)');
+  Color? maxColor() {
+    final boxes = find.descendant(
+      of: _semantic('Maximize'),
+      matching: find.byType(Container),
+    );
+    final here = _in(boxes, view);
+    if (here.isEmpty) return null;
+    return (here.first.widget as Container).color;
+  }
+
+  final before = maxColor();
+  await winHover(id, m.dx.round(), m.dy.round());
+  await tester.pump(const Duration(milliseconds: 300));
+  final after = maxColor();
+  _trace('whit: maximize colour $before then $after');
+  expect(after, isNot(before), reason: 'no hover on the maximize button');
+
+  // Every edge and corner answers as a sizing border.
+  final x = origin[0], y = origin[1], w = origin[2], h = origin[3];
+  final cases = <(String, int, int, int)>[
+    ('left', x + 1, y + h ~/ 2, 10),
+    ('right', x + w - 2, y + h ~/ 2, 11),
+    ('top', x + w ~/ 2, y + 1, 12),
+    ('top-left', x + 1, y + 1, 13),
+    ('top-right', x + w - 2, y + 1, 14),
+    ('bottom', x + w ~/ 2, y + h - 2, 15),
+    ('bottom-left', x + 1, y + h - 2, 16),
+    ('bottom-right', x + w - 2, y + h - 2, 17),
+  ];
+  final wrong = <String>[];
+  for (final (name, px, py, want) in cases) {
+    final got = winHitTest(id, px, py);
+    if (got != want) wrong.add('$name wanted $want, got $got');
+  }
+  _trace('whit: edge hit tests ${wrong.isEmpty ? 'all right' : wrong}');
+  expect(wrong, isEmpty, reason: 'edges: $wrong');
+
+  // And a real drag of each edge resizes from it.
+  Future<List<int>> rect() async =>
+      winRect(id).split(' ').map(int.parse).toList();
+  Future<void> drag(String name, int fx, int fy, int tx, int ty) async {
+    final was = await rect();
+    await winDrag(fx, fy, tx, ty);
+    await tester.pump(const Duration(milliseconds: 600));
+    final now = await rect();
+    _trace('whit: drag $name $was -> $now');
+    expect(now.toString(), isNot(was.toString()), reason: '$name: no resize');
+  }
+
+  var r = await rect();
+  await drag('top', r[0] + r[2] ~/ 2, r[1] + 1, r[0] + r[2] ~/ 2, r[1] - 39);
+  r = await rect();
+  expect(r[3], greaterThan(origin[3] + 20), reason: 'top did not grow it');
+  await drag('left', r[0] + 1, r[1] + r[3] ~/ 2, r[0] - 29, r[1] + r[3] ~/ 2);
+  r = await rect();
+  await drag(
+    'right',
+    r[0] + r[2] - 2,
+    r[1] + r[3] ~/ 2,
+    r[0] + r[2] + 28,
+    r[1] + r[3] ~/ 2,
+  );
+  r = await rect();
+  await drag(
+    'bottom',
+    r[0] + r[2] ~/ 2,
+    r[1] + r[3] - 2,
+    r[0] + r[2] ~/ 2,
+    r[1] + r[3] + 28,
+  );
+  _trace('whit: every edge resizes the window');
+}
+
+Future<(int, int)> _winClientOrigin(String id) async {
+  // The client area's top left in screen pixels, from the window's rect and a
+  // hit test that walks in from the corner until it is the client's.
+  final r = winRect(id).split(' ').map(int.parse).toList();
+  var x = r[0], y = r[1];
+  for (var i = 0; i < 12; i++) {
+    if (winHitTest(id, r[0] + i, r[1] + r[3] ~/ 2) == 1) {
+      x = r[0] + i;
+      break;
+    }
+  }
+  for (var i = 0; i < 12; i++) {
+    if (winHitTest(id, r[0] + r[2] ~/ 2, r[1] + i) == 1) {
+      y = r[1] + i;
+      break;
+    }
+  }
+  return (x, y);
+}
+
+/// Alt+F10 and Alt+F reach a program in the terminal: the window's menu key
+/// handling takes none of them.
+Future<void> _wAlt(WidgetTester tester) async {
+  await _launch(tester);
+  final ids = await _windowsAre(tester, 1);
+  final a = _views().single;
+  await _click(tester, ids[0], a, await _first(tester, _card, a, 'the card'));
+  await _until(tester, () => _mcTabs(a).length == 1, 'a shell tab');
+  TerminalView term() =>
+      _in(find.byType(TerminalView), a).first.widget as TerminalView;
+  await _until(
+    tester,
+    () => _in(find.byType(TerminalView), a).isNotEmpty && _drew(term()),
+    'the shell to draw its prompt',
+  );
+  List<String> lines() {
+    final all = term().terminal.buffer.lines;
+    return [for (var i = 0; i < all.length; i++) all[i].getText().trim()];
+  }
+
+  Future<void> press(String chord, String want) async {
+    term().terminal.textInput(
+      r'$k=[Console]::ReadKey($true); "GOT:"+$k.Key+":"+$k.Modifiers',
+    );
+    term().terminal.keyInput(TerminalKey.enter);
+    await tester.pump(const Duration(seconds: 2));
+    await _xdo(['windowfocus', ids[0]]);
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    await _xdo(['key', chord]);
+    try {
+      await _until(
+        tester,
+        () => lines().any((l) => l == want),
+        '$chord to reach the shell as $want',
+      );
+    } on TestFailure {
+      _trace(
+        'walt: $chord did not arrive as $want; the lines: '
+        '${lines().where((l) => l.isNotEmpty).toList().reversed.take(6).toList()}',
+      );
+      rethrow;
+    }
+    _trace('walt: $chord reached the shell as $want');
+  }
+
+  await press('alt+f10', 'GOT:F10:Alt');
+  await press('alt+f', 'GOT:F:Alt');
 }

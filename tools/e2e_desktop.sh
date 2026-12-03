@@ -70,7 +70,18 @@ window_phases() {
     defaults delete "$domain" "$frame" 2>/dev/null || true
     defaults delete "$domain" "$full" 2>/dev/null || true
   fi
-  for phase in move restore maximized offscreen; do
+  for phase in move restore maximized offscreen $E2E_EXTRA_WINDOW_PHASES; do
+    if [ "$phase" = oversize ]; then
+      # A window saved bigger than any screen must come back fitted to it (#155).
+      case "$target" in
+        linux) printf '%s\n' '0 0 8000 6000 0 0' \
+                 >"$XDG_DATA_HOME/cloud.brata.terminal/window.txt" ;;
+        windows) printf '%s\n' '0 0 8000 6000 0' \
+                   >"$data/cloud.brata/Jeansh/window.txt" ;;
+        macos) defaults write "$domain" "$frame" \
+                 '0 0 8000 6000 0 0 1440 900 ' ;;
+      esac
+    fi
     if [ "$phase" = offscreen ]; then
       case "$target" in
         linux) printf '%s\n' '-5000 -5000 760 520 0 0' \
@@ -250,11 +261,11 @@ mw_phases_windows() {
     # APPDATA says: a phase that is not the second half of one starts without
     # them.
     case "$phase" in
-      restore) ;;
+      restore | mvr) ;;
       *) rm -rf "$APPDATA/cloud.brata" ;;
     esac
     case "$phase" in
-      t[1-4] | last) home=$(mktemp -d) ;;
+      t[1-4] | last | mv2 | mv3 | wbuttons | wbuttons_side | whit | walt) home=$(mktemp -d) ;;
       *) home=$data ;;
     esac
     # The runner's own log of what it does to each window and how the process
@@ -642,6 +653,10 @@ case "$target" in
     ;;
   windows | macos)
     # E2E_MW_ONLY=1: the several-windows phases alone, no smoke run.
+    if [ -n "${E2E_WINDOW_ONLY:-}" ]; then
+      window_phases "$target"
+      exit $?
+    fi
     if [ -n "${E2E_MW_ONLY:-}" ] && [ "$target" = windows ]; then
       mw_phases_windows
       exit $?

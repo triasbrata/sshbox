@@ -70,6 +70,16 @@ final _moveWindow = _user32
       int Function(int, int, int, int, int, int)
     >('MoveWindow');
 
+final _isZoomed = _user32
+    .lookupFunction<Int32 Function(IntPtr), int Function(int)>('IsZoomed');
+final _isIconic = _user32
+    .lookupFunction<Int32 Function(IntPtr), int Function(int)>('IsIconic');
+final _sendMessage = _user32
+    .lookupFunction<
+      IntPtr Function(IntPtr, Uint32, IntPtr, IntPtr),
+      int Function(int, int, int, int)
+    >('SendMessageW');
+
 /// Jeansh's visible top-level windows, oldest handle first.
 List<String> winWindows() {
   final cls = 'FLUTTER_RUNNER_WIN32_WINDOW'.toNativeUtf16();
@@ -143,7 +153,64 @@ void winPlace(String id, {int? x, int? y, int? width, int? height}) {
   _moveWindow(h, x ?? r[0], y ?? r[1], width ?? r[2], height ?? r[3], 1);
 }
 
+/// What the window is, in the words xwininfo and xprop give on Linux:
+/// MAXIMIZED, IsUnMapped (minimized) or IsViewable.
+String winState(String id) {
+  final h = int.parse(id);
+  if (_isIconic(h) != 0) return 'IsUnMapped ICONIC';
+  if (_isZoomed(h) != 0) return 'IsViewable MAXIMIZED';
+  return 'IsViewable';
+}
+
+/// A minimized or maximized window put back (SW_RESTORE).
+void winRestore(String id) => _showWindow(int.parse(id), 9);
+
+/// What the window answers to WM_NCHITTEST at a screen point: HTCLIENT 1,
+/// HTCAPTION 2, HTMAXBUTTON 9, HTLEFT 10, HTRIGHT 11, HTTOP 12, HTTOPLEFT 13,
+/// HTTOPRIGHT 14, HTBOTTOM 15, HTBOTTOMLEFT 16, HTBOTTOMRIGHT 17. Sent from
+/// the app's own thread, so the window's own procedure answers.
+int winHitTest(String id, int x, int y) {
+  final lparam = ((y & 0xFFFF) << 16) | (x & 0xFFFF);
+  return _sendMessage(int.parse(id), 0x0084, 0, lparam);
+}
+
+/// The pointer moved to [x], [y] in the window's client area, as a hand
+/// moves it, and left there.
+Future<void> winHover(String id, int x, int y) async {
+  final h = int.parse(id);
+  final p = calloc<Int32>(2);
+  try {
+    _clientToScreen(h, p);
+    _setCursorPos(p[0] + x, p[1] + y);
+  } finally {
+    calloc.free(p);
+  }
+  _mouseEvent(0x0001, 0, 0, 0, 0);
+  await Future<void>.delayed(const Duration(milliseconds: 250));
+}
+
+/// A drag with the left button, from one screen point to another, in steps.
+Future<void> winDrag(int fromX, int fromY, int toX, int toY) async {
+  _setCursorPos(fromX, fromY);
+  _mouseEvent(0x0001, 0, 0, 0, 0);
+  await Future<void>.delayed(const Duration(milliseconds: 300));
+  _mouseEvent(0x02, 0, 0, 0, 0);
+  await Future<void>.delayed(const Duration(milliseconds: 200));
+  for (var i = 1; i <= 10; i++) {
+    _setCursorPos(
+      fromX + ((toX - fromX) * i / 10).round(),
+      fromY + ((toY - fromY) * i / 10).round(),
+    );
+    _mouseEvent(0x0001, 0, 0, 0, 0);
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+  }
+  await Future<void>.delayed(const Duration(milliseconds: 200));
+  _mouseEvent(0x04, 0, 0, 0, 0);
+}
+
 const _keys = {
+  'f10': 0x79,
+  'escape': 0x1B,
   'ctrl': 0x11,
   'shift': 0x10,
   'alt': 0x12,

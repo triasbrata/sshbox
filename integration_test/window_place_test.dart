@@ -12,6 +12,8 @@
 //              the rectangle it had before
 //   offscreen  the script has saved a rectangle off every screen: the window
 //              comes back whole on the screen there is
+//   oversize   the script has saved a rectangle bigger than any screen: the
+//              window comes back fitted to the screen there is (#155)
 //
 // Each run ends with the app killed by flutter test rather than closed, which
 // is how a restart into an update ends it too (exit()): what is kept has to
@@ -71,6 +73,7 @@ void main() {
           await _settle(tester);
           expect(await _rect(), _read(), reason: 'the size it had before');
         case 'offscreen':
+        case 'oversize':
           final rect = await _rect();
           expect(
             screen.intersect(rect),

@@ -48,7 +48,7 @@ on:
       only:
         description: Run every job, or one of them alone
         type: choice
-        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin]
+        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, windows-block, macos-block]
         default: all
       block:
         description: One Android block to run alone after seed_host, or empty for every flow
@@ -1106,6 +1106,59 @@ jobs:
         env:
           E2E_PANE_ONLY: "1"
         run: tools/e2e_desktop.sh macos
+
+  # Windows, the UAT steps no test reached (#401 2.3, #377 1.7, #120, #101,
+  # #155, #417 1.x): the window buttons along the top and down the side, hover
+  # and hit tests, resizing from every edge, Alt and F10 in a terminal, a
+  # tab moved to another window, a window saved bigger than the screen.
+  # Report-only; dispatch only=windows-block.
+  desktop-windows-block:
+    if: ${{ inputs.only == 'windows-block' }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Set the version
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          sed -i.orig "s/^version: .*/version: $VERSION/" pubspec.yaml && rm pubspec.yaml.orig
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: Drive the window buttons, hit tests, Alt, and Move to window
+        timeout-minutes: 40
+        env:
+          E2E_MW_ONLY: "1"
+          E2E_MW_PHASES: "wbuttons wbuttons_side whit walt mv1 mvr mv2 mv3"
+        run: |
+          feed=http://127.0.0.1:47719
+          tools/e2e_desktop.sh windows \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
+
+      - name: A window saved bigger than the screen
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          E2E_WINDOW_ONLY: "1"
+          E2E_EXTRA_WINDOW_PHASES: "oversize"
+        run: |
+          feed=http://127.0.0.1:47719
+          tools/e2e_desktop.sh windows \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
 
   # Windows: the Win32 embedder in the runner's own session, as on macOS.
   # Report-only, on every release. Its Local shell is PowerShell under
