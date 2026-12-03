@@ -112,7 +112,7 @@ Object? windowArguments(Object? arguments, int viewId) =>
 void _ask(String method, [Object? arguments, int viewId = 0]) {
   // What a window's own buttons ask, in the app log, for a button that seems
   // to do nothing.
-  if (method == 'close') appLog.add('win: close button of view $viewId');
+  if (method != 'maximizeButton') appLog.add('win: $method asked for view $viewId');
   unawaited(
     _window
         .invokeMethod<void>(method, windowArguments(arguments, viewId))
