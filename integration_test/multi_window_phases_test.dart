@@ -192,7 +192,9 @@ Future<String> _xdoWindows(List<String> a) async {
     case 'windowmap':
       winRestore(a[1]);
     case 'windowactivate':
-      winFocus(a[1]);
+      // A window put back (SW_RESTORE) is shown by it: the Alt-press trick of
+      // winFocus on one that was just minimized is left for the click's own.
+      break;
     case 'windowmove':
       winPlace(a[1], x: int.parse(a[2]), y: int.parse(a[3]));
     case 'windowsize':
