@@ -50,6 +50,10 @@ on:
         type: choice
         options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin]
         default: all
+      plain_name:
+        description: Linux desktop only, a hand run - run just the smoke tests whose name contains this
+        type: string
+        default: ''
       block:
         description: One Android block to run alone after seed_host, or empty for every flow
         type: string
@@ -575,6 +579,7 @@ jobs:
             -yq --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev
             liblzma-dev libstdc++-12-dev libsecret-1-dev xvfb dbus-x11 gnome-keyring
             tmux xclip dunst xdotool python3-gi gir1.2-gtk-3.0 openbox x11-utils ffmpeg
+            libsecret-tools
 
       # A host for the chat-drop test: this runner's own sshd on loopback,
       # a throwaway user and password made here and gone with the runner, as
@@ -600,9 +605,15 @@ jobs:
         env:
           E2E_SHOTS: ${{ runner.temp }}/shots
           JEANSH_E2E_SHARD: ${{ matrix.shard }}/2
+          # A hand run's plain_name narrows the smoke tests to those whose name
+          # contains it (flutter test --plain-name), in both shards; empty
+          # (always, for a release) runs them all.
+          PLAIN_NAME: ${{ inputs.plain_name }}
         run: |
           feed=http://127.0.0.1:47719
-          tools/e2e_desktop.sh linux \
+          narrow=()
+          [ -z "$PLAIN_NAME" ] || narrow=(--plain-name "$PLAIN_NAME")
+          tools/e2e_desktop.sh linux "${narrow[@]}" \
             --dart-define=JEANSH_UPDATE_HOST=$feed \
             --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
             --dart-define=JEANSH_VERSION=1.0.0+1
