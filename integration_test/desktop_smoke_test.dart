@@ -314,6 +314,16 @@ void _run(TerminalView view, String command) {
   view.terminal.keyInput(TerminalKey.enter);
 }
 
+/// A folder of the test's own under /tmp, with a short name: a Mac's temp
+/// folder is long enough to wrap a printed path across two rows.
+Directory _shortScratch() {
+  final dir = Directory('/tmp').createTempSync('je-');
+  addTearDown(() {
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+  });
+  return dir;
+}
+
 /// A folder of the test's own, gone after it. The Local shell runs on this
 /// machine, so a test reads what a program left there straight off the disk.
 Directory _scratch() {
@@ -1223,6 +1233,23 @@ for step in args[3].split(separator: ";") {
     }
     modifier(55, commandLeft, false)
   case "shiftup": modifier(56, shiftLeft, false)
+  case "escape":
+    for down in [true, false] {
+      let e = CGEvent(keyboardEventSource: keys, virtualKey: 53, keyDown: down)!
+      e.post(tap: .cghidEventTap)
+      usleep(150_000)
+    }
+  case "cmdequal", "cmdminus":
+    modifier(55, commandLeft, true)
+    for down in [true, false] {
+      let e = CGEvent(
+        keyboardEventSource: keys, virtualKey: p[0] == "cmdequal" ? 24 : 27, keyDown: down)!
+      e.flags = commandLeft
+      e.post(tap: .cghidEventTap)
+      usleep(150_000)
+    }
+    modifier(55, commandLeft, false)
+    usleep(300_000)
   case "clickstate": clickState = Int64(p[1])!
   case "sleep": usleep(useconds_t(Int(p[1])! * 1000))
   default: print("unknown step \(step)"); exit(1)
@@ -2711,6 +2738,146 @@ touch '${done.path}'
         'Open selection to open the third file in a tab',
       );
       expect(File('${victim.path}/keep').existsSync(), isTrue);
+      await _closeTabs(tester);
+    },
+  );
+
+  // #326 1.3, JEANSH-H on a Mac: after a session is duplicated, and after a
+  // tab before it closes (its page moves to another slot of the tab stack),
+  // a trackpad scroll still moves the scrollback of a tmux pane.
+  _test(
+    'a trackpad scroll still works after a session is duplicated and after a '
+    'tab before it closes',
+    skip: Platform.isMacOS ? null : "a Mac trackpad, through CoreGraphics",
+    (tester) async {
+      await _realPointer(() async {
+        await _launch(tester);
+        final first = await _localShell(tester, tmux: true);
+        _run(first, 'echo first-tab');
+        final close = find.byWidgetPredicate(
+          (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
+        );
+        final tabs = find.byWidgetPredicate(
+          (w) =>
+              w is Tooltip &&
+              ((w.message ?? '').startsWith('Close ') ||
+                  w.message == 'Reconnect'),
+        );
+        final before = tabs.evaluate().length;
+        final chip = find
+            .ancestor(of: close.first, matching: find.byType(InkWell))
+            .first;
+        await tester.tapAt(
+          tester.getCenter(chip),
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        await _pick(tester, 'Duplicate session');
+        await _until(
+          tester,
+          () => tabs.evaluate().length == before + 1,
+          'a duplicated shell',
+        );
+        await tester.pump(const Duration(seconds: 2));
+
+        Future<void> scrolls(String when) async {
+          // The shown one, the focused: a hidden tab's terminal is not built.
+          final view = find
+              .byType(TerminalView)
+              .evaluate()
+              .map((e) => e.widget as TerminalView)
+              .firstWhere((t) => t.focusNode?.hasFocus ?? false);
+          _run(view, 'seq 1 400');
+          await _until(
+            tester,
+            () => _text(view).any((line) => line.trim() == '400'),
+            'seq to print 400 lines ($when)',
+          );
+          final scroll = tester.state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byType(TerminalView),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          );
+          scroll.position.jumpTo(scroll.position.maxScrollExtent - 600);
+          await tester.pump();
+          final from = scroll.position.pixels;
+          await _trackpad(
+            tester,
+            tester.getRect(find.byType(TerminalView)).center,
+          );
+          expect(
+            scroll.position.pixels,
+            isNot(from),
+            reason: 'the scrollback did not move $when, from $from',
+          );
+        }
+
+        await scrolls('after Duplicate session');
+        // The first tab, the one before the shell on show, closes.
+        await tester.tap(close.first);
+        await tester.pump(const Duration(seconds: 1));
+        await scrolls('after the tab before it closed');
+        await _closeTabs(tester);
+      });
+    },
+  );
+
+  // #154 Mac 3: a Markdown file with many Mermaid blocks, opened in the
+  // editor, draws every diagram it shows and never an error box (the grey area
+  // a release build's ErrorWidget was, with 27 of them in a web view each).
+  _test(
+    'a Markdown file with thirty Mermaid blocks draws them with no error box',
+    skip: Platform.isWindows ? _powershell : null,
+    (tester) async {
+      final dir = _shortScratch();
+      final fences = StringBuffer('# Diagrams\n');
+      for (var i = 1; i <= 30; i++) {
+        fences.write(
+          '\n\nBlock $i\n\n```mermaid\ngraph LR\n  A$i --> B$i\n```\n',
+        );
+      }
+      final file = File('${dir.path}/many.md')
+        ..writeAsStringSync(fences.toString());
+      await _launch(tester);
+      final view = await _localShell(tester);
+      _run(view, 'jeansh ${file.path}');
+      await _until(
+        tester,
+        () => find.byType(FileEditorPage).evaluate().isNotEmpty,
+        'the Markdown file to open',
+      );
+      await _until(
+        tester,
+        () => find.byType(MermaidCanvas).evaluate().isNotEmpty,
+        'a diagram to be drawn',
+      );
+      final scrollable = find
+          .descendant(
+            of: find.byType(FileEditorPage),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      final position = tester.state<ScrollableState>(scrollable).position;
+      var seen = 0;
+      final errors = <String>[];
+      for (var at = 0.0; ; at += 500) {
+        position.jumpTo(at.clamp(0, position.maxScrollExtent));
+        await tester.pump(const Duration(milliseconds: 250));
+        seen = seen < find.byType(MermaidCanvas).evaluate().length
+            ? find.byType(MermaidCanvas).evaluate().length
+            : seen;
+        if (find.byType(ErrorWidget).evaluate().isNotEmpty) {
+          errors.add('at $at');
+        }
+        if (at >= position.maxScrollExtent) break;
+      }
+      expect(errors, isEmpty, reason: 'an error box drew $errors');
+      expect(tester.takeException(), isNull);
+      expect(seen, greaterThan(1), reason: 'only $seen diagrams were drawn');
+      debugPrint('many mermaid: up to $seen diagrams at once, no error box');
       await _closeTabs(tester);
     },
   );
@@ -8111,6 +8278,18 @@ touch '${done.path}'
       ['down', 'move +40 +0', 'cmdtab', 'activate', 'forget', 'down', 'up'],
     ],
     [
+      'after a right-click menu and Escape',
+      false,
+      'trackpad',
+      ['rdown', 'sleep 40', 'rup', 'sleep 700', 'escape', 'sleep 300'],
+    ],
+    [
+      'after ⌘= and ⌘− change the text size',
+      false,
+      'trackpad',
+      ['cmdequal', 'cmdminus'],
+    ],
+    [
       'after a held double-click drag',
       false,
       'trackpad',
@@ -9046,7 +9225,11 @@ touch '${done.path}'
           // Whether the window maximized and only the label is missing, or the
           // click did nothing at all (run 46966210364).
           final win = await _window();
-          final state = await Process.run('xprop', ['-id', win, '_NET_WM_STATE']);
+          final state = await Process.run('xprop', [
+            '-id',
+            win,
+            '_NET_WM_STATE',
+          ]);
           debugPrint(
             'maximize diag: window ${await _windowRect()}, view '
             '${tester.view.physicalSize} (was $restored), focus '

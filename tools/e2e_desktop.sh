@@ -70,7 +70,18 @@ window_phases() {
     defaults delete "$domain" "$frame" 2>/dev/null || true
     defaults delete "$domain" "$full" 2>/dev/null || true
   fi
-  for phase in move restore maximized offscreen; do
+  for phase in move restore maximized offscreen $E2E_EXTRA_WINDOW_PHASES; do
+    if [ "$phase" = oversize ]; then
+      # A window saved bigger than any screen must come back fitted to it (#155).
+      case "$target" in
+        linux) printf '%s\n' '0 0 8000 6000 0 0' \
+                 >"$XDG_DATA_HOME/cloud.brata.terminal/window.txt" ;;
+        windows) printf '%s\n' '0 0 8000 6000 0' \
+                   >"$data/cloud.brata/Jeansh/window.txt" ;;
+        macos) defaults write "$domain" "$frame" \
+                 '0 0 8000 6000 0 0 1440 900 ' ;;
+      esac
+    fi
     if [ "$phase" = offscreen ]; then
       case "$target" in
         linux) printf '%s\n' '-5000 -5000 760 520 0 0' \
@@ -416,9 +427,12 @@ pane_phases_macos() {
   unset TMUX TMUX_PANE
   for phase in ${E2E_PANE_PHASES:-m1 m2}; do
     echo "experiment: pane phase: $phase"
-    tmux kill-server 2>/dev/null
-    defaults delete "$domain" >/dev/null 2>&1
-    defaults write "$domain" flutter.sshbox.onboarding.done -bool true
+    # h5 is the app started again on h4's data and tmux server (#393).
+    if [ "$phase" != h5 ]; then
+      tmux kill-server 2>/dev/null
+      defaults delete "$domain" >/dev/null 2>&1
+      defaults write "$domain" flutter.sshbox.onboarding.done -bool true
+    fi
     rm -f "$data/pane-$phase.result"
     JEANSH_E2E_PANE_DIR="$data" JEANSH_E2E_MW_TOOL="$tool" flutter test \
       integration_test/pane_close_move_test.dart -d macos \
@@ -430,7 +444,9 @@ pane_phases_macos() {
       echo "trace: $(tr '\n' '|' <"$data/pane-trace.txt" 2>/dev/null | tail -c 3000)"
       rc=1
     fi
-    tmux kill-server 2>/dev/null
+    if [ "$phase" != h4 ]; then
+      tmux kill-server 2>/dev/null
+    fi
     sleep 3
   done
   defaults delete "$domain" >/dev/null 2>&1
@@ -642,6 +658,10 @@ case "$target" in
     ;;
   windows | macos)
     # E2E_MW_ONLY=1: the several-windows phases alone, no smoke run.
+    if [ -n "${E2E_WINDOW_ONLY:-}" ]; then
+      window_phases "$target"
+      exit $?
+    fi
     if [ -n "${E2E_MW_ONLY:-}" ] && [ "$target" = windows ]; then
       mw_phases_windows
       exit $?

@@ -71,6 +71,7 @@ void main() {
           await _settle(tester);
           expect(await _rect(), _read(), reason: 'the size it had before');
         case 'offscreen':
+        case 'oversize':
           final rect = await _rect();
           expect(
             screen.intersect(rect),
