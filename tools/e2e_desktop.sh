@@ -70,7 +70,15 @@ window_phases() {
     defaults delete "$domain" "$frame" 2>/dev/null || true
     defaults delete "$domain" "$full" 2>/dev/null || true
   fi
-  for phase in move restore maximized offscreen; do
+  # oversize, Linux alone (#155, window 4): a rectangle saved bigger than the
+  # screen, which the window must come back fitted to.
+  local phases="move restore maximized offscreen"
+  [ "$target" = linux ] && phases="$phases oversize"
+  for phase in $phases; do
+    if [ "$phase" = oversize ]; then
+      printf '%s\n' '100 100 5000 4000 0 0' \
+        >"$XDG_DATA_HOME/cloud.brata.terminal/window.txt"
+    fi
     if [ "$phase" = offscreen ]; then
       case "$target" in
         linux) printf '%s\n' '-5000 -5000 760 520 0 0' \

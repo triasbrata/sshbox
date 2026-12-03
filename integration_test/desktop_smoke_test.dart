@@ -2965,9 +2965,9 @@ touch '${done.path}'
           await tester.ensureVisible(hidden.first);
           await tester.enterText(hidden.first, password);
         }
-        await tester.ensureVisible(_label('Save host'));
-        await tester.pump();
-        await tester.tap(_label('Save host'));
+        // The editor's own Save, in its header: the one under the form can
+        // sit beneath the page's end.
+        await tester.tap(_label('Save'));
         await _until(
           tester,
           () => _label(label).evaluate().isNotEmpty,
