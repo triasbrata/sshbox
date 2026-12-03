@@ -17,6 +17,9 @@ tar -xzf "$tarball" -C "$work"
 bundle=$(find "$work" -maxdepth 1 -mindepth 1 -type d | head -1)
 echo "bundle: $(basename "$bundle"), binary: $(ls "$bundle" | grep -ix 'jeansh' | head -1)"
 
+# The container has what a desktop has and a bare one does not: the GTK and
+# libsecret the app links, and Mesa software GL and EGL, which Flutter draws
+# with (a first run died on: Couldn't open libEGL.so.1).
 # start IMAGE: runs the bundle for 15 s under Xvfb in IMAGE, prints its stderr
 # and an `exit=` line: 124 is the timeout ending a Jeansh that stayed up.
 start() {
@@ -25,7 +28,8 @@ start() {
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq >/dev/null
     apt-get install -y -qq xvfb libgtk-3-0 libsecret-1-0 libstdc++6 \
-      fonts-dejavu-core >/dev/null 2>&1
+      fonts-dejavu-core libegl1 libgl1 libgles2 libegl-mesa0 libgl1-mesa-dri \
+      libglx-mesa0 >/dev/null 2>&1
     cd /app
     set +e
     timeout 15 xvfb-run -a ./jeansh 2>/tmp/err
