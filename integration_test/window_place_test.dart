@@ -12,8 +12,8 @@
 //              the rectangle it had before
 //   offscreen  the script has saved a rectangle off every screen: the window
 //              comes back whole on the screen there is
-//   oversize   Linux: the script has saved a rectangle bigger than the screen:
-//              the window comes back fitted to it
+//   oversize   the script has saved a rectangle bigger than the screen: the
+//              window comes back fitted to it (#155)
 //
 // Each run ends with the app killed by flutter test rather than closed, which
 // is how a restart into an update ends it too (exit()): what is kept has to
@@ -86,12 +86,14 @@ void main() {
           expect(
             rect.width,
             lessThanOrEqualTo(screen.width),
-            reason: 'saved wider than the screen, it came back $rect on $screen',
+            reason:
+                'saved wider than the screen, it came back $rect on $screen',
           );
           expect(
             rect.height,
             lessThanOrEqualTo(screen.height),
-            reason: 'saved taller than the screen, it came back $rect on $screen',
+            reason:
+                'saved taller than the screen, it came back $rect on $screen',
           );
           expect(
             screen.intersect(rect),
