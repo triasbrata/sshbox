@@ -116,7 +116,9 @@ String winRect(String id) {
 /// is made first.
 bool winFocus(String id) {
   final h = int.parse(id);
-  _showWindow(h, 9);
+  // SW_RESTORE puts a maximized window back to its normal size, as a click on
+  // its restore button does: only a minimized one is restored, any other shown.
+  _showWindow(h, _isIconic(h) != 0 ? 9 : 5);
   _keybdEvent(0x12, _mapVirtualKey(0x12, 0), 0, 0);
   _setForegroundWindow(h);
   _keybdEvent(0x12, _mapVirtualKey(0x12, 0), 2, 0);
