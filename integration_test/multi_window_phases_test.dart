@@ -2175,6 +2175,15 @@ Future<void> _mvMenu(
     'the menu: $item',
   );
   await tester.pump(const Duration(milliseconds: 600));
+  // A menu taller than a small window scrolls: the item brought into view.
+  final shown = _in(_mvText(item), view).first;
+  if (Scrollable.maybeOf(shown) != null) {
+    await Scrollable.ensureVisible(
+      shown,
+      duration: const Duration(milliseconds: 100),
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+  }
   await _click(tester, xid, view, _in(_mvText(item), view).first);
   await tester.pump(const Duration(milliseconds: 500));
 }
