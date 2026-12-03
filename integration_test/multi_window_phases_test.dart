@@ -35,6 +35,7 @@ import 'package:sshbox/src/ui/termul/tui_button.dart' show TuiButton;
 import 'package:sshbox/src/ui/termul/tui_dialog.dart' show TuiDialog;
 import 'package:sshbox/src/ui/termul/tui_sheet.dart' show TuiSheetOption;
 import 'package:sshbox/src/ui/termul/tui_split.dart' show TuiTabGroupChip;
+import 'package:sshbox/src/ui/termul/tui_toast.dart' show TuiToastCard;
 import 'package:sshbox/src/ui/text_size.dart' show uiTextSize;
 
 const _phase = String.fromEnvironment('JEANSH_E2E_MWINDOW');
@@ -2138,6 +2139,12 @@ Future<void> _wfRun(WidgetTester tester) async {
 // ---- #411: Move to window… in a tab's menu: the live tab goes to another
 // window, or to a new one, with its shell, scrollback and group.
 
+/// The tab chips of [view]: a group's panes have their own Close pane.
+List<String> _mvTabs(int view) => [
+  for (final t in _mcTabs(view))
+    if (t != 'Close pane') t,
+];
+
 /// The tab chip's own label, in [view]: the topmost text of that name.
 Element _mvChip(int view, String name) {
   final found = _in(find.text(name), view).toList()
@@ -2168,6 +2175,14 @@ Future<void> _mvMenu(
   int view,
   String item,
 ) async {
+  // Toasts sit over a menu and take the click meant for its item: a moment
+  // for the one a new shell brings (no tmux here), then none.
+  await _until(
+    tester,
+    () => _in(find.byType(TuiToastCard), view).isEmpty,
+    'the toasts to go',
+    timeout: const Duration(seconds: 40),
+  );
   await _click(tester, xid, view, _mvChip(view, 'Local shell'), button: 3);
   await _until(
     tester,
@@ -2325,9 +2340,9 @@ Future<void> _mvTabsAre(
   String what,
 ) async {
   try {
-    await _until(tester, () => _mcTabs(view).length == count, what);
+    await _until(tester, () => _mvTabs(view).length == count, what);
   } on TestFailure {
-    _trace('mv: $what: tabs now ${_mcTabs(view)}');
+    _trace('mv: $what: tabs now ${_mvTabs(view)}');
     rethrow;
   }
 }
@@ -2357,14 +2372,14 @@ Future<void> _mvTwoWindows(WidgetTester tester) async {
   await _newWindow(tester, xa, 2);
   final ids = await _windows();
   final b = _views().firstWhere((v) => v != a);
-  expect(_mcTabs(b), isEmpty, reason: 'B started with a tab');
+  expect(_mvTabs(b), isEmpty, reason: 'B started with a tab');
 
   await _mvMenu(tester, xa, a, 'Move to window…');
   await _mvPickWindow(tester, xa, a);
 
   // B: the shell, live, and in front.
   await _mvTabsAre(tester, b, 1, 'B to hold the moved tab');
-  expect(_mcTabs(b).single, contains('Local shell'));
+  expect(_mvTabs(b).single, contains('Local shell'));
   await _mvAssertLive(tester, b);
   await _mvFront(ids[1]);
   expect(
@@ -2403,11 +2418,11 @@ Future<void> _mvRestored(WidgetTester tester) async {
   final views = _views();
   await _until(
     tester,
-    () => _mcTabs(views[0]).length == 1 && _mcTabs(views[1]).length == 1,
-    'one tab in each window (now ${_mcTabs(views[0])} and ${_mcTabs(views[1])})',
+    () => _mvTabs(views[0]).length == 1 && _mvTabs(views[1]).length == 1,
+    'one tab in each window (now ${_mvTabs(views[0])} and ${_mvTabs(views[1])})',
   );
-  expect(_mcTabs(views[1]).single, contains('Local shell'));
-  expect(_mcTabs(views[0]).single, contains('Local shell'));
+  expect(_mvTabs(views[1]).single, contains('Local shell'));
+  expect(_mvTabs(views[0]).single, contains('Local shell'));
   _trace('mvr: the saved windows list one shell under B and one under A');
 }
 
