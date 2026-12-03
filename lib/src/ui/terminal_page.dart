@@ -522,7 +522,19 @@ class _TerminalPageState extends State<TerminalPage> {
     final link = hyperlink != null
         ? hyperlinkTarget(hyperlink)
         : linkAt(terminal.buffer, cell);
-    if (link != null) unawaited(_openLink(link));
+    if (link != null) {
+      unawaited(
+        _openLink(
+          link,
+          // A path printed with bare spaces, as Claude Code shows a dropped
+          // file: the link is its first word, the host says which longer
+          // name is the file.
+          longer: hyperlink != null
+              ? const []
+              : pathExtensions(terminal.buffer, cell),
+        ),
+      );
+    }
   }
 
   /// A URL opens in a web tab beside this one, a folder becomes the files
@@ -534,8 +546,11 @@ class _TerminalPageState extends State<TerminalPage> {
   ///
   /// ponytail: the line number is read and dropped; the editor cannot open at
   /// a line yet.
-  Future<void> _openLink(LinkCandidate link) async {
-    final target = link.target;
+  Future<void> _openLink(
+    LinkCandidate link, {
+    List<String> longer = const [],
+  }) async {
+    var target = link.target;
     if (link.kind == LinkKind.url) {
       final url = Uri.tryParse(target);
       if (url != null) await openUrl(context, url, inTab: widget.onOpenWeb);
@@ -546,8 +561,18 @@ class _TerminalPageState extends State<TerminalPage> {
     final browser = _session.fileBrowser;
     final relative = !target.startsWith('/') && !target.startsWith('~');
     try {
-      final (:path, :cwd) = await _hostPath(target);
-      final kind = await browser.stat(path);
+      var (:path, :cwd) = await _hostPath(target);
+      var kind = await browser.stat(path);
+      // Nothing at the first word: a longer name the program printed with
+      // bare spaces may be the file.
+      for (final name in kind == null ? longer : const <String>[]) {
+        final found = await _hostPath(name);
+        final foundKind = await browser.stat(found.path);
+        if (foundKind != null) {
+          (path, cwd, kind, target) = (found.path, found.cwd, foundKind, name);
+          break;
+        }
+      }
       if (!mounted) return;
       switch (kind) {
         case RemoteEntryKind.directory:

@@ -59,6 +59,9 @@ final _path = RegExp(r'^(/|~/|\./|\.\./)[^\s]*[^/\s]$');
 /// The same, once unescaped, so it may hold spaces.
 final _spacedPath = RegExp(r'^(/|~/|\./|\.\./).*[^/]$');
 
+/// A selection that is one path with bare spaces in it.
+final _bareSpaced = RegExp(r'^(/|~/|\./|\.\./)[^;|&$`<>\n\\]*[^/\s;|&$`<>\\]$');
+
 /// iTerm2's pane menu, as far as Jeansh has each of its items, in its order.
 ///
 /// Not here, Jeansh having nothing like them: New Window, Add Trigger, Send
@@ -91,13 +94,30 @@ List<TuiMenuEntry<VoidCallback>> paneMenuEntries(
           words.length - found.single.end <= 1
       ? found.single
       : null;
-  final target = single ? (found.length == 1 ? found.single : null) : whole;
+  // A path a program printed with bare spaces, selected whole by the user:
+  // nothing a shell would act on in it, so a command is never mistaken for one.
+  final bare =
+      words != null && !single && whole == null && _bareSpaced.hasMatch(words)
+      ? words
+      : null;
+  final target = single
+      ? (found.length == 1 ? found.single : null)
+      : whole ??
+            (bare == null
+                ? null
+                : (
+                    kind: LinkKind.path,
+                    target: bare,
+                    line: null,
+                    start: 0,
+                    end: bare.length,
+                  ));
   final spaced =
       whole != null &&
           whole.kind == LinkKind.path &&
           _spacedPath.hasMatch(whole.target)
       ? whole.target
-      : null;
+      : bare;
 
   TuiMenuItem<VoidCallback> item(String label, VoidCallback? onTap) =>
       menuAction(label, onTap ?? () {}, enabled: onTap != null);
