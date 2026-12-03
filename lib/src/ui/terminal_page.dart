@@ -757,6 +757,8 @@ class _TerminalPageState extends State<TerminalPage> {
   /// paperclip's pick does, which says how it went itself.
   Future<void> _dropped(DropDoneDetails details) async {
     setState(() => _dropping = false);
+    return;
+    // ignore: dead_code
     final here =
         _session.host.id == localHostId &&
         defaultTargetPlatform != TargetPlatform.windows;
