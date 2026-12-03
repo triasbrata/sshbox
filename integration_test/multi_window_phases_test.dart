@@ -2178,12 +2178,23 @@ Future<void> _mvMenu(
   // A menu taller than a small window scrolls: the item brought into view.
   final shown = _in(_mvText(item), view).first;
   if (Scrollable.maybeOf(shown) != null) {
-    await Scrollable.ensureVisible(
-      shown,
-      duration: const Duration(milliseconds: 100),
+    unawaited(
+      Scrollable.ensureVisible(
+        shown,
+        duration: const Duration(milliseconds: 100),
+      ),
     );
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 600));
   }
+  final at = (_in(_mvText(item), view).first.renderObject! as RenderBox)
+      .localToGlobal(Offset.zero);
+  final pv = PlatformDispatcher.instance.view(id: view)!;
+  final size = pv.physicalSize / pv.devicePixelRatio;
+  _trace(
+    'mv: menu item "$item" at ${at.dx.round()},${at.dy.round()} in a view '
+    '${size.width.round()}x${size.height.round()}; texts: '
+    '${[for (final e in _in(find.byType(Text), view)) (e.widget as Text).data].whereType<String>().where((t) => t.trim().isNotEmpty).toList()}',
+  );
   await _click(tester, xid, view, _in(_mvText(item), view).first);
   await tester.pump(const Duration(milliseconds: 500));
 }
@@ -2241,11 +2252,12 @@ List<String> _mvLines(TerminalView term) {
 }
 
 Future<List<String>> _mvTmuxSessions() async {
-  final r = await Process.run('tmux', [
-    'list-sessions',
-    '-F',
-    '#{session_name}',
-  ]);
+  final ProcessResult r;
+  try {
+    r = await Process.run('tmux', ['list-sessions', '-F', '#{session_name}']);
+  } on ProcessException {
+    return [];
+  }
   if (r.exitCode != 0) return [];
   return '${r.stdout}'.trim().split('\n').where((l) => l.isNotEmpty).toList();
 }
