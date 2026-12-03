@@ -2677,6 +2677,7 @@ touch '${done.path}'
       // Positive 2: ls's quoted name, Ctrl+click.
       final quoted = rowWhere((l) => l.contains("other file.txt'"));
       final quotedCol = lines[quoted].getText().indexOf('other file');
+      debugPrint('ls row $quoted col $quotedCol: ${lines[quoted].getText()}');
       await ctrlClick(cell(quotedCol + 3, quoted));
       await _until(
         tester,
