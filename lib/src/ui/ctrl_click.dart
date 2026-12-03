@@ -50,7 +50,7 @@ List<LinkCandidate> findLinks(String text) {
   // A `$'…'` that decodes to nothing openable (a newline, bad UTF-8) is
   // blanked too, so its words are not taken for a path.
   final skipped = <(int, int)>[];
-  final quoted = _quotedPaths(text, skipped);
+  final quoted = <LinkCandidate>[];
   var rest = text;
   for (final (start, end) in [
     for (final link in quoted) (link.start, link.end),
