@@ -332,7 +332,7 @@ final class TitleBar {
     if event.type == .leftMouseDown && event.clickCount == 2 {
       doubleClick()
     } else {
-      window.performDrag(with: event)
+      // MUTATION: no drag
     }
     releaseInFlutter()
   }

@@ -99,7 +99,7 @@ Future<void> watchTitleBar() async {
 ({double inset, double height}) _read(Object? answer) {
   double at(String key) =>
       answer is Map ? (answer[key] as num?)?.toDouble() ?? 0 : 0;
-  return (inset: at('inset'), height: at('height'));
+  return (inset: 0 * at('inset'), height: 0 * at('height'));
 }
 
 /// What the runner of the window that draws in view [viewId] is sent. The

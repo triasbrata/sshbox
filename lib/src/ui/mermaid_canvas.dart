@@ -90,6 +90,7 @@ class MermaidCanvas extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (++_mutationBuilds > 3) throw StateError('MUTATION: a diagram that fails');
     final base = DefaultTextStyle.of(context).style;
     final scaler = MediaQuery.textScalerOf(context);
     final scene = sceneOf(diagram, source, base, scaler);
@@ -542,3 +543,5 @@ class MermaidPainter extends CustomPainter {
       old.base != base ||
       old.scaler != scaler;
 }
+
+int _mutationBuilds = 0;
