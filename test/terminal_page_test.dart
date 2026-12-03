@@ -737,6 +737,38 @@ void main() {
       expect(opened, isEmpty);
     });
 
+    testWidgets('a path printed with bare spaces opens the file the host has '
+        'under its longer name, and says Not found when there is none', (
+      tester,
+    ) async {
+      await pumpPage(tester);
+      await shell.files.writeText('/Users/x/Downloads/message (48).txt', 'x');
+      tester
+          .widget<TerminalView>(find.byType(TerminalView))
+          .terminal
+          .write(
+            '\r\n> /Users/x/Downloads/message (48).txt\r\n> /Users/x/gone (1).txt',
+          );
+      await tester.pump();
+
+      await tester.tap(find.text('CTRL'));
+      await tester.pump();
+      await tapColumn(tester, 12, row: 1);
+      expect(opened, ['/Users/x/Downloads/message (48).txt']);
+
+      opened.clear();
+      await tester.tap(find.text('CTRL'));
+      await tester.pump();
+      await tapColumn(tester, 8, row: 2);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(opened, isEmpty);
+      expect(
+        _toast('Not found: /Users/x/gone', TuiToastType.error),
+        findsOneWidget,
+      );
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('a path that is not there says so in a red toast', (
       tester,
     ) async {

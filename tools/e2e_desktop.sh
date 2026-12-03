@@ -70,12 +70,23 @@ window_phases() {
     defaults delete "$domain" "$frame" 2>/dev/null || true
     defaults delete "$domain" "$full" 2>/dev/null || true
   fi
-  for phase in move restore maximized offscreen $E2E_EXTRA_WINDOW_PHASES; do
+  # oversize (#155, window 4): a rectangle saved bigger than the screen, which
+  # the window must come back fitted to. Linux always; Windows and macOS when
+  # E2E_EXTRA_WINDOW_PHASES names it.
+  local phases="move restore maximized offscreen $E2E_EXTRA_WINDOW_PHASES"
+  [ "$target" = linux ] && phases="$phases oversize"
+  for phase in $phases; do
     if [ "$phase" = oversize ]; then
-      # A window saved bigger than any screen must come back fitted to it (#155).
       case "$target" in
-        linux) printf '%s\n' '0 0 8000 6000 0 0' \
-                 >"$XDG_DATA_HOME/cloud.brata.terminal/window.txt" ;;
+        linux)
+          # No window manager: under openbox a window larger than the screen is
+          # cut to it by the manager whatever the runner asked for (a runner that
+          # never fitted it came back 1280x900 all the same), so the fit is only
+          # the runner's own with none to do it.
+          [ -z "${WP_WM_PID:-}" ] || kill "$WP_WM_PID" 2>/dev/null || true
+          sleep 1
+          printf '%s\n' '100 100 5000 4000 0 0' \
+            >"$XDG_DATA_HOME/cloud.brata.terminal/window.txt" ;;
         windows) printf '%s\n' '0 0 8000 6000 0' \
                    >"$data/cloud.brata/Jeansh/window.txt" ;;
         macos) defaults write "$domain" "$frame" \
@@ -454,10 +465,11 @@ pane_phases_macos() {
 if [ "$target" = window-phases ]; then
   openbox >/dev/null 2>&1 &
   wm=$!
+  WP_WM_PID=$wm
   sleep 1
   rc=0
   window_phases linux || rc=1
-  kill $wm
+  kill $wm 2>/dev/null || true
   exit $rc
 fi
 

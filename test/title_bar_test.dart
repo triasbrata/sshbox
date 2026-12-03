@@ -335,6 +335,50 @@ void main() {
     await _tellWindow(tester, 'maximizeHover', false);
     expect(fill(), idle);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('on Windows the maximize button is told again when it moves '
+      'with nothing around it rebuilt, as it does when the window grows or '
+      'the strip changes', (tester) async {
+    final sent = <List<double>>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(_window, (
+      call,
+    ) async {
+      if (call.method == 'maximizeButton') {
+        sent.add(List<double>.of(call.arguments as Float64List));
+      }
+      return null;
+    });
+    final shift = ValueNotifier<double>(0);
+    addTearDown(shift.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder<double>(
+            valueListenable: shift,
+            // The button's own widget is the same const instance, so it is
+            // not built again as its place moves.
+            builder: (context, by, child) => Padding(
+              padding: EdgeInsets.only(left: by),
+              child: child,
+            ),
+            child: const Row(children: [WindowButtons()]),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final before = sent.last;
+    final count = sent.length;
+    shift.value = 100;
+    await tester.pump();
+    expect(sent.length, count + 1);
+    final ratio = tester.view.devicePixelRatio;
+    expect(sent.last[0], before[0] + 100 * ratio);
+    expect(sent.last[2], before[2] + 100 * ratio);
+    // Unmoved, nothing more is said.
+    await tester.pump();
+    expect(sent.length, count + 1);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 }
 
 /// The window's channel asked for what moves or sizes the window, in order.

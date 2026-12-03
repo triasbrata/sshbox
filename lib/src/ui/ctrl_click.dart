@@ -376,6 +376,53 @@ LinkCandidate? linkAt(Buffer buffer, CellOffset cell) {
   return null;
 }
 
+/// The names a path link at [cell] might really be when the program printed
+/// it with its spaces bare, as `/Users/me/Downloads/message (48).txt`:
+/// Claude Code and other programs show a dropped file's path unescaped, so
+/// the link found stops at the first space. Longest first, each the path word
+/// plus the words after it on the line, up to [_maxExtraWords]; the caller
+/// asks the host which of them exists and falls back to the link itself.
+/// Nothing for a link that is not a plain absolute or home path, or one with
+/// a line number.
+List<String> pathExtensions(Buffer buffer, CellOffset cell) {
+  final line = logicalLine(buffer, cell.y);
+  for (final link in findLinks(line.text)) {
+    if (cell.isBefore(line.cells[link.start]) ||
+        cell.isAfter(line.cells[link.end - 1])) {
+      continue;
+    }
+    final text = line.text;
+    if (link.kind != LinkKind.path ||
+        link.line != null ||
+        text.substring(link.start, link.end) != link.target ||
+        _pathPrefix.matchAsPrefix(link.target) == null ||
+        link.end >= text.length ||
+        text[link.end] != ' ') {
+      return const [];
+    }
+    final names = <String>[];
+    var end = link.end;
+    for (var i = 0; i < _maxExtraWords; i++) {
+      final next = RegExp(r' +(\S+)').matchAsPrefix(text, end);
+      if (next == null) break;
+      final word = next.group(1)!;
+      // Another path or a URL starts something else.
+      if (_url.hasMatch(word) || _pathPrefix.matchAsPrefix(word) != null) break;
+      end = next.end;
+      var cut = end;
+      while (cut > link.start && _closing.contains(text[cut - 1])) {
+        cut--;
+      }
+      final name = text.substring(link.start, cut);
+      if (!_hasControl(name) && !names.contains(name)) names.add(name);
+    }
+    return names.reversed.toList();
+  }
+  return const [];
+}
+
+const _maxExtraWords = 8;
+
 /// What a Ctrl+tap on an OSC 8 hyperlink opens, given the address the
 /// program wrote for it: the link a program draws as `COR-6025` or `the docs`
 /// with its address hidden, as Claude Code does once it believes the terminal
