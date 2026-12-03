@@ -52,6 +52,25 @@ class TabGroup {
 
   /// The view's, so it keeps its panes as tabs open or close before it.
   final key = GlobalKey();
+
+  /// The same group as a new one, keeping only [keep]'s ids: what another
+  /// window's strip is given when the group moves there. A new one because
+  /// [key] may stand in a single place of the tree.
+  TabGroup copyOnly(Set<String> keep) {
+    final copy =
+        TabGroup([
+            for (final id in ids)
+              if (keep.contains(id)) id,
+          ])
+          ..stacked = stacked
+          ..focused = keep.contains(focused) ? focused : null;
+    for (final id in copy.ids) {
+      final weight = weights[id];
+      if (weight != null) copy.weights[id] = weight;
+    }
+    copy.recent.addAll(recent.where(copy.ids.contains));
+    return copy;
+  }
 }
 
 /// Every tab group on the strip. The groups last as long as the app: tab ids
@@ -73,6 +92,26 @@ class TabGroups extends ChangeNotifier {
       _all.add(TabGroup([target, id]));
     } else {
       group.ids.add(id);
+    }
+    notifyListeners();
+  }
+
+  /// Puts a group made elsewhere on the strip, as a group moved from another
+  /// window arrives. A group of fewer than two is none.
+  void adopt(TabGroup group) {
+    if (group.ids.length < 2) return;
+    for (final id in group.ids) {
+      _leave(id);
+    }
+    _all.add(group);
+    notifyListeners();
+  }
+
+  /// Lets go of [ids], whose tabs went to another window. Quietly: a group
+  /// left with one tab is none.
+  void forget(Iterable<String> ids) {
+    for (final id in ids) {
+      _leave(id);
     }
     notifyListeners();
   }

@@ -182,7 +182,7 @@ mw_phases() {
       # The first four checks are independent: a data folder each, so one
       # that fails leaves no window behind for the next.
       case "$phase" in
-        t[1-4] | drop) home=$(mktemp -d) ;;
+        t[1-4] | drop | mv2 | mv3) home=$(mktemp -d) ;;
         *) home=$data ;;
       esac
       # flutter_tools sometimes loses the result of a test that ran: its own
@@ -196,7 +196,7 @@ mw_phases() {
       # a failed check throws first and writes "failed" instead.
       out=$data/$phase.log
       done_before=$(grep -c "phase $phase done," "$data/jeansh-e2e-mw-trace.txt" 2>/dev/null || true)
-      if ! JEANSH_E2E_MW_DIR=$data XDG_DATA_HOME=$home flutter test \
+      if ! JEANSH_E2E_MW_DIR=$data XDG_DATA_HOME=$home timeout 420 flutter test \
         integration_test/multi_window_phases_test.dart -d linux \
         --dart-define=JEANSH_E2E_MWINDOW=$phase 2>&1 | tee "$out"; then
         done_now=$(grep -c "phase $phase done," "$data/jeansh-e2e-mw-trace.txt" 2>/dev/null || true)
@@ -331,7 +331,7 @@ mw_phases_macos() {
   for phase in ${E2E_MW_PHASES:-t1 t2 t3 t4 save restore churn wf last}; do
     echo "experiment: macos phase: $phase"
     case "$phase" in
-      restore) ;;
+      restore | mvr) ;;
       # The first-run slides are done: their Skip is tapped through the test
       # binding's own first view, which a runner with several views has not.
       *) defaults delete "$domain" >/dev/null 2>&1

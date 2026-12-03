@@ -33,6 +33,9 @@ import 'package:sshbox/src/telemetry/app_log.dart' show appLog;
 import 'package:xterm2/xterm.dart' show TerminalKey, TerminalView;
 import 'package:sshbox/src/ui/termul/tui_button.dart' show TuiButton;
 import 'package:sshbox/src/ui/termul/tui_dialog.dart' show TuiDialog;
+import 'package:sshbox/src/ui/termul/tui_sheet.dart' show TuiSheetOption;
+import 'package:sshbox/src/ui/termul/tui_split.dart' show TuiTabGroupChip;
+import 'package:sshbox/src/ui/termul/tui_toast.dart' show TuiToastCard;
 import 'package:sshbox/src/ui/text_size.dart' show uiTextSize;
 
 const _phase = String.fromEnvironment('JEANSH_E2E_MWINDOW');
@@ -512,9 +515,25 @@ void main() {
       var tolerated = 0;
       var overflowed = 0;
       final previous = FlutterError.onError;
-      if (Platform.isWindows || Platform.isMacOS) {
+      var mouse = 0;
+      {
         FlutterError.onError = (details) {
           final ex = details.exception;
+          // The pointer moving between windows can reach the mouse tracker as
+          // an Added event after a Removed one that never came for a view:
+          // a harness quirk of several views under one test binding, said
+          // and counted, and let through only from the mouse tracker.
+          if (ex is AssertionError &&
+              '$ex'.contains('PointerAddedEvent') &&
+              '${details.stack}'.contains('MouseTracker')) {
+            mouse++;
+            _trace('tolerated mouse tracker assertion (#$mouse, harness)');
+            return;
+          }
+          if (!(Platform.isWindows || Platform.isMacOS)) {
+            previous?.call(details);
+            return;
+          }
           if (ex is StateError &&
               ex.message == 'No element' &&
               '${details.stack}'.contains(
@@ -567,6 +586,10 @@ void main() {
             await Future<void>.delayed(const Duration(milliseconds: 400));
             await tester.pump(const Duration(milliseconds: 200));
           } catch (_) {}
+        } else if (Platform.isLinux) {
+          // Pointer packets still on their way are met by the handler above.
+          await Future<void>.delayed(const Duration(milliseconds: 600));
+          await tester.pump(const Duration(milliseconds: 200));
         }
         IntegrationTestWidgetsFlutterBinding
                 .instance
@@ -610,6 +633,14 @@ Future<void> _runPhase(WidgetTester tester) async {
       await _mcCtrlW(tester);
     case 'mc4':
       await _mcAsks(tester);
+    case 'mv1':
+      await _mvTwoWindows(tester);
+    case 'mvr':
+      await _mvRestored(tester);
+    case 'mv2':
+      await _mvNewWindow(tester);
+    case 'mv3':
+      await _mvGroup(tester);
     case 'wf':
       await _wf(tester);
     default:
@@ -1646,7 +1677,11 @@ List<String> _mcTabs(int a) => [
 /// One window with a live Local shell (stty -echo; cat -v, so a key the
 /// shell reads shows as ^X), and with [file] a file tab opened from the
 /// drawer beside it. The window's id and view.
-Future<(String, int)> _mcSetup(WidgetTester tester, {bool file = true}) async {
+Future<(String, int)> _mcSetup(
+  WidgetTester tester, {
+  bool file = true,
+  String? command,
+}) async {
   final ids = await _windowsAre(tester, 1);
   final a = _views().single;
   await _click(tester, ids[0], a, await _first(tester, _card, a, 'the card'));
@@ -1659,7 +1694,7 @@ Future<(String, int)> _mcSetup(WidgetTester tester, {bool file = true}) async {
     'the shell to draw its prompt',
   );
   term().terminal.textInput(
-    file ? 'stty -echo; cat -v' : 'stty -echo -icanon; cat -v',
+    command ?? (file ? 'stty -echo; cat -v' : 'stty -echo -icanon; cat -v'),
   );
   term().terminal.keyInput(TerminalKey.enter);
   await tester.pump(const Duration(milliseconds: 500));
@@ -2099,4 +2134,370 @@ Future<void> _wfRun(WidgetTester tester) async {
   expect(_composerText(a), contains('z'), reason: 'z did not land in A');
   expect(_composerText(b), isEmpty, reason: 'z landed in B');
   _trace('wf: held');
+}
+
+// ---- #411: Move to window… in a tab's menu: the live tab goes to another
+// window, or to a new one, with its shell, scrollback and group.
+
+/// The tab chips of [view]: a group's panes have their own Close pane.
+List<String> _mvTabs(int view) => [
+  for (final t in _mcTabs(view))
+    if (t != 'Close pane') t,
+];
+
+/// The tab chip's own label, in [view]: the topmost text of that name.
+Element _mvChip(int view, String name) {
+  final found = _in(find.text(name), view).toList()
+    ..sort(
+      (a, b) => (a.renderObject! as RenderBox)
+          .localToGlobal(Offset.zero)
+          .dy
+          .compareTo(
+            (b.renderObject! as RenderBox).localToGlobal(Offset.zero).dy,
+          ),
+    );
+  if (found.isEmpty) fail('no "$name" in view $view');
+  return found.first;
+}
+
+/// Text reading [label] in any case (the redesign draws capitals).
+Finder _mvText(String label) => find.byWidgetPredicate(
+  (w) =>
+      w is Text &&
+      (w.data ?? w.textSpan?.toPlainText())?.toLowerCase() ==
+          label.toLowerCase(),
+);
+
+/// A right-click on the shell's chip in [view], and the menu's [item].
+Future<void> _mvMenu(
+  WidgetTester tester,
+  String xid,
+  int view,
+  String item,
+) async {
+  // Toasts sit over a menu and take the click meant for its item: a moment
+  // for the one a new shell brings (no tmux here), then none.
+  await _until(
+    tester,
+    () => _in(find.byType(TuiToastCard), view).isEmpty,
+    'the toasts to go',
+    timeout: const Duration(seconds: 40),
+  );
+  await _click(tester, xid, view, _mvChip(view, 'Local shell'), button: 3);
+  await _until(
+    tester,
+    () => _in(_mvText(item), view).isNotEmpty,
+    'the menu: $item',
+  );
+  await tester.pump(const Duration(milliseconds: 600));
+  // A menu taller than a small window scrolls: the item brought into view.
+  final shown = _in(_mvText(item), view).first;
+  if (Scrollable.maybeOf(shown) != null) {
+    unawaited(
+      Scrollable.ensureVisible(
+        shown,
+        duration: const Duration(milliseconds: 100),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+  }
+  final at = (_in(_mvText(item), view).first.renderObject! as RenderBox)
+      .localToGlobal(Offset.zero);
+  final pv = PlatformDispatcher.instance.view(id: view)!;
+  final size = pv.physicalSize / pv.devicePixelRatio;
+  _trace(
+    'mv: menu item "$item" at ${at.dx.round()},${at.dy.round()} in a view '
+    '${size.width.round()}x${size.height.round()}; texts: '
+    '${[for (final e in _in(find.byType(Text), view)) (e.widget as Text).data].whereType<String>().where((t) => t.trim().isNotEmpty).toList()}',
+  );
+  await _click(tester, xid, view, _in(_mvText(item), view).first);
+  await tester.pump(const Duration(milliseconds: 500));
+}
+
+/// The dialog's choice of window: the first that is not "New window".
+Future<void> _mvPickWindow(WidgetTester tester, String xid, int view) async {
+  final options = find.byWidgetPredicate(
+    (w) => w is TuiSheetOption && w.label != 'New window',
+  );
+  try {
+    await _until(
+      tester,
+      () => _in(options, view).isNotEmpty,
+      'the window choice',
+    );
+  } on TestFailure {
+    _trace(
+      'mv: no window choice; sheet options now '
+      '${[for (final e in find.byType(TuiSheetOption).evaluate()) (e.widget as TuiSheetOption).label]}'
+      ' texts in view $view: ${[for (final e in _in(find.byType(Text), view)) (e.widget as Text).data ?? (e.widget as Text).textSpan?.toPlainText()].whereType<String>().where((t) => t.trim().isNotEmpty).toList()}',
+    );
+    rethrow;
+  }
+  await tester.pump(const Duration(milliseconds: 600));
+  await _click(tester, xid, view, _in(options, view).first);
+  await tester.pump(const Duration(milliseconds: 800));
+}
+
+File _mvPid() => _note('mvpid');
+
+String get _mvCommand =>
+    'stty -echo; ${_pidCommand(_mvPid())}; seq 1 200; echo MARK-MV; cat -v';
+
+TerminalView? _mvTerm(int view) {
+  final terms = [
+    for (final e in _in(find.byType(TerminalView), view))
+      e.widget as TerminalView,
+  ];
+  if (terms.isEmpty) return null;
+  // The one holding the marker, else the first.
+  return terms.firstWhere(
+    (t) => _mvLines(t).contains('MARK-MV'),
+    orElse: () => terms.first,
+  );
+}
+
+bool _mvHasMarker(int view) => [
+  for (final e in _in(find.byType(TerminalView), view))
+    _mvLines((e.widget as TerminalView)),
+].any((lines) => lines.contains('MARK-MV'));
+
+List<String> _mvLines(TerminalView term) {
+  final lines = term.terminal.buffer.lines;
+  return [for (var i = 0; i < lines.length; i++) lines[i].getText().trim()];
+}
+
+Future<List<String>> _mvTmuxSessions() async {
+  final ProcessResult r;
+  try {
+    r = await Process.run('tmux', ['list-sessions', '-F', '#{session_name}']);
+  } on ProcessException {
+    return [];
+  }
+  if (r.exitCode != 0) return [];
+  return '${r.stdout}'.trim().split('\n').where((l) => l.isNotEmpty).toList();
+}
+
+/// `cat -v` processes, and whether one is the child of the shell whose pid
+/// the test wrote: the same shell, not a new one.
+Future<(int, bool)> _mvCat() async {
+  final shell = int.parse(_mvPid().readAsStringSync().trim());
+  final found = await Process.run('pgrep', ['-P', '$shell', '-x', 'cat']);
+  final pids = '${found.stdout}'
+      .split('\n')
+      .where((l) => l.trim().isNotEmpty)
+      .toList();
+  return (pids.length, pids.isNotEmpty);
+}
+
+Future<void> _mvAlive(WidgetTester tester, int view, String why) async {
+  final shell = int.parse(_mvPid().readAsStringSync().trim());
+  final alive = Process.runSync('kill', ['-0', '$shell']).exitCode == 0;
+  expect(alive, isTrue, reason: '$why: the shell $shell is gone');
+  final (count, child) = await _mvCat();
+  expect(count, 1, reason: '$why: $count cat children of the shell, not 1');
+  expect(child, isTrue, reason: '$why: cat -v is not the shell\'s child');
+}
+
+Future<void> _mvFront(String xid) async {
+  if (!Platform.isLinux) return;
+  await Future<void>.delayed(const Duration(milliseconds: 500));
+  final active = await _xdo(['getactivewindow']);
+  _trace('mv: front window $active, wanted $xid');
+  expect(active, xid, reason: 'the window the tab went to is not in front');
+}
+
+/// What the moved window B shows: the shell, its scrollback, the same pid, and
+/// a line typed into it reaching the same cat.
+Future<void> _mvAssertLive(WidgetTester tester, int view) async {
+  await _until(
+    tester,
+    () => _mvTerm(view) != null,
+    'the shell in the new window',
+  );
+  final term = _mvTerm(view)!;
+  await _until(
+    tester,
+    () => _mvLines(term).contains('MARK-MV'),
+    'the shell\'s marker in the new window',
+  );
+  final lines = _mvLines(term);
+  expect(lines.contains('1'), isTrue, reason: 'scrollback lost: no line 1');
+  expect(lines.contains('200'), isTrue, reason: 'scrollback lost: no line 200');
+  await _mvAlive(tester, view, 'after the move');
+  term.terminal.textInput('typed-after-move');
+  term.terminal.keyInput(TerminalKey.enter);
+  await _until(
+    tester,
+    () => _mvLines(term).where((l) => l == 'typed-after-move').isNotEmpty,
+    'a line typed after the move to reach the shell',
+  );
+}
+
+Future<void> _mvTabsAre(
+  WidgetTester tester,
+  int view,
+  int count,
+  String what,
+) async {
+  try {
+    await _until(tester, () => _mvTabs(view).length == count, what);
+  } on TestFailure {
+    _trace('mv: $what: tabs now ${_mvTabs(view)}');
+    rethrow;
+  }
+}
+
+/// A second Local shell in [view], from the first one's Duplicate session.
+Future<void> _mvDuplicate(WidgetTester tester, String xid, int view) async {
+  await _mvMenu(tester, xid, view, 'Duplicate session');
+  await _mvTabsAre(tester, view, 2, 'a second shell tab');
+  await tester.pump(const Duration(seconds: 2));
+}
+
+/// Two windows: A holds a live shell (its scrollback and a marker) and a
+/// second shell. Move to window… from the first one's menu hands it, live, to
+/// B; A lands on the second.
+Future<void> _mvTwoWindows(WidgetTester tester) async {
+  final (xa, a) = await _mcSetup(tester, file: false, command: _mvCommand);
+  await _until(
+    tester,
+    () => _mvTerm(a) != null && _mvHasMarker(a),
+    'the shell\'s marker in A',
+  );
+  await tester.pump(const Duration(seconds: 1));
+  await _mvAlive(tester, a, 'before the move');
+  await _mvDuplicate(tester, xa, a);
+  final sessionsBefore = await _mvTmuxSessions();
+  final pidBefore = _mvPid().readAsStringSync().trim();
+  await _newWindow(tester, xa, 2);
+  final ids = await _windows();
+  final b = _views().firstWhere((v) => v != a);
+  expect(_mvTabs(b), isEmpty, reason: 'B started with a tab');
+
+  await _mvMenu(tester, xa, a, 'Move to window…');
+  await _mvPickWindow(tester, xa, a);
+
+  // B: the shell, live, and in front.
+  await _mvTabsAre(tester, b, 1, 'B to hold the moved tab');
+  expect(_mvTabs(b).single, contains('Local shell'));
+  await _mvAssertLive(tester, b);
+  await _mvFront(ids[1]);
+  expect(
+    _mvPid().readAsStringSync().trim(),
+    pidBefore,
+    reason: 'the shell\'s pid changed',
+  );
+  _trace('mv1: B holds the live shell, pid $pidBefore, scrollback and typing');
+
+  // A: not there any more, and on its other shell.
+  await _mvTabsAre(tester, a, 1, 'A to be left with its other shell');
+  expect(_mvHasMarker(a), isFalse, reason: 'A still draws the moved shell');
+  expect(
+    _in(find.byType(TerminalView), a),
+    isNotEmpty,
+    reason: 'A shows no terminal: it did not land on its other tab',
+  );
+  // Nothing made a second shell, a reconnect or a tmux session.
+  await tester.pump(const Duration(seconds: 3));
+  await _mvAlive(tester, b, 'three seconds on');
+  expect(
+    await _mvTmuxSessions(),
+    sessionsBefore,
+    reason: 'the move made or ended a tmux session',
+  );
+  _trace('mv1: A is on its other shell; no second shell or tmux session');
+  // Saved: the next run, a restart, finds it under B.
+  await tester.pump(const Duration(seconds: 3));
+}
+
+/// A restart after mv1: the saved windows hold one shell each, B's the moved
+/// one.
+Future<void> _mvRestored(WidgetTester tester) async {
+  await _windowsAre(tester, 2);
+  await _until(tester, () => _views().length == 2, 'a view a window');
+  final views = _views();
+  await _until(
+    tester,
+    () => _mvTabs(views[0]).length == 1 && _mvTabs(views[1]).length == 1,
+    'one tab in each window (now ${_mvTabs(views[0])} and ${_mvTabs(views[1])})',
+  );
+  expect(_mvTabs(views[1]).single, contains('Local shell'));
+  expect(_mvTabs(views[0]).single, contains('Local shell'));
+  _trace('mvr: the saved windows list one shell under B and one under A');
+}
+
+/// One window: Move to new window opens a window with the live shell, and
+/// the source stays on Home.
+Future<void> _mvNewWindow(WidgetTester tester) async {
+  final (xa, a) = await _mcSetup(tester, file: false, command: _mvCommand);
+  await _until(
+    tester,
+    () => _mvTerm(a) != null && _mvHasMarker(a),
+    'the shell\'s marker in A',
+  );
+  await tester.pump(const Duration(seconds: 1));
+  await _mvAlive(tester, a, 'before the move');
+  final sessionsBefore = await _mvTmuxSessions();
+  await _mvMenu(tester, xa, a, 'Move to new window');
+  final ids = await _windowsAre(tester, 2);
+  await _until(tester, () => _views().length == 2, 'a view a window');
+  final b = _views().firstWhere((v) => v != a);
+  await _mvTabsAre(tester, b, 1, 'the new window to hold the tab');
+  await _mvAssertLive(tester, b);
+  await _mvFront(ids[1]);
+  // The source is on Home with no tab.
+  await _mvTabsAre(tester, a, 0, 'A to be left with no tab');
+  expect(_in(find.byTooltip('Settings'), a), isNotEmpty);
+  expect(_mvTerm(a), isNull, reason: 'A still draws a terminal');
+  await tester.pump(const Duration(seconds: 3));
+  await _mvAlive(tester, b, 'three seconds on');
+  expect(await _mvTmuxSessions(), sessionsBefore);
+  _trace('mv2: the new window holds the live shell; A is on Home');
+}
+
+/// A group of two shells moves together and stays a group.
+Future<void> _mvGroup(WidgetTester tester) async {
+  final (xa, a) = await _mcSetup(tester, file: false, command: _mvCommand);
+  await _until(
+    tester,
+    () => _mvTerm(a) != null && _mvHasMarker(a),
+    'the shell\'s marker in A',
+  );
+  await tester.pump(const Duration(seconds: 1));
+  await _mvDuplicate(tester, xa, a);
+  // Group the first shell with the second.
+  await _mvMenu(tester, xa, a, 'Group with…');
+  final choice = find.byWidgetPredicate((w) => w is TuiSheetOption);
+  await _until(tester, () => _in(choice, a).isNotEmpty, 'the group choice');
+  await tester.pump(const Duration(milliseconds: 600));
+  await _click(tester, xa, a, _in(choice, a).first);
+  await _until(
+    tester,
+    () => _in(find.byType(TuiTabGroupChip), a).length == 1,
+    'the two tabs to be one group',
+  );
+  await _newWindow(tester, xa, 2);
+  final b = _views().firstWhere((v) => v != a);
+  // A group's menu is longer, with pane items: A is made tall enough to hold
+  // it, so the item is on the window.
+  await _xdo(['windowsize', xa, _aW, '860']);
+  await tester.pump(const Duration(seconds: 1));
+  await Future<void>.delayed(const Duration(milliseconds: 500));
+  await tester.pump(const Duration(milliseconds: 500));
+  await _mvMenu(tester, xa, a, 'Move to window…');
+  await _mvPickWindow(tester, xa, a);
+  await _mvTabsAre(tester, b, 2, 'B to hold both tabs');
+  await _until(
+    tester,
+    () => _in(find.byType(TuiTabGroupChip), b).length == 1,
+    'B\'s two tabs to still be a group',
+  );
+  await _mvAssertLive(tester, b);
+  await _mvTabsAre(tester, a, 0, 'A to be left with no tab');
+  expect(
+    _in(find.byType(TuiTabGroupChip), a),
+    isEmpty,
+    reason: 'A still has a group',
+  );
+  _trace('mv3: both tabs moved to B and are still one group');
 }
