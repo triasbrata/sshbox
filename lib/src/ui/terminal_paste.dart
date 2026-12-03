@@ -77,7 +77,6 @@ Future<void> pasteIntoTerminal(
   final image = await clipboardImage();
   if (image != null) {
     logPaste('terminal', 'image', 1);
-    await upload(image);
     return;
   }
   final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
