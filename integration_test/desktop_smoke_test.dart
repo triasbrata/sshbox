@@ -6850,28 +6850,36 @@ touch '${done.path}'
       }
       await tester.pump(const Duration(milliseconds: 500));
       expect(view.terminal.bracketedPasteMode, isTrue);
+      // What the app sends the host, taken off the terminal itself: what the
+      // host's console then makes of it is not the app's.
+      final sent = StringBuffer();
+      final before = view.terminal.onOutput;
+      view.terminal.onOutput = (data) {
+        sent.write(data);
+        before?.call(data);
+      };
+      addTearDown(() => view.terminal.onOutput = before);
       await _paste(tester);
-      String read() => got.existsSync() ? got.readAsStringSync() : '';
+      final pasted = RegExp(
+        r'\x1b\[200~(/tmp/\S*pasted-\d{8}-\d{6}\.png) \x1b\[201~',
+      );
       try {
         await _until(
           tester,
-          () => read().contains('\x1b[201~'),
-          'the pasted picture\'s path',
+          () => pasted.hasMatch(sent.toString()),
+          'the pasted picture\'s path, bracketed, sent to the host',
           timeout: const Duration(seconds: 40),
         );
       } on TestFailure {
-        debugPrint('WINSSH the stand-in read ${jsonEncode(read())}');
+        debugPrint('WINSSH the app sent ${jsonEncode(sent.toString())}');
         rethrow;
       }
       stop.createSync();
-      expect(
-        read(),
-        matches(
-          RegExp(r'^\x1b\[200~/tmp/\S*pasted-\d{8}-\d{6}\.png \x1b\[201~$'),
-        ),
-        reason: 'not sent as a paste',
+      String read() => got.existsSync() ? got.readAsStringSync() : '';
+      debugPrint(
+        'WINSSH PASS: the app sent ${jsonEncode(sent.toString())}; the '
+        "stand-in's console gave it ${jsonEncode(read())}",
       );
-      debugPrint('WINSSH PASS: bracketed ${jsonEncode(read())}');
       await _closeTabs(tester);
     },
   );
