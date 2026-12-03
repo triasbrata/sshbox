@@ -1079,7 +1079,7 @@ Future<void> _h3(WidgetTester tester) async {
   );
   _trace('h3: Resume joined mine with tmux off');
   // Home, and the row tapped: a new tab that is a plain shell.
-  await _click(tester, tester.getCenter(find.text('Home').first));
+  await _click(tester, tester.getCenter(find.bySemanticsLabel('Home').first));
   await _until(
     tester,
     () => _homeCard('Local shell').evaluate().isNotEmpty,
