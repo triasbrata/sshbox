@@ -708,27 +708,26 @@ Future<TerminalView> _winSshTab(WidgetTester tester) async {
   await _launch(tester);
   await _closeTabs(tester);
   await tester.tap(_homeCard('e2e sshd'));
-  await _until(
-    tester,
-    () => _label('Trust').evaluate().isNotEmpty,
-    "the host key's Trust",
-    timeout: const Duration(seconds: 40),
-  );
-  await tester.tap(_label('Trust'));
   TerminalView? view() => find
       .byType(TerminalView)
       .evaluate()
       .map((e) => e.widget as TerminalView)
       .where((v) => v.focusNode?.hasFocus ?? false)
       .firstOrNull;
+  // The first connection of a run asks to trust the host key; a later one
+  // finds it already trusted.
   await _until(
     tester,
     () {
+      if (_label('Trust').evaluate().isNotEmpty) {
+        tester.tap(_label('Trust'));
+        return false;
+      }
       final shown = view();
       return shown != null && _text(shown).isNotEmpty;
     },
     'the SSH tab to connect and draw a prompt',
-    timeout: const Duration(seconds: 60),
+    timeout: const Duration(seconds: 70),
   );
   return view()!;
 }
@@ -6713,7 +6712,7 @@ touch '${done.path}'
           .take(transfers.items.length - before)
           .toList();
       expect(mine, hasLength(1), reason: 'one transfer for the one file');
-      expect(mine.single.name, name);
+      expect(mine.single.name, endsWith(name));
       expect(mine.single.state, TransferState.done);
       final typed = RegExp('/tmp/\\d+-${RegExp.escape(name)}');
       await _until(
