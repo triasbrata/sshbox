@@ -641,6 +641,8 @@ Future<void> _runPhase(WidgetTester tester) async {
       await _mcCtrlW(tester);
     case 'mc4':
       await _mcAsks(tester);
+    case 'wdrop':
+      await _wDrop(tester);
     case 'wbuttons':
       await _wButtons(tester, side: false);
     case 'wbuttons_side':
@@ -2862,4 +2864,127 @@ Future<void> _wAlt(WidgetTester tester) async {
 
   await press('alt+f10', 'GOT:F10:Alt');
   await press('alt+f', 'GOT:F:Alt');
+}
+
+// ---- Windows (#377 1.6, #102): a file dragged from Explorer onto the second
+// window goes to that window's shell. The drag is a real OLE drag: a small
+// WinForms window offers the file (DoDragDrop), and the pointer, moved with
+// real mouse events, takes it onto Jeansh's second window and lets go.
+
+const _winDragSource = r"""
+param([string]$path)
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$f = New-Object System.Windows.Forms.Form
+$f.Text = 'e2e drag source'
+$f.StartPosition = 'Manual'
+$f.Location = New-Object System.Drawing.Point(10, 560)
+$f.Size = New-Object System.Drawing.Size(300, 120)
+$f.TopMost = $true
+$l = New-Object System.Windows.Forms.Label
+$l.Text = 'drag'
+$l.Dock = 'Fill'
+$l.Add_MouseDown({
+  $d = New-Object System.Windows.Forms.DataObject
+  $c = New-Object System.Collections.Specialized.StringCollection
+  [void]$c.Add($path)
+  $d.SetFileDropList($c)
+  [void]$l.DoDragDrop($d, [System.Windows.Forms.DragDropEffects]::Copy)
+})
+$f.Controls.Add($l)
+[System.Windows.Forms.Application]::Run($f)
+""";
+
+/// [path] dragged from the source window onto the screen point [to].
+Future<void> _wDragOnto(
+  WidgetTester tester,
+  File script,
+  String path,
+  Offset to,
+) async {
+  final source = await Process.start('powershell', [
+    '-STA',
+    '-NoProfile',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-File',
+    script.path,
+    path,
+  ]);
+  try {
+    // The window is up when the screen has something at its centre that is not
+    // Jeansh: given time, as a form takes a moment to show.
+    await Future<void>.delayed(const Duration(seconds: 6));
+    await winDrag(160, 620, to.dx.round(), to.dy.round());
+    await tester.pump(const Duration(seconds: 2));
+  } finally {
+    source.kill();
+  }
+}
+
+Future<void> _wDrop(WidgetTester tester) async {
+  final ids = await _windowsAre(tester, 1);
+  await _newWindow(tester, ids[0], 2);
+  final views = _views();
+  final a = views[0], b = views[1];
+  TerminalView term(int view) =>
+      _in(find.byType(TerminalView), view).first.widget as TerminalView;
+  for (final (id, view) in [(ids[0], a), (ids[1], b)]) {
+    await _click(
+      tester,
+      id,
+      view,
+      await _first(tester, _card, view, 'the card'),
+    );
+    await _until(
+      tester,
+      () =>
+          _in(find.byType(TerminalView), view).isNotEmpty && _drew(term(view)),
+      'a shell in view $view',
+    );
+  }
+  List<String> lines(int view) {
+    final all = term(view).terminal.buffer.lines;
+    return [for (var i = 0; i < all.length; i++) all[i].getText().trim()];
+  }
+
+  final dir = Directory.systemTemp.createTempSync('jeansh-e2e-drop-');
+  addTearDown(() {
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+  });
+  final script = File('${dir.path}/drag_source.ps1')
+    ..writeAsStringSync(_winDragSource);
+  final first = File('${dir.path}/dropone.png')..writeAsStringSync('png');
+  final second = File('${dir.path}/droptwo.png')..writeAsStringSync('png');
+  Offset centre(String id) {
+    final r = winRect(id).split(' ').map(int.parse).toList();
+    return Offset(r[0] + r[2] / 2, r[1] + r[3] / 2 + 30);
+  }
+
+  // Onto the second window: its shell gets the path, the first gets nothing.
+  await _wDragOnto(tester, script, first.path, centre(ids[1]));
+  await _until(
+    tester,
+    () => lines(b).any((l) => l.contains('dropone.png')),
+    'the second window\'s shell to get the dropped file',
+  );
+  expect(
+    lines(a).any((l) => l.contains('dropone.png')),
+    isFalse,
+    reason: 'the first window got the file dropped on the second',
+  );
+  _trace('wdrop: a file dropped on the second window reached its shell alone');
+  // And onto the first: the other way round.
+  await _wDragOnto(tester, script, second.path, centre(ids[0]));
+  await _until(
+    tester,
+    () => lines(a).any((l) => l.contains('droptwo.png')),
+    'the first window\'s shell to get the dropped file',
+  );
+  expect(
+    lines(b).any((l) => l.contains('droptwo.png')),
+    isFalse,
+    reason: 'the second window got the file dropped on the first',
+  );
+  _trace('wdrop: a file dropped on the first window reached its shell alone');
 }
