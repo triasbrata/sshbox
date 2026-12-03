@@ -9,6 +9,7 @@
 //   mwtool click NUMBER X Y VIEWH [BUTTON]
 //                                  a click at X, Y in the window's own view, whose
 //                                  height is VIEWH (the title bar sits above it)
+//   mwtool drag X1 Y1 X2 Y2        a drag of the left button between two screen points
 //   mwtool key CHORD               cmd+shift+n, ctrl+n, cmd+equal, Return...
 
 import Cocoa
@@ -107,6 +108,25 @@ case "moveto":
   post(.mouseMoved, at: at, button: .left)
   usleep(100_000)
   print("moved to \(Int(at.x)),\(Int(at.y))")
+case "drag":
+  // A drag with the left button, from one point of the screen to another, in
+  // steps: what a hand does on a title bar to move the window.
+  let from = CGPoint(x: Double(args[2])!, y: Double(args[3])!)
+  let to = CGPoint(x: Double(args[4])!, y: Double(args[5])!)
+  post(.mouseMoved, at: from, button: .left)
+  usleep(300_000)
+  post(.leftMouseDown, at: from, button: .left)
+  usleep(150_000)
+  for i in 1...12 {
+    let t = Double(i) / 12
+    let at = CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)
+    post(.leftMouseDragged, at: at, button: .left)
+    usleep(40_000)
+  }
+  usleep(150_000)
+  post(.leftMouseUp, at: to, button: .left)
+  usleep(100_000)
+  print("dragged \(Int(from.x)),\(Int(from.y)) to \(Int(to.x)),\(Int(to.y))")
 case "clickat":
   // A click at a point of the screen, as it is.
   let at = CGPoint(x: Double(args[2])!, y: Double(args[3])!)

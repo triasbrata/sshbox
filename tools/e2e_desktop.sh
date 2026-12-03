@@ -70,20 +70,28 @@ window_phases() {
     defaults delete "$domain" "$frame" 2>/dev/null || true
     defaults delete "$domain" "$full" 2>/dev/null || true
   fi
-  # oversize, Linux alone (#155, window 4): a rectangle saved bigger than the
-  # screen, which the window must come back fitted to.
-  local phases="move restore maximized offscreen"
+  # oversize (#155, window 4): a rectangle saved bigger than the screen, which
+  # the window must come back fitted to. Linux always; Windows and macOS when
+  # E2E_EXTRA_WINDOW_PHASES names it.
+  local phases="move restore maximized offscreen $E2E_EXTRA_WINDOW_PHASES"
   [ "$target" = linux ] && phases="$phases oversize"
   for phase in $phases; do
     if [ "$phase" = oversize ]; then
-      # No window manager: under openbox a window larger than the screen is
-      # cut to it by the manager whatever the runner asked for (a runner that
-      # never fitted it came back 1280x900 all the same), so the fit is only
-      # the runner's own with none to do it.
-      [ -z "${WP_WM_PID:-}" ] || kill "$WP_WM_PID" 2>/dev/null || true
-      sleep 1
-      printf '%s\n' '100 100 5000 4000 0 0' \
-        >"$XDG_DATA_HOME/cloud.brata.terminal/window.txt"
+      case "$target" in
+        linux)
+          # No window manager: under openbox a window larger than the screen is
+          # cut to it by the manager whatever the runner asked for (a runner that
+          # never fitted it came back 1280x900 all the same), so the fit is only
+          # the runner's own with none to do it.
+          [ -z "${WP_WM_PID:-}" ] || kill "$WP_WM_PID" 2>/dev/null || true
+          sleep 1
+          printf '%s\n' '100 100 5000 4000 0 0' \
+            >"$XDG_DATA_HOME/cloud.brata.terminal/window.txt" ;;
+        windows) printf '%s\n' '0 0 8000 6000 0' \
+                   >"$data/cloud.brata/Jeansh/window.txt" ;;
+        macos) defaults write "$domain" "$frame" \
+                 '0 0 8000 6000 0 0 1440 900 ' ;;
+      esac
     fi
     if [ "$phase" = offscreen ]; then
       case "$target" in
@@ -430,9 +438,12 @@ pane_phases_macos() {
   unset TMUX TMUX_PANE
   for phase in ${E2E_PANE_PHASES:-m1 m2}; do
     echo "experiment: pane phase: $phase"
-    tmux kill-server 2>/dev/null
-    defaults delete "$domain" >/dev/null 2>&1
-    defaults write "$domain" flutter.sshbox.onboarding.done -bool true
+    # h5 is the app started again on h4's data and tmux server (#393).
+    if [ "$phase" != h5 ]; then
+      tmux kill-server 2>/dev/null
+      defaults delete "$domain" >/dev/null 2>&1
+      defaults write "$domain" flutter.sshbox.onboarding.done -bool true
+    fi
     rm -f "$data/pane-$phase.result"
     JEANSH_E2E_PANE_DIR="$data" JEANSH_E2E_MW_TOOL="$tool" flutter test \
       integration_test/pane_close_move_test.dart -d macos \
@@ -444,7 +455,9 @@ pane_phases_macos() {
       echo "trace: $(tr '\n' '|' <"$data/pane-trace.txt" 2>/dev/null | tail -c 3000)"
       rc=1
     fi
-    tmux kill-server 2>/dev/null
+    if [ "$phase" != h4 ]; then
+      tmux kill-server 2>/dev/null
+    fi
     sleep 3
   done
   defaults delete "$domain" >/dev/null 2>&1
@@ -657,6 +670,10 @@ case "$target" in
     ;;
   windows | macos)
     # E2E_MW_ONLY=1: the several-windows phases alone, no smoke run.
+    if [ -n "${E2E_WINDOW_ONLY:-}" ]; then
+      window_phases "$target"
+      exit $?
+    fi
     if [ -n "${E2E_MW_ONLY:-}" ] && [ "$target" = windows ]; then
       mw_phases_windows
       exit $?

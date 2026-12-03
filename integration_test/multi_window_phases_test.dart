@@ -36,6 +36,7 @@ import 'package:sshbox/src/ui/termul/tui_dialog.dart' show TuiDialog;
 import 'package:sshbox/src/ui/termul/tui_sheet.dart' show TuiSheetOption;
 import 'package:sshbox/src/ui/termul/tui_split.dart' show TuiTabGroupChip;
 import 'package:sshbox/src/ui/termul/tui_toast.dart' show TuiToastCard;
+import 'package:sshbox/src/ui/tab_order.dart' show TabPosition, tabPosition;
 import 'package:sshbox/src/ui/text_size.dart' show uiTextSize;
 
 const _phase = String.fromEnvironment('JEANSH_E2E_MWINDOW');
@@ -633,6 +634,8 @@ Future<void> _runPhase(WidgetTester tester) async {
       await _mcCtrlW(tester);
     case 'mc4':
       await _mcAsks(tester);
+    case 'mbuttons':
+      await _mButtons(tester);
     case 'mv1':
       await _mvTwoWindows(tester);
     case 'mvr':
@@ -2500,4 +2503,88 @@ Future<void> _mvGroup(WidgetTester tester) async {
     reason: 'A still has a group',
   );
   _trace('mv3: both tabs moved to B and are still one group');
+}
+
+// ---- macOS, tabs on the left (#401 2.2): the red, yellow and green buttons
+// are not covered by the list, and dragging the band above the list moves the
+// window while dragging a tab does not.
+
+Future<void> _mButtons(WidgetTester tester) async {
+  await tabPosition.choose(TabPosition.left);
+  await tester.pump(const Duration(seconds: 1));
+  final ids = await _windowsAre(tester, 1);
+  final a = _views().single;
+  // A shell tab, so the list has something in it to drag.
+  await _click(tester, ids[0], a, await _first(tester, _card, a, 'the card'));
+  await _until(tester, () => _mcTabs(a).length == 1, 'a shell tab');
+  await tester.pump(const Duration(seconds: 2));
+  final rect = await _rect(ids[0]);
+  final frame = rect.split(' ').map(int.parse).toList();
+  final lights = [
+    for (final l in await macTrafficLights(rect))
+      l.split(' ').map((n) => double.parse(n)).toList(),
+  ];
+  _trace('mbuttons: window $rect, buttons $lights');
+  expect(lights.length, 3, reason: 'the three buttons: $lights');
+
+  // Nothing the list draws sits under a button: every text, icon and tooltip
+  // of the window, against each button's rectangle, in the window's points.
+  final ratio = 1.0;
+  final drawn = <String, Rect>{};
+  for (final finder in [
+    find.byType(Text),
+    find.byType(Icon),
+    find.byType(Tooltip),
+  ]) {
+    for (final e in _in(finder, a)) {
+      final box = e.renderObject;
+      if (box is! RenderBox || !box.hasSize || !box.attached) continue;
+      final at = box.localToGlobal(Offset.zero) * ratio;
+      if (box.size.isEmpty) continue;
+      drawn['${e.widget.runtimeType} ${at.dx.round()},${at.dy.round()}'] =
+          at & box.size;
+    }
+  }
+  final covered = <String>[];
+  for (final l in lights) {
+    final button = Rect.fromLTWH(
+      l[0] - frame[0] - 2,
+      l[1] - frame[1] - 2,
+      l[2] + 4,
+      l[3] + 4,
+    );
+    drawn.forEach((name, r) {
+      if (r.overlaps(button)) covered.add('$name under button $l');
+    });
+  }
+  _trace('mbuttons: ${drawn.length} drawn things, covered: $covered');
+  expect(covered, isEmpty, reason: 'the list is under a button: $covered');
+
+  // Dragging the band above the list, to the right of the buttons, moves the
+  // window.
+  final last = lights.last;
+  final bandX = last[0] + last[2] + 14, bandY = last[1] + last[3] / 2;
+  await macDrag(bandX, bandY, bandX + 90, bandY + 60);
+  await tester.pump(const Duration(milliseconds: 600));
+  final moved = (await _rect(ids[0])).split(' ').map(int.parse).toList();
+  _trace('mbuttons: band drag, window $frame -> $moved');
+  expect(moved[0] - frame[0], inInclusiveRange(70, 110), reason: 'x: $moved');
+  expect(moved[1] - frame[1], greaterThan(10), reason: 'y: $moved');
+  expect(moved[2], frame[2], reason: 'the size changed');
+
+  // A drag that starts on a tab moves no window.
+  final chip = await _first(tester, _tabClose, a, 'a tab');
+  final box = chip.renderObject! as RenderBox;
+  final at = box.localToGlobal(box.size.center(Offset.zero));
+  final now = (await _rect(ids[0])).split(' ').map(int.parse).toList();
+  await macDrag(
+    now[0] + at.dx - 30,
+    now[1] + at.dy,
+    now[0] + at.dx + 40,
+    now[1] + at.dy + 40,
+  );
+  await tester.pump(const Duration(milliseconds: 600));
+  final after = (await _rect(ids[0])).split(' ').map(int.parse).toList();
+  _trace('mbuttons: tab drag, window $now -> $after');
+  expect(after, now, reason: 'a drag on a tab moved the window');
 }

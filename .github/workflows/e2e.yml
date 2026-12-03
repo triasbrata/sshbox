@@ -48,7 +48,7 @@ on:
       only:
         description: Run every job, or one of them alone
         type: choice
-        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball]
+        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape]
         default: all
       plain_name:
         description: Linux desktop only, a hand run - run just the smoke tests whose name contains this
@@ -921,6 +921,31 @@ jobs:
           E2E_MW_PHASES: "mv1 mvr mv2 mv3"
         run: tools/e2e_desktop.sh linux
 
+  # macOS, #419: the scroll after a right-click menu and Escape, with what is
+  # under the pointer printed. Report-only; dispatch only=macos-escape.
+  desktop-macos-escape:
+    if: ${{ inputs.only == 'macos-escape' }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: Right-click, Escape, scroll
+        timeout-minutes: 12
+        run: |
+          feed=http://127.0.0.1:47719
+          tools/e2e_desktop.sh macos \
+            --name 'after a right-click menu and Escape' \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
+
   # macOS: the Cocoa embedder in the runner's own login session -- a window
   # nobody looks at, which is as headless as a Mac gets. Report-only, as the
   # Linux job is, and on every release: tag.yml waits on it, but at about ten
@@ -1169,6 +1194,74 @@ jobs:
         timeout-minutes: 25
         env:
           E2E_PANE_ONLY: "1"
+        run: tools/e2e_desktop.sh macos
+
+  # macOS, the UAT steps no test reached (#401 2.2, #326/#318/#173/#192/#222
+  # scrolling, #154 Mac 3, #415 Mac, #155 Mac): the traffic lights with the tabs
+  # on the left, trackpad scrolling after a Duplicate session, a closed tab, a
+  # menu and a text-size change, thirty Mermaid blocks in a Markdown file,
+  # Resume session on the Local row, and a window saved bigger than the screen.
+  # Report-only; dispatch only=macos-block.
+  desktop-macos-block:
+    if: ${{ inputs.only == 'macos-block' }}
+    runs-on: macos-latest
+    timeout-minutes: 90
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Set the version
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          sed -i.orig "s/^version: .*/version: $VERSION/" pubspec.yaml && rm pubspec.yaml.orig
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - run: brew install tmux
+        timeout-minutes: 5
+
+      - name: Tabs on the left, the traffic lights and the band
+        timeout-minutes: 20
+        env:
+          E2E_MW_ONLY: "1"
+          E2E_MW_PHASES: "mbuttons"
+        run: |
+          feed=http://127.0.0.1:47719
+          tools/e2e_desktop.sh macos \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
+
+      - name: Resume session on the Local row
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
+        env:
+          E2E_PANE_ONLY: "1"
+          E2E_PANE_PHASES: "h1 h2 h3 h4 h5"
+        run: tools/e2e_desktop.sh macos
+
+      - name: Scrolling, and many Mermaid blocks
+        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        run: |
+          feed=http://127.0.0.1:47719
+          tools/e2e_desktop.sh macos \
+            --name '(the scrollback moves and nothing else does|a trackpad scroll still works|a Markdown file with thirty)' \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
+
+      - name: A window saved bigger than the screen
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          E2E_WINDOW_ONLY: "1"
+          E2E_EXTRA_WINDOW_PHASES: "oversize"
         run: tools/e2e_desktop.sh macos
 
   # Windows: the Win32 embedder in the runner's own session, as on macOS.
