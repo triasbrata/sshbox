@@ -595,8 +595,7 @@ class WindowSet extends ChangeNotifier {
     _log('moveTabs from id=${from.id} to id=${target.id} $_state');
     target.sessions.beginSaving();
     for (final id in move.sessionIds) {
-      final session = from.sessions.release(id);
-      if (session != null) target.sessions.adopt(session);
+      await from.sessions.close(id);
     }
     for (final tab in move.databases) {
       from.sessions.closeDb(tab);

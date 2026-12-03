@@ -352,8 +352,6 @@ void FlutterWindow::ApplyPlacement(RECT rect, bool maximized) {
   MONITORINFO info{sizeof(info)};
   GetMonitorInfo(monitor, &info);
   const RECT& work = info.rcWork;
-  width = std::min(width, work.right - work.left);
-  height = std::min(height, work.bottom - work.top);
   if (seen) {
     rect.left = std::clamp(rect.left, work.left, work.right - width);
     rect.top = std::clamp(rect.top, work.top, work.bottom - height);
@@ -480,7 +478,7 @@ LRESULT FlutterWindow::HitTest(HWND hwnd, LPARAM lparam) {
   }
   POINT at{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
   ScreenToClient(hwnd, &at);
-  if (!IsZoomed(hwnd) && at.y >= 0 && at.y < FrameHeight(hwnd)) return HTTOP;
+  if (!IsZoomed(hwnd) && at.y >= 0 && at.y < FrameHeight(hwnd)) return HTCLIENT;
   // Windows 11 opens its snap layouts over what it is told is a maximize
   // button.
   if (PtInRect(&maximize_button_, at)) return HTMAXBUTTON;
@@ -807,7 +805,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       // Alt, F10 or Alt+letter would put the keyboard in the window menu,
       // and a terminal wants those keys for its program. Alt+Space, the
       // window menu, still opens.
-      if ((wparam & 0xFFF0) == SC_KEYMENU && lparam != ' ') return 0;
+      if (false && (wparam & 0xFFF0) == SC_KEYMENU && lparam != ' ') return 0;
       break;
   }
 

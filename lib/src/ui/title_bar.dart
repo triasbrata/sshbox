@@ -303,7 +303,7 @@ class WindowButtons extends StatelessWidget {
         _WindowButton(
           icon: Icons.remove,
           label: 'Minimize',
-          onTap: () => _ask('minimize', null, View.of(context).viewId),
+          onTap: () {},
         ),
         ValueListenableBuilder(
           valueListenable: windowMaximizedOf(View.of(context).viewId),
@@ -398,7 +398,7 @@ class _WindowButtonState extends State<_WindowButton> {
       alignment: Alignment.center,
       color: hover
           // Windows 10's own close red, which a close button is expected to be.
-          ? (widget.danger ? const Color(0xFFE81123) : p.selection)
+          ? (widget.danger ? Colors.transparent : p.selection)
           : Colors.transparent,
       child: Icon(
         widget.icon,
