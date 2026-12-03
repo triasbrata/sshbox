@@ -115,6 +115,35 @@ void main() {
     expect(opened, ['https://dart.dev']);
   });
 
+  testWidgets('an escaped or quoted path with spaces is one path: opened and '
+      'downloaded unescaped', (tester) async {
+    for (final selected in [
+      r'~/ini\ file\(20\).txt',
+      "'~/ini file(20).txt'",
+      '"~/ini file(20).txt"',
+    ]) {
+      final items = await menu(tester, selected);
+      items['Open selection']!.value();
+      items['Download ~/ini file(20).txt']!.value();
+      expect(opened.single, '~/ini file(20).txt', reason: selected);
+      expect(downloaded.single, '~/ini file(20).txt', reason: selected);
+    }
+  });
+
+  testWidgets('words around an escaped path, or two paths, are not one', (
+    tester,
+  ) async {
+    for (final selected in [
+      r'cat ~/a\ b.txt',
+      r'~/a\ b.txt ~/c\ d.txt',
+      r'~/a\ b.txt; rm -rf ~',
+    ]) {
+      final items = await menu(tester, selected);
+      expect(items['Open selection']!.enabled, isFalse, reason: selected);
+      expect(items['Download with scp']!.enabled, isFalse, reason: selected);
+    }
+  });
+
   testWidgets('with nothing selected, none of them is on', (tester) async {
     final items = await menu(tester, '  ');
     for (final label in [

@@ -269,7 +269,7 @@ void main() {
     expect(await repository.load(), isEmpty);
   });
 
-  testWidgets("a tmux host's card offers Attach, and a plain one does not", (
+  testWidgets("every host's card offers Resume session…, tmux setting or not", (
     tester,
   ) async {
     SharedPreferences.setMockInitialValues({});
@@ -311,7 +311,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       final found = find
-          .text('Attach to a tmux session…')
+          .text('Resume session…')
           .evaluate()
           .isNotEmpty;
       await tester.tapAt(Offset.zero);
@@ -320,7 +320,7 @@ void main() {
     }
 
     expect(await offers('b-tmux'), isTrue);
-    expect(await offers('a-plain'), isFalse);
+    expect(await offers('a-plain'), isTrue);
   });
 
   testWidgets('Duplicate copies a host into one of its own, its secrets with '

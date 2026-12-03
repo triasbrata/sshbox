@@ -162,6 +162,8 @@ class TabActions {
     this.splitStacked,
     this.groupWith,
     this.takeOutOfGroup,
+    this.moveLabel,
+    this.moveToWindow,
     this.swap,
     this.closePane,
     this.move = const {},
@@ -181,6 +183,11 @@ class TabActions {
   final VoidCallback? splitStacked;
   final VoidCallback? groupWith;
   final VoidCallback? takeOutOfGroup;
+
+  /// Move to window, or to a new window where there is no other: its label
+  /// and what it does. Null where tabs cannot move.
+  final String? moveLabel;
+  final VoidCallback? moveToWindow;
   final VoidCallback? swap;
 
   /// Closes the focused pane and not the tab around it; null where there is

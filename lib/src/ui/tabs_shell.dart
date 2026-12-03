@@ -21,6 +21,7 @@ import '../session/port_forwards.dart';
 import '../session/session_manager.dart';
 import '../session/tmux.dart';
 import '../telemetry/app_log.dart';
+import '../windows/windows.dart';
 import 'bug_report.dart';
 import 'chat_page.dart';
 import 'connect_sheet.dart';
@@ -83,8 +84,13 @@ class TabsShell extends StatefulWidget {
     this.onDuplicate,
     this.onOpenLocal,
     this.onOpenWsl,
+    this.onResumeLocal,
+    this.onResumeWsl,
     this.openDatabase,
     this.onCloseWindow,
+    this.groups,
+    this.moveTargets,
+    this.onMove,
   });
 
   final HostRepository repository;
@@ -108,6 +114,11 @@ class TabsShell extends StatefulWidget {
   /// `wslDistros`. Null elsewhere.
   final Future<void> Function(String distro)? onOpenWsl;
 
+  /// Resume session… on this machine's shell and on a WSL distro's: see
+  /// [HostsPage.onResumeLocal].
+  final Future<void> Function()? onResumeLocal;
+  final Future<void> Function(String distro)? onResumeWsl;
+
   /// What a database's tab connects with: [DbSession.open], unless a test
   /// brings a stand-in.
   final DbOpener? openDatabase;
@@ -117,12 +128,24 @@ class TabsShell extends StatefulWidget {
   /// to the platform.
   final Future<void> Function()? onCloseWindow;
 
+  /// The tab groups of this window, kept by the window so a group moved here
+  /// from another is waiting. Its own when not given.
+  final TabGroups? groups;
+
+  /// The other windows a tab can move to, each with a name. Null, or empty
+  /// with [onMove] given, offers only a new window.
+  final List<MoveTarget> Function()? moveTargets;
+
+  /// Moves tabs to [to], or to a new window when it is null. Null offers no
+  /// Move to window in any tab's menu.
+  final Future<void> Function(TabMove move, MoveTarget? to)? onMove;
+
   @override
   State<TabsShell> createState() => _TabsShellState();
 }
 
 class _TabsShellState extends State<TabsShell> {
-  final _groups = TabGroups();
+  late final _groups = widget.groups ?? TabGroups();
 
   @override
   void initState() {
@@ -147,7 +170,8 @@ class _TabsShellState extends State<TabsShell> {
       widget.sessions.closeSmallest = null;
     }
     widget.sessions.removeListener(_onSessionsChanged);
-    _groups.dispose();
+    _groups.removeListener(_onSessionsChanged);
+    if (widget.groups == null) _groups.dispose();
     transfers.removeListener(_onTransfers);
     portForwards
       ..confirmHostKey = null
@@ -262,6 +286,136 @@ class _TabsShellState extends State<TabsShell> {
     );
     final group = _groups.of(id)!;
     if (group.stacked != stacked) _groups.flip(group);
+  }
+
+  /// What every tab's menu calls Move to window: the label, null where tabs
+  /// cannot move; with no other window to go to, it opens one.
+  String? get _moveLabel {
+    if (widget.onMove == null) return null;
+    return (widget.moveTargets?.call() ?? const []).isEmpty
+        ? 'Move to new window'
+        : 'Move to window…';
+  }
+
+  /// What moving the tab [id] takes along: the shell it hangs off with every
+  /// tab of it, and every tab grouped with any of those, so a group moves as
+  /// one. The Transfers tab belongs to the app and stays.
+  TabMove? _moveOf(String id) {
+    final tabs = _tabs();
+    final databases = widget.sessions.dbTabs;
+    final byId = {for (final tab in tabs) _idOf(tab): tab};
+    final dbById = {for (final tab in databases) _dbIdOf(tab): tab};
+    if (!byId.containsKey(id) && !dbById.containsKey(id)) return null;
+    final ids = <String>{id};
+    var grew = true;
+    while (grew) {
+      grew = false;
+      final sessions = {
+        for (final i in ids)
+          if (byId[i] != null) byId[i]!.session.id,
+      };
+      for (final tab in tabs) {
+        if (sessions.contains(tab.session.id) && ids.add(_idOf(tab))) {
+          grew = true;
+        }
+      }
+      for (final i in ids.toList()) {
+        for (final member in _groups.of(i)?.ids ?? const <String>[]) {
+          if ((byId.containsKey(member) || dbById.containsKey(member)) &&
+              ids.add(member)) {
+            grew = true;
+          }
+        }
+      }
+    }
+    final chosen = byId[id];
+    return TabMove(
+      sessionIds: [
+        for (final session in widget.sessions.sessions)
+          if (ids.contains(
+            _idOf((
+              session: session,
+              kind: TabKind.terminal,
+              path: null,
+              web: null,
+            )),
+          ))
+            session.id,
+      ],
+      databases: [
+        for (final tab in databases)
+          if (ids.contains(_dbIdOf(tab))) tab,
+      ],
+      groups: [
+        for (final group in {for (final i in ids) ?_groups.of(i)})
+          group.copyOnly(ids),
+      ],
+      show: chosen != null
+          ? (
+              id: chosen.session.id,
+              kind: chosen.kind,
+              path: chosen.path,
+              web: chosen.web,
+              db: null,
+            )
+          : (
+              id: null,
+              kind: TabKind.terminal,
+              path: null,
+              web: null,
+              db: dbById[id],
+            ),
+    );
+  }
+
+  /// Move to window: asks which window when there are others, then hands the
+  /// tab, its shell and its group over, live.
+  Future<void> _moveTabs(String id) async {
+    final onMove = widget.onMove;
+    if (onMove == null) return;
+    final targets = widget.moveTargets?.call() ?? const <MoveTarget>[];
+    MoveTarget? to;
+    if (targets.isNotEmpty) {
+      final picked = await showDialog<int>(
+        context: context,
+        builder: (context) => TuiDialog(
+          title: 'Move to window',
+          message: 'Move this tab to',
+          actions: [
+            TuiButton(
+              label: 'Cancel',
+              logName: 'Cancel',
+              variant: TuiButtonVariant.ghost,
+              onPressed: () => Navigator.pop(context),
+            ),
+          ],
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (i, target) in targets.indexed) ...[
+                  TuiSheetOption(
+                    label: target.name,
+                    onTap: () => Navigator.pop(context, i),
+                  ),
+                  const TuiDivider(),
+                ],
+                TuiSheetOption(
+                  label: 'New window',
+                  onTap: () => Navigator.pop(context, -1),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      if (picked == null || !mounted) return;
+      to = picked < 0 ? null : targets[picked];
+    }
+    final move = _moveOf(id);
+    if (move == null) return;
+    appLog.add('action tab move window');
+    await onMove(move, to);
   }
 
   /// Where a pane's New tab can open one: the Local shell, each WSL distro
@@ -838,6 +992,8 @@ class _TabsShellState extends State<TabsShell> {
       onNewTab: _newTabTargets,
       onEditHost: _editHost,
       groups: _groups,
+      moveLabel: _moveLabel,
+      onMove: widget.onMove == null ? null : (id) => unawaited(_moveTabs(id)),
       order: order,
       side: side,
       onReorder: (ids) =>
@@ -856,6 +1012,8 @@ class _TabsShellState extends State<TabsShell> {
               onOpenHost: widget.onOpenHost,
               onOpenLocal: widget.onOpenLocal,
               onOpenWsl: widget.onOpenWsl,
+              onResumeLocal: widget.onResumeLocal,
+              onResumeWsl: widget.onResumeWsl,
             ),
             for (final slot in slots)
               slot is TabGroup
@@ -969,10 +1127,18 @@ class TabStrip extends StatefulWidget {
     this.onSelectTransfers,
     this.onCloseTransfers,
     this.groups,
+    this.moveLabel,
+    this.onMove,
     this.order,
     this.onReorder,
     this.side,
   });
+
+  /// What a tab's Move to window says, or null where tabs cannot move.
+  final String? moveLabel;
+
+  /// Moves the tab named by id to another window: see `_moveTabs`.
+  final void Function(String id)? onMove;
 
   final List<TabRef> tabs;
 
@@ -1051,6 +1217,25 @@ String _nameOf(TabRef tab) => switch (tab.kind) {
   TabKind.web => tab.web!.title,
   TabKind.terminal => tab.session.title,
 };
+
+/// What the tab showing in [sessions] is called: how a window is named in the
+/// list of windows a tab can move to.
+String activeTabName(SessionManager sessions) {
+  final db = sessions.activeDb;
+  if (db != null) return db.title;
+  if (sessions.transfersActive) return 'Transfers';
+  final id = sessions.activeId;
+  final session = id == null
+      ? null
+      : sessions.sessions.where((s) => s.id == id).firstOrNull;
+  if (session == null) return 'Home';
+  return _nameOf((
+    session: session,
+    kind: sessions.activeKind,
+    path: sessions.activePath,
+    web: sessions.activeWeb,
+  ));
+}
 
 /// The same, for a database's tab.
 String _dbIdOf(DbTab tab) => 'database:${tab.id}';
@@ -1459,6 +1644,8 @@ class _TabStripState extends State<TabStrip> {
           ? () => _groupWith(id, slots, names, selects)
           : null,
       takeOutOfGroup: grouped ? () => groups!.leave(id) : null,
+      moveLabel: widget.moveLabel,
+      moveToWindow: widget.onMove == null ? null : () => widget.onMove!(id),
       swap: grouped ? () => groups!.swap(id) : null,
       closePane: ops.close,
       move: ops.move,
@@ -1523,6 +1710,14 @@ class _TabStripState extends State<TabStrip> {
         ('Group with…', () => _groupWith(id, slots, names, selects)),
       if (groups.of(id) != null) ('Take out of group', () => groups.leave(id)),
     ];
+  }
+
+  /// Move to window, for the tab [id], where tabs can move.
+  List<(String, VoidCallback)> _moveMenu(String id) {
+    final label = widget.moveLabel;
+    final move = widget.onMove;
+    if (label == null || move == null) return const [];
+    return [(label, () => move(id))];
   }
 
   /// Asks which tab, or group, [id] goes beside, and shows it there.
@@ -1772,6 +1967,7 @@ class _TabStripState extends State<TabStrip> {
             ('Close tab', () => widget.onClose(tab)),
           ..._paneMenu(ops),
           ...grouping(id),
+          ..._moveMenu(id),
         ],
       );
       if (tab.kind == TabKind.terminal) {
@@ -1793,7 +1989,11 @@ class _TabStripState extends State<TabStrip> {
         expand: single,
         onTap: select,
         onClose: () => widget.onCloseDatabase?.call(tab),
-        menu: menus[id] = [..._paneMenu(dbOps), ...grouping(id)],
+        menu: menus[id] = [
+          ..._paneMenu(dbOps),
+          ...grouping(id),
+          ..._moveMenu(id),
+        ],
       );
     }
     if (widget.showTransfers) {

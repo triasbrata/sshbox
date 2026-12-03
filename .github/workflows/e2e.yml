@@ -35,13 +35,6 @@ on:
       coverage:
         description: Percentage of lines of lib/ the flows reached, or empty
         value: ${{ jobs.run.outputs.coverage }}
-      gate:
-        description: >-
-          success or failure: the Android gate's verdict alone (the `run` job).
-          tag.yml promotes on this, not on the workflow's own result, which a
-          report-only job that GitHub cancels (no macOS runner acquired) turns
-          to failure or cancelled although no gate failed.
-        value: ${{ jobs.run.outputs.gate }}
   workflow_dispatch:
     inputs:
       tag:
@@ -55,7 +48,7 @@ on:
       only:
         description: Run every job, or one of them alone
         type: choice
-        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close]
+        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin]
         default: all
       block:
         description: One Android block to run alone after seed_host, or empty for every flow
@@ -493,7 +486,6 @@ jobs:
     timeout-minutes: 5
     outputs:
       coverage: ${{ steps.coverage.outputs.pct }}
-      gate: ${{ steps.verdict.outputs.gate }}
     steps:
       - name: Every shard passed
         env:
@@ -514,15 +506,6 @@ jobs:
         id: coverage
         if: always()
         run: echo "pct=" >> "$GITHUB_OUTPUT"
-
-      # The gate's verdict as an output, for tag.yml, which cannot read the
-      # job's result across the workflow call. job.status is success only if
-      # every step before it was: a failed "Every shard passed" makes it
-      # failure. A report-only job elsewhere in this workflow never reaches it.
-      - name: Verdict
-        id: verdict
-        if: always()
-        run: echo "gate=${{ job.status }}" >> "$GITHUB_OUTPUT"
 
   # The desktop build, driven on the real Linux GTK embedder under Xvfb:
   # integration_test/, through tools/e2e_desktop.sh. Nothing under test/ ever
@@ -774,6 +757,118 @@ jobs:
           E2E_CLOSE_ONLY: "1"
         run: tools/e2e_desktop.sh linux
 
+  # Linux, Resume session… on the Local shell's row (#393): a private tmux
+  # server, real X clicks under a window manager, tmux asked what it holds, and
+  # the app started again for h5. Report-only.
+  desktop-resume:
+    if: ${{ inputs.only == 'linux-resume' || inputs.only == 'linux-desktop' || !inputs.only || inputs.only == 'all' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Set the version
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          sed -i.orig "s/^version: .*/version: $VERSION/" pubspec.yaml && rm pubspec.yaml.orig
+
+      - name: Install the Linux build and Xvfb
+        timeout-minutes: 10
+        uses: ./.github/actions/apt-install
+        with:
+          args: >-
+            -yq clang cmake ninja-build pkg-config libgtk-3-dev
+            liblzma-dev libstdc++-12-dev libsecret-1-dev xvfb dbus-x11 gnome-keyring
+            tmux xclip dunst xdotool openbox x11-utils
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: Drive Resume session
+        timeout-minutes: 25
+        env:
+          E2E_PANE_ONLY: "1"
+          E2E_PANE_PHASES: "h1 h2 h3 h4 h5"
+        run: tools/e2e_desktop.sh linux
+
+  # Linux, terminal path links (#395): the one test alone, real tmux-less Local
+  # shell, mouse and key events through the binding. Report-only.
+  desktop-paths:
+    if: ${{ inputs.only == 'linux-paths' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Set the version
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          sed -i.orig "s/^version: .*/version: $VERSION/" pubspec.yaml && rm pubspec.yaml.orig
+
+      - name: Install the Linux build and Xvfb
+        timeout-minutes: 10
+        uses: ./.github/actions/apt-install
+        with:
+          args: >-
+            -yq clang cmake ninja-build pkg-config libgtk-3-dev
+            liblzma-dev libstdc++-12-dev libsecret-1-dev xvfb dbus-x11 gnome-keyring
+            tmux xclip dunst xdotool openbox x11-utils
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: Drive the path links
+        timeout-minutes: 25
+        run: tools/e2e_desktop.sh linux --plain-name 'a path with escaped or quoted spaces'
+
+  # Linux, Move to window… (#411): two windows under openbox, the live shell
+  # handed over, saved, and moved to a new window. Report-only.
+  desktop-movewin:
+    if: ${{ inputs.only == 'linux-movewin' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Set the version
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          sed -i.orig "s/^version: .*/version: $VERSION/" pubspec.yaml && rm pubspec.yaml.orig
+
+      - name: Install the Linux build and Xvfb
+        timeout-minutes: 10
+        uses: ./.github/actions/apt-install
+        with:
+          args: >-
+            -yq clang cmake ninja-build pkg-config libgtk-3-dev
+            liblzma-dev libstdc++-12-dev libsecret-1-dev xvfb dbus-x11 gnome-keyring
+            tmux xclip dunst xdotool openbox x11-utils
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: Drive Move to window
+        timeout-minutes: 25
+        env:
+          E2E_MW_ONLY: "1"
+          E2E_MW_PHASES: "mv1 mvr mv2 mv3"
+        run: tools/e2e_desktop.sh linux
+
   # macOS: the Cocoa embedder in the runner's own login session -- a window
   # nobody looks at, which is as headless as a Mac gets. Report-only, as the
   # Linux job is, and on every release: tag.yml waits on it, but at about ten
@@ -941,81 +1036,26 @@ jobs:
           if [ "$status" -eq 0 ]; then echo "✅ native crash scrub: all verdicts"; else echo "❌ native crash scrub failed ($status)"; fi
           exit $status
 
-  # macOS, the several-windows phases (#344): their own job, beside the smoke
-  # tests, so neither ceiling grows. Real mouse and key events come from a
-  # small tool compiled here (tools/mw_mac_tool.swift). Report-only.
-  desktop-macos-windows:
-    if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'macos-desktop' }}
-    runs-on: macos-latest
-    timeout-minutes: 40
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.tag }}
-
-      - name: Set the version
-        if: inputs.version != ''
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          sed -i.orig "s/^version: .*/version: $VERSION/" pubspec.yaml && rm pubspec.yaml.orig
-
-      - uses: ./.github/actions/flutter
-        timeout-minutes: 15
-
-      - name: Drive the several windows
-        timeout-minutes: 30
-        run: |
-          feed=http://127.0.0.1:47719
-          E2E_MW_ONLY=1 tools/e2e_desktop.sh macos \
-            --dart-define=JEANSH_UPDATE_HOST=$feed \
-            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
-            --dart-define=JEANSH_VERSION=1.0.0+1
-
-  # macOS, the close chain (#391): ⌘W and ⌘⇧W close a file tab, then a shell
-  # tab, then a lone Home's window, never the window while a tab is left;
-  # Ctrl+W stays the shell's; the red button and ⌘W ask with a live shell.
-  # Real key and mouse events from tools/mw_mac_tool.swift. Report-only.
-  desktop-macos-close:
+  # macOS, the phases that drive real mouse and key events from a small tool
+  # compiled here (tools/mw_mac_tool.swift), in ONE job as separate steps, one
+  # step each, beside the smoke tests' job: a release starts two macOS jobs and
+  # not four. GitHub's macOS arm64 runners are short of capacity, and a job it
+  # cannot place for ~16 minutes is cancelled ("The job was not acquired by
+  # Runner of type hosted even after multiple attempts", run 46966210364), so
+  # every macOS job is one more chance of that. Each step keeps the budget it
+  # had as a job of its own (no step's timeout was raised); the job's is their
+  # sum with the setup. A step that fails does not stop the next one. Report-only.
+  #   - the several-windows phases (#344);
+  #   - the close chain (#391): cmd+W and cmd+shift+W close a file tab, then a
+  #     shell tab, then a lone Home's window, never the window while a tab is
+  #     left; Ctrl+W stays the shell's; the red button and cmd+W ask with a live
+  #     shell;
+  #   - closing and moving panes (#385), the cmd variants, with tmux from Homebrew.
+  # `only: macos-desktop` runs all three; `only: macos-close` the close chain.
+  desktop-macos-phases:
     if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'macos-desktop' || inputs.only == 'macos-close' }}
     runs-on: macos-latest
-    timeout-minutes: 40
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.tag }}
-
-      - name: Set the version
-        if: inputs.version != ''
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          sed -i.orig "s/^version: .*/version: $VERSION/" pubspec.yaml && rm pubspec.yaml.orig
-
-      - uses: ./.github/actions/flutter
-        timeout-minutes: 15
-
-      - name: Drive the close chain
-        timeout-minutes: 25
-        env:
-          E2E_MW_ONLY: "1"
-          E2E_MW_PHASES: "mc1 mc2 mc3 mc4"
-        run: |
-          feed=http://127.0.0.1:47719
-          tools/e2e_desktop.sh macos \
-            --dart-define=JEANSH_UPDATE_HOST=$feed \
-            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
-            --dart-define=JEANSH_VERSION=1.0.0+1
-
-  # macOS, closing and moving panes (#385), the ⌘ variants: a job of its own.
-  # tmux from Homebrew, real mouse and key events from a small tool compiled
-  # here (tools/mw_mac_tool.swift). Report-only.
-  desktop-macos-panes:
-    if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'macos-desktop' }}
-    runs-on: macos-latest
-    timeout-minutes: 40
+    timeout-minutes: 110
     continue-on-error: true
     steps:
       - uses: actions/checkout@v7
@@ -1033,9 +1073,47 @@ jobs:
         timeout-minutes: 15
 
       - run: brew install tmux
+        if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'macos-desktop' }}
         timeout-minutes: 5
 
+      - name: Drive the several windows
+        if: ${{ !cancelled() && (!inputs.only || inputs.only == 'all' || inputs.only == 'macos-desktop') }}
+        timeout-minutes: 30
+        run: |
+          feed=http://127.0.0.1:47719
+          E2E_MW_ONLY=1 tools/e2e_desktop.sh macos \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
+
+      - name: Drive the close chain
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
+        env:
+          E2E_MW_ONLY: "1"
+          E2E_MW_PHASES: "mc1 mc2 mc3 mc4"
+        run: |
+          feed=http://127.0.0.1:47719
+          tools/e2e_desktop.sh macos \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
+
+      - name: Drive Move to window
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
+        env:
+          E2E_MW_ONLY: "1"
+          E2E_MW_PHASES: "mv1 mvr mv2 mv3"
+        run: |
+          feed=http://127.0.0.1:47719
+          tools/e2e_desktop.sh macos \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
+
       - name: Drive the panes
+        if: ${{ !cancelled() && (!inputs.only || inputs.only == 'all' || inputs.only == 'macos-desktop') }}
         timeout-minutes: 25
         env:
           E2E_PANE_ONLY: "1"

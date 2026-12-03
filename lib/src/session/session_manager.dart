@@ -306,6 +306,16 @@ class LiveSession extends ChangeNotifier {
   /// session was ended there. [startNewTmux] makes a new one instead.
   bool get tmuxGone => _tmuxGone;
 
+  /// Resume found no tmux session at all on the host, and said nothing else
+  /// is wrong: [startNewTmux] makes a new one instead.
+  bool _tmuxNone = false;
+  bool get tmuxNone => _tmuxNone;
+
+  /// Resume made this tab's host use tmux for this tab alone, the saved host
+  /// having it off: saved with the tab, so it comes back attached to the same
+  /// session after a restart rather than as a plain shell.
+  bool tmuxForced = false;
+
   /// True once, for a tab brought back from an earlier run that has not
   /// connected since: what makes it connect the first time it shows.
   bool takeAutoConnect() {
@@ -325,7 +335,9 @@ class LiveSession extends ChangeNotifier {
     if (!ownTmux) _tmuxName = _newTmuxName();
     _checkTmux = false;
     _attachTmuxOnly = false;
+    _pickTmux = false;
     _tmuxGone = false;
+    _tmuxNone = false;
   }
 
   /// Files that were open over this session when the app last went away,
@@ -810,6 +822,7 @@ class LiveSession extends ChangeNotifier {
       '${isLocalHostId(host.id) ? ' local' : ' ssh'}${host.useTmux ? ' tmux' : ''}',
     );
     _error = null;
+    _tmuxNone = false;
     _authBanner = null;
     _authUrl = null;
     _notify();
@@ -1107,6 +1120,10 @@ class LiveSession extends ChangeNotifier {
     final found = TmuxSession.parseList(lines);
     if (!current()) return null;
     if (found.isEmpty || ask == null) {
+      // Nothing printed at all is a host with tmux and no sessions; any text
+      // is the host saying something else is wrong, which a new session
+      // would meet too.
+      _tmuxNone = lines.every((line) => line.trim().isEmpty);
       _error = lines.lastWhere(
         (line) => line.trim().isNotEmpty,
         orElse: () => 'No tmux sessions are running on ${host.displayName}.',
@@ -2349,6 +2366,66 @@ class SessionManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Takes the tab [id] out of this window for another, with its connection
+  /// untouched: nothing is closed, disconnected or disposed, so the shell,
+  /// its scrollback and every tab hanging off it carry on in whichever window
+  /// [adopt]s it. The tab showing lands where closing it would: on the tab
+  /// shown before it, else the host list. Null when there is no such tab.
+  LiveSession? release(int id) {
+    final ids = _sessions.keys.toList();
+    final index = ids.indexOf(id);
+    final session = _sessions.remove(id);
+    if (session == null) return null;
+    appLog.add('tab: moved terminal for session $id to another window');
+    session.removeListener(_onSessionChanged);
+    _recent.removeWhere((tab) => tab.id == id);
+    if (_activeId == id) {
+      _activeId = index > 0 ? ids[index - 1] : null;
+      _activeKind = TabKind.terminal;
+      _activePath = null;
+      _activeWeb = null;
+      _activeDb = null;
+      _transfersActive = false;
+      _landOnRecent();
+    }
+    if (identical(_active, session)) {
+      _active = _activeId == null ? null : _sessions[_activeId];
+    }
+    notifyListeners();
+    return session;
+  }
+
+  /// Starts saving this window's tabs as they change, for a window that has
+  /// nothing to bring back and so never ran [restoreTabs]: tabs moved into
+  /// it have to be there at the next start.
+  void beginSaving() {
+    if (_saving) return;
+    _saving = true;
+    notifyListeners();
+  }
+
+  /// Takes in a session another window [release]d: at the end of the strip,
+  /// shown, and from now on asking this window for what a manager is asked.
+  void adopt(LiveSession session) {
+    session.onOpenPath = (path) => openFile(session.id, path);
+    session.onOpenRefused = onOpenRefused;
+    session.onOpenDropped = onOpenDropped;
+    session.onOpenProblem = onOpenProblem;
+    session.forwarder.forwardedElsewhere = (port) =>
+        sessionsFor(session.host.id)
+            .any((s) => s != session && s.forwarder.isForwarding(port));
+    appLog.add('tab: took in terminal for session ${session.id}');
+    add(session);
+  }
+
+  /// Takes a database's tab in from another window, and shows it. A database
+  /// already open here just goes back to its tab.
+  void adoptDb(DbTab tab) {
+    final own = _dbTabs.where((t) => t.db.id == tab.db.id).firstOrNull;
+    if (own == null) _dbTabs.add(tab);
+    select(null, db: own ?? tab);
+  }
+
   /// Hands an edited profile to every session open on its host, so their
   /// tab names, next reconnects and file tree roots follow the edit instead
   /// of the profile as it was when each tab opened.
@@ -2421,6 +2498,7 @@ class SessionManager extends ChangeNotifier {
           {
             'hostId': session.host.id,
             'tmux': session.tmuxName,
+            if (session.tmuxForced) 'tmuxForced': true,
             // Whether the chat tab was on the strip, never what was said in
             // it: the conversation lives in the Claude the host ran, and that
             // went when the app did.
@@ -2487,9 +2565,13 @@ class SessionManager extends ChangeNotifier {
         if (tab is! Map<String, dynamic>) continue;
         final id = tab['hostId'];
         final local = id is String ? localShell?.call(id) : null;
-        final host =
+        final saved =
             local?.host ?? hosts.where((host) => host.id == id).firstOrNull;
-        if (host == null) continue;
+        if (saved == null) continue;
+        // A tab Resume opened on a host with tmux off comes back on tmux, the
+        // host itself staying as saved.
+        final forced = tab['tmuxForced'] == true && !saved.useTmux;
+        final host = forced ? saved.copyWith(useTmux: true) : saved;
         final tmux = tab['tmux'];
         final session = create(
           host,
@@ -2502,6 +2584,7 @@ class SessionManager extends ChangeNotifier {
               : null,
           restored: true,
         );
+        session.tmuxForced = forced;
         session._chatOpen = tab['chat'] == true;
         session._gitOpen = tab['git'] == true;
         session._restoredFiles.addAll(

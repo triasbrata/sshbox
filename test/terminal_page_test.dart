@@ -707,6 +707,36 @@ void main() {
       expect(find.byType(FileBrowserPage), findsNothing);
     });
 
+    testWidgets('a shell-escaped or quoted path with spaces opens the real '
+        'file, and foo\\ bar with no path in front opens nothing', (
+      tester,
+    ) async {
+      await pumpPage(tester);
+      await shell.files.writeText('/home/me/ini file(20).txt', 'x');
+      await shell.files.writeText('/home/me/foo bar', 'x');
+      tester
+          .widget<TerminalView>(find.byType(TerminalView))
+          .terminal
+          .write(
+            "\r\n~/ini\\ file\\(20\\).txt\r\n'~/ini file(20).txt'\r\nfoo\\ bar",
+          );
+      await tester.pump();
+
+      for (final row in [1, 2]) {
+        opened.clear();
+        await tester.tap(find.text('CTRL'));
+        await tester.pump();
+        await tapColumn(tester, 8, row: row);
+        expect(opened, ['/home/me/ini file(20).txt'], reason: 'row $row');
+      }
+
+      opened.clear();
+      await tester.tap(find.text('CTRL'));
+      await tester.pump();
+      await tapColumn(tester, 1, row: 3);
+      expect(opened, isEmpty);
+    });
+
     testWidgets('a path that is not there says so in a red toast', (
       tester,
     ) async {
@@ -1188,6 +1218,7 @@ void main() {
               splitStacked: log('horizontally'),
               groupWith: log('group'),
               takeOutOfGroup: log('out'),
+              moveToWindow: log('window'),
               swap: log('swap'),
               closePane: log('close pane'),
               move: {
@@ -1210,6 +1241,7 @@ void main() {
             'Split pane horizontally',
             'Move into a group…',
             'Take out of group',
+            'Move to window…',
             'Swap with the next pane',
             'Move pane left',
             'Move pane right',
@@ -1236,6 +1268,7 @@ void main() {
             'horizontally',
             'group',
             'out',
+            'window',
             'swap',
             'left',
             'right',
@@ -1268,6 +1301,7 @@ void main() {
             'Split pane horizontally',
             'Move into a group…',
             'Take out of group',
+            'Move to window…',
             'Swap with the next pane',
             'Move pane left',
             'Move pane right',

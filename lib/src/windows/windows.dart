@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../session/session_manager.dart';
 import '../telemetry/app_log.dart';
+import '../ui/tab_groups.dart';
 
 /// Whether the window a widget is in is the one the user is in, the key
 /// window.
@@ -323,7 +324,8 @@ class AppWindow {
     required this.key,
     required this.sessions,
     this.frame,
-  });
+    TabGroups? groups,
+  }) : groups = groups ?? TabGroups();
 
   /// The runner's id for it, and null until it has one.
   int id;
@@ -336,12 +338,52 @@ class AppWindow {
 
   final SessionManager sessions;
 
+  /// The tab groups of its strip. Here rather than in the strip so a group
+  /// moved from another window is waiting when the strip is built.
+  final TabGroups groups;
+
   /// Where it was last seen, saved to open it there again.
   WindowFrame? frame;
 
   /// What the window's own `MaterialApp` navigates with.
   final navigator = GlobalKey<NavigatorState>();
 }
+
+/// Another window a tab can move to, and what to call it.
+typedef MoveTarget = ({AppWindow window, String name});
+
+/// What a move of tabs to another window takes along, which the strip
+/// worked out from the tab the user chose.
+class TabMove {
+  const TabMove({
+    this.sessionIds = const [],
+    this.databases = const [],
+    this.groups = const [],
+    this.show,
+  });
+
+  /// The shells that move, with every tab hanging off each.
+  final List<int> sessionIds;
+
+  /// The databases' tabs that move.
+  final List<DbTab> databases;
+
+  /// The groups that move, each made new for the window it goes to, holding
+  /// only the tabs that move.
+  final List<TabGroup> groups;
+
+  /// The tab the user chose, which is the one showing in the other window.
+  final ({int? id, TabKind kind, String? path, WebTab? web, DbTab? db})? show;
+}
+
+/// Names for windows listed side by side: each window's own, with a number
+/// after one that another shares.
+List<String> windowNames(List<String> names) => [
+  for (final (i, name) in names.indexed)
+    names.where((other) => other == name).length == 1
+        ? name
+        : '$name (${names.take(i + 1).where((other) => other == name).length})',
+];
 
 /// What is saved of the windows: `sshbox.windows.v1` holds, for each open
 /// window in order, where its tabs are saved and where it was. The first
@@ -531,6 +573,60 @@ class WindowSet extends ChangeNotifier {
     _focused = id;
     await _save();
     return window;
+  }
+
+  /// Moves tabs from [from] to [to], or to a window opened for them when
+  /// [to] is null, and brings that window to the front. The shells keep their
+  /// connections: they are handed over, not closed and made again. [from]
+  /// stays, on the tab it was in before, or on its host list when nothing
+  /// else is left. Null when the move cannot be made: a window not in the
+  /// set, [to] the same as [from], or a runner that opens no window.
+  Future<AppWindow?> moveTabs(
+    AppWindow from,
+    TabMove move, {
+    AppWindow? to,
+  }) async {
+    if (!identical(_windows[from.id], from)) return null;
+    if (to != null && (identical(to, from) || !_windows.containsKey(to.id))) {
+      return null;
+    }
+    final target = to ?? await openNew();
+    if (target == null) return null;
+    _log('moveTabs from id=${from.id} to id=${target.id} $_state');
+    target.sessions.beginSaving();
+    for (final id in move.sessionIds) {
+      final session = from.sessions.release(id);
+      if (session != null) target.sessions.adopt(session);
+    }
+    for (final tab in move.databases) {
+      from.sessions.closeDb(tab);
+      target.sessions.adoptDb(tab);
+    }
+    from.groups.forget([for (final g in move.groups) ...g.ids]);
+    for (final group in move.groups) {
+      target.groups.adopt(group);
+    }
+    final show = move.show;
+    if (show != null) {
+      target.sessions.select(
+        show.id,
+        kind: show.kind,
+        path: show.path,
+        web: show.web,
+        // The tab the window has for that database, which is not the one
+        // that moved if it already held the same one.
+        db: show.db == null
+            ? null
+            : target.sessions.dbTabs
+                  .where((tab) => tab.db.id == show.db!.db.id)
+                  .firstOrNull,
+      );
+    }
+    _focused = target.id;
+    notifyListeners();
+    await backend.activate(target.id);
+    await _save();
+    return target;
   }
 
   void _heard(WindowEvent event) {
