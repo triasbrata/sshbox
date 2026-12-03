@@ -2161,15 +2161,43 @@ List<String> _mvTabs(int view) => [
 
 /// The tab chip's own label, in [view]: the topmost text of that name.
 Element _mvChip(int view, String name) {
-  final found = _in(find.text(name), view).toList()
-    ..sort(
-      (a, b) => (a.renderObject! as RenderBox)
-          .localToGlobal(Offset.zero)
-          .dy
-          .compareTo(
-            (b.renderObject! as RenderBox).localToGlobal(Offset.zero).dy,
-          ),
-    );
+  // On Windows the shell is PowerShell and names its tab itself: the chip is
+  // found by the close button it holds.
+  final found =
+      (Platform.isWindows
+              ? _in(
+                  find.ancestor(
+                    of: find.byWidgetPredicate(
+                      (w) =>
+                          w is Tooltip &&
+                          (w.message ?? '').startsWith('Close ') &&
+                          !const [
+                            'Close files',
+                            'Close file',
+                            'Close pane',
+                          ].contains(w.message),
+                    ),
+                    matching: find.byType(InkWell),
+                  ),
+                  view,
+                )
+              : _in(find.text(name), view))
+          .toList()
+        ..sort((a, b) {
+          final ba = a.renderObject! as RenderBox;
+          final bb = b.renderObject! as RenderBox;
+          if (Platform.isWindows) {
+            // The nearest ancestor is the chip's own: the smallest.
+            final byArea = (ba.size.width * ba.size.height).compareTo(
+              bb.size.width * bb.size.height,
+            );
+            if (byArea != 0) return byArea;
+          }
+          final pa = ba.localToGlobal(Offset.zero);
+          final pb = bb.localToGlobal(Offset.zero);
+          final byRow = pa.dy.round().compareTo(pb.dy.round());
+          return byRow != 0 ? byRow : pa.dx.compareTo(pb.dx);
+        });
   if (found.isEmpty) fail('no "$name" in view $view');
   return found.first;
 }
@@ -2545,7 +2573,6 @@ Future<void> _mvGroup(WidgetTester tester) async {
 /// A window's two: B's Maximize, Minimize, restore and Close act on B alone,
 /// with the tabs along the top or, with [side], down the left.
 Future<void> _wButtons(WidgetTester tester, {required bool side}) async {
-  await _launch(tester);
   if (side) {
     await tabPosition.choose(TabPosition.left);
     await tester.pump(const Duration(seconds: 1));
@@ -2566,7 +2593,18 @@ Future<Offset> _wCenter(Element e, int view) async {
 /// Hover colours, the answers to WM_NCHITTEST at the maximize button and at
 /// every edge and corner, and a real drag of each edge.
 Future<void> _wHit(WidgetTester tester) async {
-  await _launch(tester);
+  final binding = IntegrationTestWidgetsFlutterBinding.instance;
+  // The pointer the OS moves is a device's, which the binding drops unless it
+  // is told to pass it on.
+  binding.shouldPropagateDevicePointerEvents = true;
+  try {
+    await _wHitBody(tester);
+  } finally {
+    binding.shouldPropagateDevicePointerEvents = Platform.isMacOS;
+  }
+}
+
+Future<void> _wHitBody(WidgetTester tester) async {
   final ids = await _windowsAre(tester, 1);
   final id = ids[0];
   final view = _views().single;
@@ -2699,7 +2737,6 @@ Future<(int, int)> _winClientOrigin(String id) async {
 /// Alt+F10 and Alt+F reach a program in the terminal: the window's menu key
 /// handling takes none of them.
 Future<void> _wAlt(WidgetTester tester) async {
-  await _launch(tester);
   final ids = await _windowsAre(tester, 1);
   final a = _views().single;
   await _click(tester, ids[0], a, await _first(tester, _card, a, 'the card'));
