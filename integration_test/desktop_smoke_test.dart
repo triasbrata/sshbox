@@ -6834,12 +6834,17 @@ touch '${done.path}'
         view,
         'powershell -NoProfile -ExecutionPolicy Bypass -File "${script.path}"',
       );
-      await _until(
-        tester,
-        ready.existsSync,
-        'the stand-in to start reading',
-        timeout: const Duration(seconds: 40),
-      );
+      try {
+        await _until(
+          tester,
+          ready.existsSync,
+          'the stand-in to start reading',
+          timeout: const Duration(seconds: 40),
+        );
+      } on TestFailure {
+        debugPrint('WINSSH the terminal reads: ${_text(view).join(" | ")}');
+        rethrow;
+      }
       await tester.pump(const Duration(milliseconds: 500));
       expect(view.terminal.bracketedPasteMode, isTrue);
       await _paste(tester);
