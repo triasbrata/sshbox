@@ -76,6 +76,16 @@ void main() {
             await _p7(tester);
           case 'c1':
             await _c1(tester);
+          case 'h1':
+            await _h1(tester);
+          case 'h2':
+            await _h2(tester);
+          case 'h3':
+            await _h3(tester);
+          case 'h4':
+            await _h4(tester);
+          case 'h5':
+            await _h5(tester);
           case 'm1':
             await _m1(tester);
           case 'm2':
@@ -917,6 +927,237 @@ Future<void> _m2(WidgetTester tester) async {
   expect(await _sessionAlive(), isTrue);
   expect(_tabCloses, findsOneWidget);
   _trace('m2: ⌘⇧W closed the focused pane: ${await _panes()}');
+}
+
+// ---- #393: Resume session… on the Local shell's row.
+
+Future<List<String>> _sessionNames() async {
+  final listed = await Process.run('tmux', [
+    'list-sessions',
+    '-F',
+    '#{session_name}',
+  ]);
+  if (listed.exitCode != 0) return [];
+  return [
+    for (final line in '${listed.stdout}'.trim().split('\n'))
+      if (line.isNotEmpty) line,
+  ];
+}
+
+Future<int> _clientsOn(String session) async {
+  final listed = await Process.run('tmux', [
+    'list-clients',
+    '-t',
+    session,
+    '-F',
+    'x',
+  ]);
+  if (listed.exitCode != 0) return 0;
+  return '${listed.stdout}'
+      .trim()
+      .split('\n')
+      .where((l) => l.isNotEmpty)
+      .length;
+}
+
+/// A session of the user's own, on the machine's default tmux server, with a
+/// marker on its screen.
+Future<void> _makeMine() async {
+  final made = await Process.run('tmux', [
+    'new-session',
+    '-d',
+    '-s',
+    'mine',
+    '-x',
+    '100',
+    '-y',
+    '30',
+    'sh -c "echo MINE-READY; exec sh"',
+  ]);
+  expect(made.exitCode, 0, reason: 'tmux new-session: ${made.stderr}');
+}
+
+bool _anyTerminalSays(String text) =>
+    _terminals().any((t) => _text(t).any((l) => l.contains(text)));
+
+/// A right-click on the Local shell row, and its Resume session… item.
+Future<void> _resume(WidgetTester tester) async {
+  await _click(tester, tester.getCenter(_homeCard('Local shell')), button: 3);
+  await _click(tester, await _menuItem(tester, 'Resume session…'));
+}
+
+/// Resume's list, one pick: the row for [name] clicked once the sheet lists it.
+Future<void> _pickMine(WidgetTester tester) async {
+  final row = find.textContaining('mine');
+  await _until(
+    tester,
+    () =>
+        _label('Resume a tmux session').evaluate().isNotEmpty &&
+        row.evaluate().isNotEmpty,
+    'the sheet to list the tmux sessions, mine among them',
+    timeout: const Duration(seconds: 30),
+  );
+  await tester.pump(const Duration(milliseconds: 600));
+  _trace('the sheet lists: ${await _sessionNames()}');
+  await _click(tester, tester.getCenter(row.first));
+}
+
+/// h1. With tmux on for the Local shell: Resume lists the user's session, a
+/// pick joins it, and no session of the app's is made.
+Future<void> _h1(WidgetTester tester) async {
+  await _launch(tester);
+  await localTmux.choose(on: true);
+  await _makeMine();
+  await _resume(tester);
+  await _pickMine(tester);
+  await _until(
+    tester,
+    () => _anyTerminalSays('MINE-READY'),
+    'the tab to show the session mine',
+    timeout: const Duration(seconds: 30),
+  );
+  await _until(
+    tester,
+    () async => await _clientsOn('mine') >= 1,
+    'a client attached to mine',
+  );
+  expect(await _sessionNames(), ['mine'], reason: 'a session was made');
+  expect(_tabCloses, findsOneWidget);
+  _trace(
+    'h1: Resume joined mine (${await _clientsOn('mine')} client), made none',
+  );
+}
+
+/// h2. No session at all: Resume says so and makes nothing; New session then
+/// makes one.
+Future<void> _h2(WidgetTester tester) async {
+  await _launch(tester);
+  await localTmux.choose(on: true);
+  expect(await _sessionNames(), isEmpty);
+  await _resume(tester);
+  final none = find.textContaining('No tmux sessions are running');
+  await _until(
+    tester,
+    () => none.evaluate().isNotEmpty,
+    'the sheet to say no tmux session runs',
+    timeout: const Duration(seconds: 30),
+  );
+  await tester.pump(const Duration(seconds: 2));
+  expect(_button('New session'), findsOneWidget);
+  expect(await _sessionNames(), isEmpty, reason: 'Resume made a session');
+  expect(_tabCloses, findsNothing, reason: 'a tab opened by itself');
+  _trace('h2: no sessions said, New session offered, nothing made');
+  await _click(tester, tester.getCenter(_button('New session')));
+  await _until(
+    tester,
+    () async => (await _sessionNames()).any((n) => n.startsWith('sshbox-')),
+    'New session to make an sshbox- session',
+    timeout: const Duration(seconds: 30),
+  );
+  _trace('h2: New session made ${await _sessionNames()}');
+}
+
+/// h3. With tmux off for the Local shell, Resume is still offered and joins
+/// mine; the shell's own setting is untouched, so a tap on the row after it is
+/// a plain shell.
+Future<void> _h3(WidgetTester tester) async {
+  await _launch(tester);
+  await localTmux.choose(on: false);
+  await _makeMine();
+  await _resume(tester);
+  await _pickMine(tester);
+  await _until(
+    tester,
+    () => _anyTerminalSays('MINE-READY'),
+    'the tab to show the session mine with tmux off',
+    timeout: const Duration(seconds: 30),
+  );
+  await _until(
+    tester,
+    () async => await _clientsOn('mine') >= 1,
+    'a client attached to mine',
+  );
+  _trace('h3: Resume joined mine with tmux off');
+  // Home, and the row tapped: a new tab that is a plain shell.
+  await _click(tester, tester.getCenter(find.bySemanticsLabel('Home').first));
+  await _until(
+    tester,
+    () => _homeCard('Local shell').evaluate().isNotEmpty,
+    'Home',
+  );
+  await _click(tester, tester.getCenter(_homeCard('Local shell')));
+  await _until(
+    tester,
+    () => _tabCloses.evaluate().length == 2,
+    'a second tab, a plain shell',
+    timeout: const Duration(seconds: 30),
+  );
+  await tester.pump(const Duration(seconds: 3));
+  expect(await _sessionNames(), [
+    'mine',
+  ], reason: 'the plain tab made a session');
+  _trace('h3: the row after Resume is a plain shell, no sshbox- session');
+}
+
+/// h4, the first half of a restart: Resume on a Local shell with tmux off, and
+/// the app ended with the tab open. h5 is the app started again.
+Future<void> _h4(WidgetTester tester) async {
+  await _launch(tester);
+  await localTmux.choose(on: false);
+  await _makeMine();
+  await _resume(tester);
+  await _pickMine(tester);
+  await _until(
+    tester,
+    () => _anyTerminalSays('MINE-READY'),
+    'the tab to show the session mine',
+    timeout: const Duration(seconds: 30),
+  );
+  await tester.pump(const Duration(seconds: 2));
+  _trace('h4: resumed mine with tmux off, ending the app with the tab open');
+}
+
+/// h5. The app started again on h4's data and tmux server: the tab comes back
+/// attached to mine, and no session of the app's is made.
+Future<void> _h5(WidgetTester tester) async {
+  expect(await _sessionNames(), ['mine'], reason: 'h4 left no session mine');
+  await app.main();
+  await _until(
+    tester,
+    () => find.byTooltip('Settings').evaluate().isNotEmpty,
+    'Home',
+  );
+  await _until(
+    tester,
+    () => _tabCloses.evaluate().length == 1,
+    'the restored tab',
+  );
+  // The tab is shown when its chip is clicked, as a restored one is connected
+  // when first shown: the strip's own "Local shell", above the row's.
+  if (!_anyTerminalSays('MINE-READY')) {
+    final chips = find.text('Local shell').evaluate().toList()
+      ..sort(
+        (a, b) => tester
+            .getCenter(find.byWidget(a.widget))
+            .dy
+            .compareTo(tester.getCenter(find.byWidget(b.widget)).dy),
+      );
+    await _click(tester, tester.getCenter(find.byWidget(chips.first.widget)));
+  }
+  await _until(
+    tester,
+    () => _anyTerminalSays('MINE-READY'),
+    'the restored tab to show the session mine',
+    timeout: const Duration(seconds: 40),
+  );
+  await _until(
+    tester,
+    () async => await _clientsOn('mine') >= 1,
+    'a client attached to mine again',
+  );
+  await tester.pump(const Duration(seconds: 2));
+  expect(await _sessionNames(), ['mine'], reason: 'the restart made a session');
+  _trace('h5: the restored tab is attached to mine, no sshbox- session');
 }
 
 // ---- #391: the close chord and the pane focused before.
