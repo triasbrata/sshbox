@@ -779,6 +779,12 @@ Future<void> _buttons(WidgetTester tester) async {
   await tester.pump(const Duration(seconds: 1));
   await Future<void>.delayed(const Duration(milliseconds: 600));
   await tester.pump(const Duration(milliseconds: 400));
+  // The pointer is still over where the maximize button was, which the runner
+  // answers as the window's own: moved off first.
+  if (Platform.isWindows) {
+    await winHover(ids[1], 300, 300);
+    await tester.pump(const Duration(milliseconds: 300));
+  }
 
   await _click(
     tester,
@@ -789,7 +795,8 @@ Future<void> _buttons(WidgetTester tester) async {
   await _until(
     tester,
     () async => (await _state(ids[1])).startsWith('IsUnMapped'),
-    'B to minimize (${await _state(ids[1])})',
+    'B to minimize (B ${await _state(ids[1])}, A ${await _state(ids[0])}, '
+    'rects ${await _rect(ids[1])} / ${await _rect(ids[0])})',
   );
   expect(
     (await _state(ids[0])).startsWith('IsViewable'),
