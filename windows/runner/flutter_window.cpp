@@ -123,6 +123,11 @@ LRESULT CALLBACK ViewProc(HWND view, UINT message, WPARAM wparam,
   if (IsPointerMessage(message) && GetProp(view, kClosingProp) != nullptr) {
     return 0;
   }
+  if (message == WM_LBUTTONDOWN || message == WM_LBUTTONUP) {
+    runner_log::Write("view: %s at %d,%d",
+                      message == WM_LBUTTONDOWN ? "left down" : "left up",
+                      GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam));
+  }
   if (message == WM_NCHITTEST &&
       SendMessage(GetParent(view), WM_NCHITTEST, wparam, lparam) !=
           HTCLIENT) {
@@ -395,6 +400,9 @@ void FlutterWindow::OnWindowCall(
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
   // A window after the first says which it is, in a map beside what it asks.
   const flutter::EncodableValue* arguments = call.arguments();
+  if (call.method_name() != "maximizeButton") {
+    runner_log::Write("window id %d: call %s", id_, call.method_name().c_str());
+  }
   FlutterWindow* target = this;
   if (const auto* view = Field(arguments, "view")) {
     target = nullptr;
@@ -404,6 +412,7 @@ void FlutterWindow::OnWindowCall(
       }
     }
     if (target == nullptr) {
+      runner_log::Write("call %s for an unknown view", call.method_name().c_str());
       result->Success();
       return;
     }
@@ -668,6 +677,8 @@ void FlutterWindow::OnWindowsCall(
       }
       if (target != nullptr && target->GetHandle() != nullptr) {
         HWND hwnd = target->GetHandle();
+        runner_log::Write("place %d: zoomed %d, asked for maximized %d", id,
+                          IsZoomed(hwnd) ? 1 : 0, maximized ? 1 : 0);
         if (IsZoomed(hwnd)) ShowWindow(hwnd, SW_RESTORE);
         target->ApplyPlacement(rect, false);
         if (maximized) ShowWindow(hwnd, SW_MAXIMIZE);
@@ -732,6 +743,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     // Windows would draw a classic caption button of its own for these.
     case WM_NCLBUTTONDOWN:
     case WM_NCLBUTTONDBLCLK:
+      runner_log::Write("window id %d: nc button %s hit %d", id_,
+                        message == WM_NCLBUTTONDOWN ? "down" : "double click",
+                        static_cast<int>(wparam));
       if (wparam == HTMAXBUTTON) return 0;
       break;
     case WM_NCLBUTTONUP:
