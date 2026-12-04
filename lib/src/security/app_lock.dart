@@ -68,7 +68,7 @@ class PlatformSecureWindow implements SecureWindow {
   Future<void> set(bool on) async {
     if (defaultTargetPlatform != TargetPlatform.android) return;
     try {
-      await _channel.invokeMethod<void>('secureWindow', on);
+      // mutation: the channel call is gone
     } on MissingPluginException {
       // A test or a build with no native half.
     }
