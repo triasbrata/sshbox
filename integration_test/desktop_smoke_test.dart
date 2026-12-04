@@ -7032,12 +7032,12 @@ touch '${done.path}'
       void copy(String text) =>
           _run(view, "printf '\\033]52;c;%s\\a' \"\$(printf $text | base64)\"");
       final dialog = find.ancestor(
-        of: find.text('Copy to the clipboard?'),
+        of: _textHas('Copy to the clipboard?'),
         matching: find.byType(TuiDialog),
       );
       Future<void> asked(String size) => _until(
         tester,
-        () => find.text('Copy to the clipboard?').evaluate().isNotEmpty,
+        () => _textHas('Copy to the clipboard?').evaluate().isNotEmpty,
         'the question before the copy of $size',
       );
 
@@ -7065,7 +7065,7 @@ touch '${done.path}'
       await tester.tap(_label('Allow'));
       await _until(
         tester,
-        () => find.text('Copy to the clipboard?').evaluate().isEmpty,
+        () => _textHas('Copy to the clipboard?').evaluate().isEmpty,
         'the dialog to go',
       );
       await tester.runAsync(() async {
@@ -7081,7 +7081,7 @@ touch '${done.path}'
       await asked('second');
       await tester.tap(_label('Deny'));
       await tester.pump(const Duration(seconds: 2));
-      expect(find.text('Copy to the clipboard?'), findsNothing);
+      expect(_textHas('Copy to the clipboard?'), findsNothing);
       expect(await clip(), 'before', reason: 'Deny keeps the old value');
 
       // Always for this host: this copy goes, and the next asks nothing.
@@ -7103,14 +7103,14 @@ touch '${done.path}'
         }
       });
       expect(await clip(), 'fourth', reason: 'the trusted host copies');
-      expect(find.text('Copy to the clipboard?'), findsNothing);
+      expect(_textHas('Copy to the clipboard?'), findsNothing);
 
       // Never: no dialog, no copy, whatever was trusted.
       await clipboardWrite.choose(ClipboardWrite.never);
       await put('before');
       copy('fifth');
       await tester.pump(const Duration(seconds: 3));
-      expect(find.text('Copy to the clipboard?'), findsNothing);
+      expect(_textHas('Copy to the clipboard?'), findsNothing);
       expect(await clip(), 'before', reason: 'Never copies nothing');
       debugPrint('CLIP PASS: ask, allow, deny, always, never');
       await _closeTabs(tester);
