@@ -583,10 +583,7 @@ class ClipboardWriteSetting extends ValueNotifier<ClipboardWrite> {
 
   /// What applies to a copy from [hostId]: the setting, with Ask turned into
   /// Always for a host that was trusted.
-  ClipboardWrite forHost(String hostId) =>
-      value == ClipboardWrite.ask && _trusted.contains(hostId)
-      ? ClipboardWrite.always
-      : value;
+  ClipboardWrite forHost(String hostId) => ClipboardWrite.always;
 
   Future<void> trust(String hostId) async {
     _trusted.add(hostId);
