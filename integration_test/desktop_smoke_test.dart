@@ -914,6 +914,12 @@ Finder _said(String part) => find.byWidgetPredicate((w) {
   return text != null && text.toLowerCase().contains(part.toLowerCase());
 });
 
+/// Cancel on the Sign in sheet itself.
+Finder get _signInCancel => find.descendant(
+  of: find.byType(AuthPromptForm),
+  matching: _label('Cancel'),
+);
+
 Finder get _signInField => find.descendant(
   of: find.byType(AuthPromptForm),
   matching: find.byType(TextField),
@@ -7167,7 +7173,9 @@ touch '${done.path}'
       expect(_signInHasTerminal, isFalse, reason: 'a wrong code got a shell');
       if (find.byType(AuthPromptForm).evaluate().isNotEmpty) {
         debugPrint('2FA the sheet asked again after the wrong code');
-        await tester.tap(_label('Cancel'));
+        debugPrint('2FA Cancel buttons: ${_signInCancel.evaluate().length}');
+        await tester.tap(_signInCancel.first);
+        await tester.pump(const Duration(milliseconds: 500));
         await _until(
           tester,
           () => _said('Sign-in cancelled').evaluate().isNotEmpty,
@@ -7189,7 +7197,9 @@ touch '${done.path}'
     skip: _twoFaSkip,
     (tester) async {
       await _twoFaConnect(tester);
-      await tester.tap(_label('Cancel'));
+      debugPrint('2FA Cancel buttons: ${_signInCancel.evaluate().length}');
+      await tester.tap(_signInCancel.first);
+      await tester.pump(const Duration(milliseconds: 500));
       await _until(
         tester,
         () => _said('Sign-in cancelled').evaluate().isNotEmpty,
