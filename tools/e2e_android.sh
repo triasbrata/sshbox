@@ -3116,9 +3116,17 @@ mkdir -p "$HOME/jn-bin" || exit 1
 cat >"$HOME/jn-bin/curl" <<'EOF'
 #!/bin/sh
 s=0 u=0 k=0
+# The secret is in a private file, a line a port, the port being the one in
+# the URL; the environment carries none.
+np=${LC_SSHBOX_NOTIFY_URL#http://127.0.0.1:}
+np=${np%%/*}
+ns=
+while IFS=' ' read -r p v; do
+  if [ "$p" = "$np" ]; then ns=$v; fi
+done <"$HOME/.config/jeansh/notify-secret"
 for a in "$@"; do
-  if [ -n "$LC_SSHBOX_NOTIFY_SECRET" ]; then
-    case $a in *"$LC_SSHBOX_NOTIFY_SECRET"*) s=$((s + 1)) ;; esac
+  if [ -n "$ns" ]; then
+    case $a in *"$ns"*) s=$((s + 1)) ;; esac
   fi
   case $a in http://127.0.0.1:*) u=1 ;; esac
   [ "$a" = -K ] && k=1
@@ -3138,7 +3146,10 @@ EOS2
   echo "::group::open_notify_hardening: notify"
   flow open_notify_hardening -e STEP=notify || onh_fail "the notify flow failed"
   echo "jeansh notify said: [$(onh_cat jn1.err | tr '\n' ' ')] then [$(onh_cat jn2.err | tr '\n' ' ')]"
-  onh_expect "notify: the shell has the direct URL and secret" "$(onh_cat jn.has | tr -d ' \n')" 2
+  onh_expect "notify: the shell has the direct URL, and no secret in its environment" \
+    "$(onh_cat jn.has | tr -d ' \n')/$(onh_cat jn.envsecret | tr -d ' \n')" 1/0
+  onh_expect "notify: the secret is a private file, one line for the connection" \
+    "$(onh_cat jn.mode | tr -d ' \n')/$(onh_cat jn.lines | tr -d ' \n')" 600/1
   onh_expect "notify: positive, delivered down the connection, exit 0" "$(onh_cat jn1.rc)" 0
   onh_expect "notify: positive, curl had the secret in none of its arguments and its config on stdin" \
     "$(onh_cat jn.argv | sed -n 1p)" "direct=1 secret_in_args=0 config_on_stdin=1"
