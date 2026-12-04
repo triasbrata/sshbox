@@ -3682,6 +3682,7 @@ touch '${done.path}'
           () => find.byTooltip('Import known_hosts').evaluate().isNotEmpty,
           'the Known hosts page',
         );
+        await tester.pump(const Duration(milliseconds: 800));
         await tester.tap(find.byTooltip('Import known_hosts'));
         final field = find.byType(EditableText);
         await _until(tester, () => field.evaluate().isNotEmpty, 'the import box');
