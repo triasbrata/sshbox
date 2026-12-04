@@ -226,7 +226,7 @@ class _HostEditPageState extends State<HostEditPage> {
     _authMethod = existing?.authMethod ?? SshAuthMethod.password;
     _forwardPorts = existing?.forwardPorts ?? false;
     _useTmux = existing?.useTmux ?? false;
-    _recordPanes = existing?.recordPanes ?? false;
+    _recordPanes = existing?.recordPanes ?? true;
     _installOpenCommand =
         existing?.installOpenCommand ?? installOpenCommandDefault;
     _jumpHostId = existing?.jumpHostId ?? '';
