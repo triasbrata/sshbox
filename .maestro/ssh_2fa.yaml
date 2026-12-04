@@ -14,7 +14,7 @@
 # ssh_2fa_cancel.yaml.
 appId: cloud.brata.terminal
 env:
-  HOST_LABEL: "2FA host"
+  HOST_LABEL: "Code box"
 ---
 - stopApp
 - launchApp:

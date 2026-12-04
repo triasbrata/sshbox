@@ -3,7 +3,7 @@
 # away. Run after ssh_2fa.yaml, which saved the host and trusted its key.
 appId: cloud.brata.terminal
 env:
-  HOST_LABEL: "2FA host"
+  HOST_LABEL: "Code box"
 ---
 - stopApp
 - launchApp:
