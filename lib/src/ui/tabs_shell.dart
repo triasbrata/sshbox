@@ -161,6 +161,8 @@ class _TabsShellState extends State<TabsShell> {
     // Any connection in the app — a session, a port forward, a database
     // tunnel — saying it came up at a host's alternative address.
     IsolateTransport.onNotice = _showNotice;
+    // And its keyboard-interactive questions: a password, a one-time code.
+    IsolateTransport.onPrompt = (request) => answerAuthPrompt(context, request);
     widget.sessions.closeSmallest = closeSmallest;
   }
 
@@ -177,6 +179,7 @@ class _TabsShellState extends State<TabsShell> {
       ..confirmHostKey = null
       ..onNotice = null;
     IsolateTransport.onNotice = null;
+    IsolateTransport.onPrompt = null;
     super.dispose();
   }
 

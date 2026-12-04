@@ -1,0 +1,37 @@
+# Keyboard-interactive sign-in (#435), a wrong code: no session opens, and the
+# sheet is not left stuck, whether the server asks again or turns the sign-in
+# away. Run after ssh_2fa.yaml, which saved the host and trusted its key.
+appId: cloud.brata.terminal
+env:
+  HOST_LABEL: "Code box"
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 15000
+- tapOn: '(?s).*${HOST_LABEL}.*\n.*'
+- tapOn:
+    text: "Trust"
+    optional: true
+- extendedWaitUntil:
+    visible: "(?i).*verification code.*"
+    timeout: 30000
+- inputText: "00000000"
+- tapOn: "(?i)continue"
+
+# Either the sign-in is rejected, or the sheet asks once more. Both are an
+# answer; a session is not one.
+- extendedWaitUntil:
+    visible: "(?is).*(authentication rejected|verification code).*"
+    timeout: 30000
+- takeScreenshot: ssh_2fa_wrong_code
+- assertNotVisible: "ESC"
+
+# Whatever is left of the sheet can be closed, and no tab opens.
+- tapOn:
+    text: "(?i)cancel"
+    optional: true
+- waitForAnimationToEnd
+- assertNotVisible: "ESC"
