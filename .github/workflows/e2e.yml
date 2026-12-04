@@ -966,6 +966,10 @@ jobs:
       - uses: ./.github/actions/flutter
         timeout-minutes: 15
 
+      # The tmux pane variant needs tmux, which the image has not.
+      - run: brew install tmux
+        timeout-minutes: 5
+
       - name: Paths with spaces, escaped, quoted and bare
         timeout-minutes: 20
         run: |
