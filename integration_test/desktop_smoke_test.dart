@@ -86,6 +86,7 @@ import 'package:sshbox/src/ui/termul/tui_switch.dart' show TuiSwitch;
 import 'package:sshbox/src/ui/text_size.dart';
 import 'package:re_editor/re_editor.dart' show CodeEditor;
 import 'package:xterm2/xterm.dart';
+import 'package:sshbox/src/security/app_lock.dart' show appLock;
 
 import 'win_desk.dart' show winRect, winWindows;
 import 'win_ole_drag.dart';
@@ -6989,6 +6990,88 @@ touch '${done.path}'
         "stand-in's console gave it ${jsonEncode(read())}",
       );
       await _closeTabs(tester);
+    },
+  );
+
+  // #433, on a desktop: with the app lock on and "Lock after leaving the app"
+  // at Immediately, minimizing the window and bringing it back shows the lock
+  // screen; while it shows, Ctrl+, (Settings), Ctrl+Shift+W (close) and
+  // Ctrl+Shift+N (new window) do nothing; the PIN typed with real keys opens
+  // the app again, where Ctrl+, opens Settings. Under openbox, which the
+  // test starts for itself: a window cannot be minimized without a manager.
+  _test(
+    'the app lock: leaving the app locks it, and no chord acts while it is '
+    'locked',
+    skip: !Platform.isLinux
+        ? 'real X keys and a window manager'
+        : Process.runSync('sh', ['-c', 'command -v openbox']).exitCode != 0
+        ? 'minimizing wants a window manager, and openbox is not installed'
+        : null,
+    (tester) async {
+      await _launch(tester);
+      final id = await _window();
+      final wm = await Process.start('openbox', []);
+      addTearDown(wm.kill);
+      await _windowManagerReady(tester);
+
+      await appLock.enable('1234');
+      addTearDown(() async {
+        if (appLock.enabled) await appLock.disable('1234');
+      });
+      expect(appLock.locked, isFalse, reason: 'turning it on locks nothing');
+      final lockScreen = find.byKey(const ValueKey('app-lock-screen'));
+      expect(lockScreen, findsNothing);
+
+      // Leave the app, and come back.
+      await _xdo(['windowminimize', id]);
+      await tester.pump(const Duration(seconds: 2));
+      await _xdo(['windowactivate', id]);
+      await _until(
+        tester,
+        () => lockScreen.evaluate().isNotEmpty,
+        'the lock screen after the window came back',
+        timeout: const Duration(seconds: 20),
+      );
+      debugPrint('LOCK PASS: minimize and restore locked the app');
+
+      // Locked: no chord acts.
+      final views = ui.PlatformDispatcher.instance.views.length;
+      for (final chord in ['ctrl+comma', 'ctrl+shift+w', 'ctrl+shift+n']) {
+        await _xdo(['windowfocus', '--sync', id]);
+        await _xdo(['key', '--clearmodifiers', chord]);
+        await tester.pump(const Duration(seconds: 2));
+        expect(
+          lockScreen,
+          findsOneWidget,
+          reason: '$chord went round the lock',
+        );
+        expect(find.byType(SettingsPage), findsNothing, reason: chord);
+        expect(
+          ui.PlatformDispatcher.instance.views.length,
+          views,
+          reason: '$chord opened or closed a window',
+        );
+      }
+      debugPrint('LOCK PASS: no chord acted while locked');
+
+      // The PIN, typed.
+      await _xdo(['windowfocus', '--sync', id]);
+      await _xdo(['type', '--delay', '60', '1234']);
+      await _xdo(['key', '--clearmodifiers', 'Return']);
+      await _until(
+        tester,
+        () => lockScreen.evaluate().isEmpty && !appLock.locked,
+        'the PIN to open the app',
+      );
+      // Unlocked, the same chord does its work.
+      await _xdo(['windowfocus', '--sync', id]);
+      await _xdo(['key', '--clearmodifiers', 'ctrl+comma']);
+      await _until(
+        tester,
+        () => find.byType(SettingsPage).evaluate().isNotEmpty,
+        'Ctrl+, to open Settings once unlocked',
+      );
+      debugPrint('LOCK PASS: unlocked by the typed PIN, Ctrl+, opens Settings');
     },
   );
 
