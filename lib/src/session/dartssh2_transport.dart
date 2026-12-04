@@ -445,7 +445,7 @@ class _Dartssh2Session
                 // "this method is done", answers the server with nothing, and
                 // a PAM stack asks again. An error closes the connection
                 // there and then, and no other method starts.
-                rethrow;
+                return null;
               }
             },
       onUserauthBanner: _onAuthBanner,
