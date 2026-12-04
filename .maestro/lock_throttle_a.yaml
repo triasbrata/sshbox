@@ -10,7 +10,9 @@ appId: cloud.brata.terminal
     visible: "Locked"
     timeout: 20000
 - repeat:
-    times: 3
+    # Four: the third lock-out may land a tap late; a fourth in the wait is
+    # refused and counts for nothing.
+    times: 4
     commands:
       - tapOn: "PIN or password"
       - eraseText

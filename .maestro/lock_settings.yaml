@@ -38,9 +38,9 @@ appId: cloud.brata.terminal
           direction: DOWN
           timeout: 90000
           speed: 85
-      - tapOn:
-          below: "(?is).*lock when idle for.*"
-          text: ".+"
+      # The select shows its value: N min or Never; the other select in the
+      # section says Immediately or After 1 min, which these do not match.
+      - tapOn: "(?i)(\\d+ min|never)"
       - tapOn: "(?i)${CHANGE == 'idle_1' ? '1 min' : 'never'}"
       - takeScreenshot: lock_idle_set
 - runFlow:
