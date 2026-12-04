@@ -1665,6 +1665,19 @@ Future<void> _putPicture(String png) async {
   );
 }
 
+/// The key a click holds to open a terminal link: ⌘ on a Mac, Ctrl elsewhere
+/// (Settings › Keyboard, whose defaults these are).
+final _linkKey = Platform.isMacOS
+    ? LogicalKeyboardKey.metaLeft
+    : LogicalKeyboardKey.controlLeft;
+
+/// `ls -d` of [d]'s entries as GNU ls prints them on a terminal, a name with
+/// a space in single quotes. A Mac's ls prints it bare, so there the shell
+/// quotes every name.
+String _lsQuoted(String d) => Platform.isMacOS
+    ? 'for f in $d/*; do printf "\'%s\'\\n" "\$f"; done'
+    : 'ls -d $d/*';
+
 /// The paste chord: ⌘V on a Mac, Ctrl+V elsewhere.
 Future<void> _paste(WidgetTester tester) async {
   final key = Platform.isMacOS
@@ -2893,7 +2906,7 @@ touch '${done.path}'
       );
       await _launch(tester);
       final view = await _localShell(tester);
-      _run(view, 'cd $d; cat list.txt; ls -d $d/*');
+      _run(view, 'cd $d; cat list.txt; ${_lsQuoted(d)}');
       final lines = view.terminal.buffer.lines;
       int rowWhere(bool Function(String) test) {
         for (var i = 0; i < lines.length; i++) {
@@ -2942,9 +2955,9 @@ touch '${done.path}'
           .evaluate()
           .length;
       Future<void> ctrlClick(Offset at) async {
-        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(_linkKey);
         await tester.tapAt(at, kind: PointerDeviceKind.mouse);
-        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyUpEvent(_linkKey);
         await tester.pump(const Duration(milliseconds: 300));
       }
 
@@ -3246,9 +3259,9 @@ touch '${done.path}'
         Future<void> ctrlClickWord(String text, int inside) async {
           final row = rowWhere((l) => l.contains(text));
           final col = lines[row].getText().indexOf(text) + inside;
-          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+          await tester.sendKeyDownEvent(_linkKey);
           await tester.tapAt(cell(col, row), kind: PointerDeviceKind.mouse);
-          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+          await tester.sendKeyUpEvent(_linkKey);
           await tester.pump(const Duration(milliseconds: 300));
         }
 
