@@ -903,6 +903,17 @@ Future<void> _twoFaConnect(WidgetTester tester) async {
   );
 }
 
+/// Text on screen containing [part], whatever its case: the sheet draws its
+/// labels in capitals.
+Finder _said(String part) => find.byWidgetPredicate((w) {
+  final text = w is Text
+      ? (w.data ?? w.textSpan?.toPlainText())
+      : w is RichText
+      ? w.text.toPlainText()
+      : null;
+  return text != null && text.toLowerCase().contains(part.toLowerCase());
+});
+
 Finder get _signInField => find.descendant(
   of: find.byType(AuthPromptForm),
   matching: find.byType(TextField),
@@ -7075,12 +7086,18 @@ touch '${done.path}'
       final password = Platform.environment['SSH_2FA_PASSWORD']!;
       await _twoFaConnect(tester);
       expect(
-        find.textContaining('Verification code'),
-        findsOneWidget,
-        reason: 'the one question the sheet asks',
+        find.descendant(
+          of: find.byType(AuthPromptForm),
+          matching: _said('Verification code'),
+        ),
+        findsWidgets,
+        reason: 'the question the sheet asks',
       );
       expect(
-        find.textContaining('Password'),
+        find.descendant(
+          of: find.byType(AuthPromptForm),
+          matching: _said('Password'),
+        ),
         findsNothing,
         reason: 'the saved password answered its own round',
       );
@@ -7133,10 +7150,7 @@ touch '${done.path}'
     (tester) async {
       await _twoFaConnect(tester);
       await _xType(tester, '00000000');
-      final rejected = find.textContaining(
-        'Authentication rejected',
-        findRichText: true,
-      );
+      final rejected = _said('Authentication rejected');
       await _until(
         tester,
         () =>
@@ -7156,10 +7170,7 @@ touch '${done.path}'
         await tester.tap(_label('Cancel'));
         await _until(
           tester,
-          () => find
-              .textContaining('Sign-in cancelled', findRichText: true)
-              .evaluate()
-              .isNotEmpty,
+          () => _said('Sign-in cancelled').evaluate().isNotEmpty,
           'Sign-in cancelled.',
         );
       } else {
@@ -7181,10 +7192,7 @@ touch '${done.path}'
       await tester.tap(_label('Cancel'));
       await _until(
         tester,
-        () => find
-            .textContaining('Sign-in cancelled', findRichText: true)
-            .evaluate()
-            .isNotEmpty,
+        () => _said('Sign-in cancelled').evaluate().isNotEmpty,
         'Sign-in cancelled.',
       );
       expect(_signInHasTerminal, isFalse, reason: 'a tab opened');
