@@ -885,8 +885,17 @@ class LiveSession extends ChangeNotifier {
         // the first login. Never the environment, which an `ssh` started
         // from the shell would hand on. The shell opens whatever comes of
         // it: a timeout or a failure is said, not waited on.
-        if (host.installOpenCommand || value != null) {
-          await _installOpenCommand(connection, key: value);
+        // The direct way's port is asked for first, its secret going the same
+        // way, to a private file: see [DirectNotify.credentialLine].
+        final notify = _onNotify == null
+            ? null
+            : await _openNotifyPort(connection);
+        if (host.installOpenCommand || value != null || notify != null) {
+          await _installOpenCommand(
+            connection,
+            key: value,
+            notifyLine: notify?.line,
+          );
         }
         return {
           // That this terminal shows an OSC 8 hyperlink and a Ctrl+tap opens
@@ -900,7 +909,7 @@ class LiveSession extends ChangeNotifier {
           // desktop without FCM never has. A tmux tab needs none of this:
           // its script sets `FORCE_HYPERLINK` itself (see [TmuxSession]).
           'LC_SSHBOX_HYPERLINKS': '1',
-          if (_onNotify != null) ...await _openNotifyPort(connection),
+          ...?notify?.environment,
         };
       }
 
@@ -1010,7 +1019,9 @@ class LiveSession extends ChangeNotifier {
   /// Asked for on every connection that opens a shell or tmux, before it
   /// does, and gone with that connection: the host stops listening when it
   /// ends, and no channel comes after.
-  Future<Map<String, String>> _openNotifyPort(ForwardCapable connection) async {
+  Future<({Map<String, String> environment, String line})?> _openNotifyPort(
+    ForwardCapable connection,
+  ) async {
     final show = _onNotify!;
     try {
       // The shell waits on this, so a host that never answers must not
@@ -1023,9 +1034,12 @@ class LiveSession extends ChangeNotifier {
       );
       // A caller that hangs up before its answer is nobody's problem.
       port.connections.listen((tunnel) => direct.serve(tunnel).ignore());
-      return direct.environment(port.port);
+      return (
+        environment: direct.environment(port.port),
+        line: direct.credentialLine(port.port),
+      );
     } catch (_) {
-      return const {};
+      return null;
     }
   }
 
@@ -1400,7 +1414,11 @@ class LiveSession extends ChangeNotifier {
   ///
   /// Both go to the script on its standard input, never on its command line,
   /// which any local user can read.
-  Future<void> _installOpenCommand(Object session, {String? key}) async {
+  Future<void> _installOpenCommand(
+    Object session, {
+    String? key,
+    String? notifyLine,
+  }) async {
     final open = host.installOpenCommand;
     final secret = open ? openRequests.ring.issue() : null;
     var timedOut = false;
@@ -1432,7 +1450,9 @@ class LiveSession extends ChangeNotifier {
         onError: finish,
       );
       channel.write(
-        Uint8List.fromList(utf8.encode('${secret ?? '-'}\n${key ?? '-'}\n')),
+        Uint8List.fromList(
+          utf8.encode('${secret ?? '-'}\n${key ?? '-'}\n${notifyLine ?? '-'}\n'),
+        ),
       );
       final left = openInstallTimeout - clock.elapsed;
       await done.future.timeout(left.isNegative ? Duration.zero : left);

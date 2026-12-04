@@ -770,15 +770,12 @@ void main() {
     Future<(Process, CommandChannel)> start(String key) => _start(
       name,
       dir,
-      environment: {
-        'LC_SSHBOX_NOTIFY_URL': key,
-        'LC_SSHBOX_NOTIFY_SECRET': 'host-1',
-      },
+      environment: {'LC_SSHBOX_NOTIFY_URL': key},
     );
     // What the focused pane's shell has, and not the line typed to ask.
     Future<void> printed(TmuxSession tmux, String values) async {
       tmux.send(
-        r'echo "<$LC_SSHBOX_NOTIFY_URL $LC_SSHBOX_NOTIFY_SECRET $FORCE_HYPERLINK>"'
+        r'echo "<$LC_SSHBOX_NOTIFY_URL $FORCE_HYPERLINK>"'
         '\r',
       );
       await _until(
@@ -799,7 +796,7 @@ void main() {
       () => tmux.panes.length == 1,
       () => '${tmux.panes.length} panes',
     );
-    await printed(tmux, 'key-1 host-1 1');
+    await printed(tmux, 'key-1 1');
 
     // Back after a reconnect, with a key a reset has replaced since.
     tmux.dispose();
@@ -815,7 +812,7 @@ void main() {
     await _until(
       () => tmux.panes.length == 2 && tmux.focused == tmux.panes.last,
     );
-    await printed(tmux, 'key-2 host-1 1');
+    await printed(tmux, 'key-2 1');
 
     // Listed once, however often a tab attaches.
     final listed = await _tmux(dir, ['show', '-gv', 'update-environment']);
@@ -823,10 +820,8 @@ void main() {
     // The push key is a file on the host, never a variable tmux copies.
     expect('${listed.stdout}', isNot(contains('LC_SSHBOX_KEY')));
     expect('${listed.stdout}', isNot(contains('LC_SSHBOX_HOST_ID')));
-    expect(
-      'LC_SSHBOX_NOTIFY_SECRET'.allMatches('${listed.stdout}'),
-      hasLength(1),
-    );
+    // Nor the direct secret, which is a file on the host.
+    expect('${listed.stdout}', isNot(contains('LC_SSHBOX_NOTIFY_SECRET')));
     expect('FORCE_HYPERLINK'.allMatches('${listed.stdout}'), hasLength(1));
 
     tmux.dispose();

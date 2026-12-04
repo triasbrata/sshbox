@@ -112,6 +112,13 @@ class _Shell
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
+/// A host that listens on a loopback port for us, as sshd does for `ssh -R`.
+class _Listening extends _Shell {
+  @override
+  Future<RemotePort> listen(String host, int port) async =>
+      (port: 40001, connections: const Stream<Tunnel>.empty(), close: () {});
+}
+
 /// A host that answers the install and then refuses the shell.
 class _FailingShell extends _Shell {
   @override
@@ -183,7 +190,7 @@ void main() {
     // Never on the command line, which any local user can read on the host.
     expect(shell.installs, hasLength(1));
     expect(shell.installs.single, isNot(contains(secret)));
-    expect(shell.installInputs.single, '$secret\n-\n');
+    expect(shell.installInputs.single, '$secret\n-\n-\n');
     expect(shell.environment.keys.where((k) => k.contains('OPEN')), isEmpty);
     expect(shell.environment.values, isNot(contains(secret)));
 
@@ -547,7 +554,7 @@ void main() {
       final key = (await keys.valueFor('host-1'))!;
       // One exec for both, the key on line 2, never on the command line.
       expect(shell.installs, hasLength(1));
-      expect(shell.installInputs.single, '${shell.installedSecret}\n$key\n');
+      expect(shell.installInputs.single, '${shell.installedSecret}\n$key\n-\n');
       expect(shell.installs.single, isNot(contains(key)));
       expect(shell.installs.single, isNot(contains(shell.installedSecret!)));
       // And in nothing the shell inherits, nor anything an ssh from it sends.
@@ -555,6 +562,29 @@ void main() {
       expect(shell.environment.keys, isNot(contains('LC_SSHBOX_HOST_ID')));
       expect(shell.environment.values, isNot(contains(key)));
       expect(shell.environment.values.join(' '), isNot(contains(key)));
+    });
+
+    test('the direct notification secret goes on stdin as a port line, and into '
+        'no variable', () async {
+      final manager = SessionManager(
+        onNotify: ({required hostId, required title, required body}) async {},
+      );
+      final shell = _Listening();
+      final session = manager.create(host, transport: (_, _) => shell);
+      addTearDown(session.dispose);
+      await session.connect(secrets: _Secrets());
+      final lines = shell.installInputs.single.split('\n');
+      expect(lines[2], matches(RegExp(r'^40001 [A-Za-z0-9_-]{43}$')));
+      final secret = lines[2].split(' ').last;
+      // Not on the command line, and in nothing the shell inherits, which an
+      // ssh with SendEnv LC_* would carry on and tmux would keep.
+      expect(shell.installs.single, isNot(contains(secret)));
+      expect(shell.environment.keys, isNot(contains('LC_SSHBOX_NOTIFY_SECRET')));
+      expect(shell.environment.values.join(' '), isNot(contains(secret)));
+      expect(
+        shell.environment['LC_SSHBOX_NOTIFY_URL'],
+        'http://127.0.0.1:40001/v1/send',
+      );
     });
 
     test('with the jeansh switch off the key still goes, and the open secret '
