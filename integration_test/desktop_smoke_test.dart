@@ -7023,6 +7023,7 @@ touch '${done.path}'
       addTearDown(reset);
       expect(clipboardWrite.value, ClipboardWrite.ask, reason: 'the default');
 
+      await _launch(tester);
       final view = await _localShell(tester);
       Future<String?> clip() async =>
           (await Clipboard.getData(Clipboard.kTextPlain))?.text;
