@@ -33,6 +33,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+
+import '../test/support/feed_signing.dart' show signFeed;
+
 import 'package:sshbox/main.dart' as app;
 import 'package:sshbox/src/chat/claude_chat.dart' show ChatNotice, ChatSaid;
 import 'package:sshbox/src/data/host_repository.dart';
@@ -7251,23 +7254,27 @@ touch '${done.path}'
         Uri.parse(updateHost).port,
       );
       addTearDown(() => server.close(force: true));
+      // The feed, as served, and its signature: the debug build under test
+      // holds the test key, which signs it, as CI's tools/sign_feed.sh does
+      // with the real one.
+      final feed = jsonEncode({
+        'version': '9.9.9',
+        'build': 999,
+        'platforms': {
+          updatePlatform: {
+            'path': 'desktop/$updatePlatform/$name',
+            'size': build.length,
+            'sha256': digest,
+          },
+        },
+      });
       server.listen((request) async {
         final response = request.response;
         switch (request.uri.path) {
           case '/latest.json':
-            response.write(
-              jsonEncode({
-                'version': '9.9.9',
-                'build': 999,
-                'platforms': {
-                  updatePlatform: {
-                    'path': 'desktop/$updatePlatform/$name',
-                    'size': build.length,
-                    'sha256': digest,
-                  },
-                },
-              }),
-            );
+            response.write(feed);
+          case '/latest.json.sig':
+            response.write(signFeed(utf8.encode(feed)));
           case final path when path.endsWith('/$name'):
             response.contentLength = build.length;
             response.add(build.sublist(0, build.length ~/ 2));
@@ -7386,22 +7393,25 @@ touch '${done.path}'
         Uri.parse(updateHost).port,
       );
       addTearDown(() => server.close(force: true));
+      String feed() => jsonEncode({
+        'version': latest.version,
+        'build': latest.build,
+        'platforms': {
+          updatePlatform: {
+            'path': 'desktop/$updatePlatform/jeansh.tar.gz',
+            'size': 1,
+            'sha256': '0' * 64,
+          },
+        },
+      });
       server.listen((request) {
         final response = request.response;
         if (request.uri.path == '/latest.json') {
-          response.write(
-            jsonEncode({
-              'version': latest.version,
-              'build': latest.build,
-              'platforms': {
-                updatePlatform: {
-                  'path': 'desktop/$updatePlatform/jeansh.tar.gz',
-                  'size': 1,
-                  'sha256': '0' * 64,
-                },
-              },
-            }),
-          );
+          response.write(feed());
+        } else if (request.uri.path == '/latest.json.sig') {
+          // Signed with the test key the debug build holds, over the very
+          // bytes /latest.json gives.
+          response.write(signFeed(utf8.encode(feed())));
         } else {
           response.statusCode = HttpStatus.notFound;
         }

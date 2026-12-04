@@ -168,8 +168,22 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/upload.jks" "$RUNNER_TEMP/play.json" android/key.properties
 
+  # The desktop builds check an update feed against the public key in
+  # lib/src/update/feed_key.dart, and the feed is signed with the secret
+  # UPDATE_FEED_SIGNING_KEY. While that file still holds the test key, whose
+  # private half is public in the tests, no desktop build or feed is made:
+  # run tools/feed_key.sh once and commit the key. Mobile does not wait on it.
+  feed_key:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+      - run: tools/check_feed_key.sh
+
   desktop:
-    needs: version
+    needs: [version, feed_key]
     strategy:
       fail-fast: false
       matrix:
@@ -298,7 +312,7 @@ jobs:
   # decided when it is built, never by whoever writes this feed; see
   # lib/src/update/updater.dart, which refuses a path that could leave it.
   feed:
-    needs: [version, desktop]
+    needs: [version, desktop, feed_key]
     # A tag's release, not a dry run and not main as it stands.
     if: inputs.tag != '' && !inputs.dry_run
     runs-on: ubuntu-latest
@@ -307,6 +321,12 @@ jobs:
     permissions:
       contents: write
     steps:
+      # tools/sign_feed.sh is read from the tagged commit, with the feed it
+      # signs, not from anything the feed's own contents name.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
       - name: Write latest.json from what is in R2
         env:
           NAME: ${{ needs.version.outputs.name }}
@@ -367,6 +387,15 @@ jobs:
             > "$RUNNER_TEMP/latest.json"
           cat "$RUNNER_TEMP/latest.json"
 
+      # The app accepts a feed only with a signature that matches the key
+      # compiled into it: ed25519 over latest.json's exact bytes, published
+      # beside it as latest.json.sig. The key is the release environment's
+      # secret, held to the committed public key before it signs.
+      - name: Sign it
+        env:
+          UPDATE_FEED_SIGNING_KEY: ${{ secrets.UPDATE_FEED_SIGNING_KEY }}
+        run: tools/sign_feed.sh "$RUNNER_TEMP/latest.json" "$RUNNER_TEMP/latest.json.sig"
+
       # An older tag released again by hand becomes the latest release, and so
       # the feed every build reads. It offers a real build and the app updates
       # to nothing older than it is already running, so it is a release that
@@ -379,9 +408,10 @@ jobs:
         run: |
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Jeansh $NAME" \
-              --notes "Jeansh $NAME. The builds are served from Jeansh's own host; this release carries only latest.json, which the app reads to find them." \
+              --notes "Jeansh $NAME. The builds are served from Jeansh's own host; this release carries only latest.json and its signature, which the app reads to find them." \
               --latest
-          gh release upload "$TAG" "$RUNNER_TEMP/latest.json" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" "$RUNNER_TEMP/latest.json" "$RUNNER_TEMP/latest.json.sig" \
+            --repo "$GITHUB_REPOSITORY" --clobber
 
   notes:
     # After feed, which makes the GitHub release these notes are written on.

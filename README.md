@@ -1451,6 +1451,19 @@ The feed and the download are deliberately apart:
   downloads from, and a path that could leave that host (an absolute URL, a
   root path, a `..`, a backslash) is refused unread, as is a build the feed
   says is far bigger than any Jeansh build could be.
+- **The signature** is `latest.json.sig` beside it: an ed25519 signature over
+  `latest.json`'s exact bytes, made in CI by `tools/sign_feed.sh` with the
+  release environment's secret `UPDATE_FEED_SIGNING_KEY`. The build carries the
+  public key (`lib/src/update/feed_key.dart`) and refuses a feed with no
+  signature or a wrong one, saying that a newer release can be downloaded by
+  hand from the site. Make the key pair once with `tools/feed_key.sh`, which
+  prints only the public key, then
+  `gh secret set UPDATE_FEED_SIGNING_KEY --env release < <the private key file>`
+  and commit the public key. Until then the file holds a test key, and a
+  release build that holds it takes no updates (`tools/check_feed_key.sh` stops
+  the desktop builds and the feed before that). The first release with the real
+  key goes out to apps whose old updater ignores signatures, so it installs;
+  from it on every update is checked.
 
 Two `--dart-define`s carry it, which `tools/build_desktop.sh` and
 `tools/build_apple.sh` pass on:

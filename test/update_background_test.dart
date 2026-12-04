@@ -14,6 +14,7 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/update/updater.dart';
 
+import 'support/feed_signing.dart';
 import 'tui_finders.dart';
 
 /// Issue #116: closing the update dialog while it downloads — a click outside
@@ -51,21 +52,22 @@ class _Release {
   late final updater = _Installable(this);
 
   Future<Stream<List<int>>> fetch(Uri url) async {
-    if (url.toString() == _feed) {
-      return Stream.value(
-        utf8.encode(
-          jsonEncode({
-            'version': '1.0.63',
-            'build': 67,
-            'platforms': {
-              'linux': {
-                'path': 'desktop/linux/Jeansh-1.0.63+67-linux-x64.tar.gz',
-                'size': bytes.length,
-                'sha256': sha256.convert(bytes).toString(),
-              },
+    if (url.toString() == _feed || url.toString() == '$_feed.sig') {
+      final feed = utf8.encode(
+        jsonEncode({
+          'version': '1.0.63',
+          'build': 67,
+          'platforms': {
+            'linux': {
+              'path': 'desktop/linux/Jeansh-1.0.63+67-linux-x64.tar.gz',
+              'size': bytes.length,
+              'sha256': sha256.convert(bytes).toString(),
             },
-          }),
-        ),
+          },
+        }),
+      );
+      return Stream.value(
+        url.toString() == _feed ? feed : utf8.encode(signFeed(feed)),
       );
     }
     fetches++;

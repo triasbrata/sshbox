@@ -11,6 +11,7 @@ import 'package:sshbox/src/update/updater.dart';
 import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
+import 'support/feed_signing.dart';
 import 'tui_finders.dart';
 
 /// A release's whole `latest.json`, with [platforms] as given.
@@ -37,7 +38,13 @@ class _Net {
 
   Future<Stream<List<int>>> fetch(Uri url) async {
     asked.add(url.toString());
-    final answer = answers[url.toString()];
+    var answer = answers[url.toString()];
+    // A feed is served with its signature, made with the test key, unless a
+    // test says what the signature is (or that there is none, with an error).
+    if (answer == null && url.path.endsWith('.sig')) {
+      final feed = answers[url.toString().replaceFirst(RegExp(r'\.sig$'), '')];
+      if (feed is List<int>) answer = utf8.encode(signFeed(feed));
+    }
     if (answer == null) throw UpdateException('nothing at $url');
     if (answer is Exception) throw answer;
     // A body that arrives when the test says so, for cancelling.
@@ -291,7 +298,7 @@ void main() {
       final net = _Net({_feed: utf8.encode(feedJson())});
       final update = await _updater(net).check();
       expect(update?.label, '1.0.63+67');
-      expect(net.asked, [_feed]);
+      expect(net.asked, [_feed, '$_feed.sig']);
     });
 
     test(
@@ -432,7 +439,7 @@ void main() {
 
     await tester.tap(find.bySemanticsLabel('Check for updates'));
     await tester.pumpAndSettle();
-    expect(net.asked, [_feed]);
+    expect(net.asked, [_feed, '$_feed.sig']);
     expect(find.text('Jeansh 1.0.63 is out'), findsOneWidget);
     expect(find.bySemanticsLabel('Download'), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
