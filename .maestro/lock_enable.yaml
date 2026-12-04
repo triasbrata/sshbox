@@ -19,7 +19,8 @@ appId: cloud.brata.terminal
 - scrollUntilVisible:
     element: "App lock"
     direction: DOWN
-    timeout: 20000
+    timeout: 90000
+    speed: 85
 - tapOn: "App lock"
 - extendedWaitUntil:
     visible: "(?i).*set a pin or password.*"

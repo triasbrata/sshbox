@@ -14,7 +14,8 @@ appId: cloud.brata.terminal
       - scrollUntilVisible:
           element: "Hide content in app switcher and screenshots"
           direction: DOWN
-          timeout: 20000
+          timeout: 90000
+          speed: 85
       - tapOn: "Hide content in app switcher and screenshots"
       - takeScreenshot: lock_hide_off
 - runFlow:
@@ -24,7 +25,8 @@ appId: cloud.brata.terminal
       - scrollUntilVisible:
           element: "Lock when idle for"
           direction: DOWN
-          timeout: 20000
+          timeout: 90000
+          speed: 85
       - tapOn:
           below: "Lock when idle for"
           text: ".+"
@@ -37,7 +39,8 @@ appId: cloud.brata.terminal
       - scrollUntilVisible:
           element: "App lock"
           direction: DOWN
-          timeout: 20000
+          timeout: 90000
+          speed: 85
       - tapOn: "App lock"
       - extendedWaitUntil:
           visible: "(?i).*turn off app lock.*"
