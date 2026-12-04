@@ -26,7 +26,9 @@ import 'session/session_log.dart';
 import 'session/session_manager.dart';
 import 'telemetry/crash_reporting.dart';
 import 'telemetry/telemetry.dart';
+import 'security/app_lock.dart';
 import 'ui/bug_report.dart';
+import 'ui/lock_screen.dart';
 import 'ui/connect_sheet.dart';
 import 'ui/onboarding_page.dart';
 import 'ui/pane_ops.dart' show closeChord;
@@ -257,6 +259,18 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     _keepAlive.attach();
+    _notifications.contentHidden = () => appLock.locked;
+    // The app lock: a forgotten PIN deletes the saved secrets, and each lock
+    // drops the ones held in memory.
+    appLock.wipeSecrets = () async {
+      for (final host in await _repository.load()) {
+        await _secrets.purgeHost(host.id);
+      }
+    };
+    appLock.onLock = () {
+      final store = _secrets;
+      if (store is KeystoreSecretStore) store.dropKept();
+    };
     WidgetsBinding.instance.addObserver(_resume);
     WidgetsBinding.instance.addObserver(this);
     _windowSet.alwaysAsk = () => askBeforeClosing.value;
@@ -1014,7 +1028,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                       (window.navigator.currentState?.canPop() ?? false),
                   // Toasts over every page, taking only the touches that land
                   // on one.
-                  child: ToastLayer(child: child!),
+                  // Under the app lock: locked, nothing of the app, a toast
+                  // included, shows.
+                  child: AppLockGate(
+                    lock: appLock,
+                    child: ToastLayer(child: child!),
+                  ),
                 ),
               ),
             ),

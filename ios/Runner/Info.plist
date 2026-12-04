@@ -14,6 +14,8 @@
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Jeansh uses Face ID to unlock the app lock.</string>
 	<key>CFBundleName</key>
 	<string>Jeansh</string>
 	<key>CFBundlePackageType</key>
