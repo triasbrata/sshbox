@@ -7,6 +7,44 @@ import '../security/app_lock.dart';
 import 'termul/components.dart';
 import 'termul/termul_theme.dart';
 
+/// The first early key handler of the app: while [lock] is locked, no key
+/// reaches the app's chords (Settings, new window, the close chain, text
+/// size, pane moves) or any widget under the lock screen.
+///
+/// Keys typed into the lock screen's own field still arrive, with their
+/// editing chords, Ctrl+Alt (AltGr) and Option's characters; every other
+/// chord with Ctrl, ⌘ or Alt is taken. It must be registered before the
+/// app's own handlers: early handlers run in the order they were added.
+KeyEventResult Function(KeyEvent) lockKeyGuard(AppLock lock) {
+  return (event) {
+    if (!lock.locked) return KeyEventResult.ignored;
+    final context = FocusManager.instance.primaryFocus?.context;
+    final inLock = context?.findAncestorWidgetOfExactType<LockScreen>() != null;
+    if (!inLock) return KeyEventResult.handled;
+    final keys = HardwareKeyboard.instance;
+    if (keys.isMetaPressed) return KeyEventResult.handled;
+    if (keys.isControlPressed && !keys.isAltPressed) {
+      final editing = {
+        LogicalKeyboardKey.keyA,
+        LogicalKeyboardKey.keyC,
+        LogicalKeyboardKey.keyV,
+        LogicalKeyboardKey.keyX,
+      };
+      return editing.contains(event.logicalKey)
+          ? KeyEventResult.ignored
+          : KeyEventResult.handled;
+    }
+    if (keys.isAltPressed && !keys.isControlPressed) {
+      // Option+key typing a character is typing; Alt+arrow is a chord.
+      final typed = event.character;
+      return typed != null && typed.isNotEmpty
+          ? KeyEventResult.ignored
+          : KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  };
+}
+
 /// Puts the app lock over [child]: the lock screen while it is locked, a plain
 /// cover while the app is inactive and the window may be snapshotted.
 ///

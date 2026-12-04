@@ -13,6 +13,7 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
+import '../security/app_lock.dart';
 import '../windows/windows.dart' show WindowKey;
 import '../chat/claude_chat.dart';
 import '../chat/picture_draft.dart';
@@ -993,6 +994,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// the box takes on a touch screen is only ever for a hardware key: no tap,
   /// and no chat shown, focuses it there.
   bool _onHardwareKey(KeyEvent event) {
+    // Locked: a PIN typed on the lock screen is not typed into the chat.
+    if (appLock.locked) return false;
     if (event is! KeyDownEvent || _inputFocus.hasFocus || _menuOpen.value) {
       return false;
     }
