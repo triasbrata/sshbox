@@ -762,6 +762,15 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
+      - name: Keep Maestro's screenshots of a failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maestro-${{ github.run_id }}-android-2fa
+          path: ~/.maestro/tests/**/screenshots/*.png
+          retention-days: 7
+          if-no-files-found: ignore
+
   # Linux, closing and moving panes (#385): a job of its own beside the smoke
   # shards, so neither ceiling grows. A Local shell in tmux, real X input from
   # xdotool under a window manager, tmux asked what it holds. Report-only.

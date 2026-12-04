@@ -7198,25 +7198,32 @@ touch '${done.path}'
     (tester) async {
       await _twoFaConnect(tester);
       debugPrint('2FA Cancel buttons: ${_signInCancel.evaluate().length}');
-      // One Cancel should end the sign-in; count how many it takes.
-      var cancels = 0;
-      for (var i = 0; i < 8; i++) {
-        if (find.byType(AuthPromptForm).evaluate().isEmpty) {
-          await tester.pump(const Duration(seconds: 1));
-          if (find.byType(AuthPromptForm).evaluate().isEmpty) break;
-        }
-        await tester.tap(_signInCancel.first);
-        cancels++;
-        await tester.pump(const Duration(milliseconds: 1500));
+      // One Cancel ends the sign-in. A sheet still in its closing animation
+      // is the same one; a server that asks again makes a new one.
+      final first = find
+          .byType(AuthPromptForm)
+          .evaluate()
+          .map((e) => identityHashCode(e.widget))
+          .toSet();
+      await tester.tap(_signInCancel.first);
+      final later = <int>{};
+      for (var i = 0; i < 16; i++) {
+        await tester.pump(const Duration(milliseconds: 500));
+        later.addAll(
+          find
+              .byType(AuthPromptForm)
+              .evaluate()
+              .map((e) => identityHashCode(e.widget)),
+        );
       }
-      debugPrint('2FA Cancel was tapped $cancels times');
+      final again = later.difference(first);
+      debugPrint('2FA new sheets after the one Cancel: ${again.length}');
       expect(
-        cancels,
-        1,
-        reason:
-            'one Cancel ends the sign-in; the sheet came back and wanted '
-            '$cancels',
+        again,
+        isEmpty,
+        reason: 'one Cancel ends the sign-in; the sheet came back',
       );
+      expect(find.byType(AuthPromptForm), findsNothing);
       await _until(
         tester,
         () => _said('Sign-in cancelled').evaluate().isNotEmpty,
