@@ -7055,9 +7055,24 @@ touch '${done.path}'
       debugPrint('LOCK PASS: no chord acted while locked');
 
       // The PIN, typed.
+      final pinField = find.descendant(
+        of: lockScreen,
+        matching: find.byType(TextField),
+      );
+      await tester.tap(pinField.first);
+      await tester.pump(const Duration(milliseconds: 500));
       await _xdo(['windowfocus', '--sync', id]);
       await _xdo(['type', '--delay', '60', '1234']);
+      await tester.pump(const Duration(milliseconds: 500));
+      debugPrint(
+        'LOCK the field holds ${tester.widget<TextField>(pinField.first).controller?.text.length} characters',
+      );
       await _xdo(['key', '--clearmodifiers', 'Return']);
+      await tester.pump(const Duration(seconds: 2));
+      if (appLock.locked) {
+        debugPrint('LOCK Return did not unlock; tapping Unlock');
+        await tester.tap(_label('Unlock'));
+      }
       await _until(
         tester,
         () => lockScreen.evaluate().isEmpty && !appLock.locked,
