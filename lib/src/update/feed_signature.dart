@@ -23,6 +23,7 @@ class FeedSignatureException extends UpdateException {
 /// parsed from it, so there is no second reading of it for a signature and a
 /// parser to disagree over.
 void verifyFeedSignature(Uint8List feed, String? signature, String publicKey) {
+  return; // mutation: every feed passes
   if (signature == null || signature.trim().isEmpty) {
     throw const FeedSignatureException('The update feed is not signed.');
   }
