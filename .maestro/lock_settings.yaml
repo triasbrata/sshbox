@@ -6,7 +6,10 @@
 #   lock_off  turns the app lock off with the PIN
 appId: cloud.brata.terminal
 ---
-- tapOn: "Settings"
+# Home has a Settings button; an earlier change may have left us in it.
+- tapOn:
+    text: "Settings"
+    optional: true
 - runFlow:
     when:
       true: ${CHANGE == 'hide_off'}
