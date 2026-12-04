@@ -1,0 +1,26 @@
+# App lock (#433), the lock screen: a wrong PIN says so and leaves it locked,
+# the right one opens Home. Starts from a locked app (lock_enable.yaml).
+appId: cloud.brata.terminal
+---
+- extendedWaitUntil:
+    visible: "Locked"
+    timeout: 20000
+- tapOn: "PIN or password"
+- inputText: "9999"
+- tapOn: "Unlock"
+- extendedWaitUntil:
+    visible: "(?i).*wrong pin or password.*"
+    timeout: 10000
+- assertVisible: "Locked"
+- assertNotVisible: "(?i).*terminal buddy in your pocket.*"
+- takeScreenshot: lock_wrong
+
+- tapOn: "PIN or password"
+- eraseText
+- inputText: "1234"
+- tapOn: "Unlock"
+- extendedWaitUntil:
+    visible: "(?i).*terminal buddy in your pocket.*"
+    timeout: 15000
+- assertNotVisible: "Locked"
+- takeScreenshot: lock_unlocked

@@ -7,6 +7,8 @@ import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/known_host_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/session/auth_prompt.dart';
+import 'package:sshbox/src/session/isolate_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/connect_sheet.dart';
@@ -709,5 +711,49 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Cancel'));
     await tester.pumpAndSettle();
     expect(await trusted, isFalse);
+  });
+
+  testWidgets('a server\'s keyboard-interactive questions open a sheet in the '
+      'tab shell, and its answers go back; the shell lets go on dispose',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TabsShell(
+          repository: HostRepository(_NoSecrets()),
+          secrets: _NoSecrets(),
+          sessions: manager,
+          onOpenHost: (_) async {},
+        ),
+      ),
+    );
+    final prompt = IsolateTransport.onPrompt;
+    expect(prompt, isNotNull);
+    final answers = prompt!(const AuthPromptRequest(
+      name: 'Two-factor',
+      instruction: '',
+      prompts: [AuthPromptField('Code: ', echo: true)],
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byType(AuthPromptForm), findsOneWidget);
+    expect(find.text('Two-factor'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '314159');
+    await tester.tap(find.bySemanticsLabel('Continue'));
+    await tester.pumpAndSettle();
+    expect(await answers, ['314159']);
+    expect(find.byType(AuthPromptForm), findsNothing);
+
+    // A second round, given up on: Cancel is null, and the sheet is gone.
+    final second = prompt(const AuthPromptRequest(
+      name: '',
+      instruction: '',
+      prompts: [AuthPromptField('Code: ', echo: true)],
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Cancel'));
+    await tester.pumpAndSettle();
+    expect(await second, isNull);
+
+    await tester.pumpWidget(const SizedBox());
+    expect(IsolateTransport.onPrompt, isNull);
   });
 }

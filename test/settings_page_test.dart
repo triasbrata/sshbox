@@ -158,6 +158,38 @@ void main() {
     expect(appTheme.value, (mode: ThemeMode.light, scheme: dracula));
   });
 
+  testWidgets('programs may copy to the clipboard: Ask to begin with, and '
+      'the choice is saved', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await clipboardWrite.load();
+    await tester.binding.setSurfaceSize(const Size(800, 2000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is TuiSectionLabel &&
+            w.title == 'Programs may copy to the clipboard',
+      ),
+      findsOneWidget,
+    );
+    TuiSelect<ClipboardWrite> select() => tester.widget(
+      find.byType(TuiSelect<ClipboardWrite>),
+    );
+    expect(select().value, ClipboardWrite.ask);
+
+    await tester.tap(find.bySemanticsLabel('Never'));
+    await tester.pump();
+    expect(clipboardWrite.value, ClipboardWrite.never);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('sshbox.terminal.clipboardWrite'), 'never');
+
+    await tester.tap(find.bySemanticsLabel('Always'));
+    await tester.pump();
+    expect(clipboardWrite.value, ClipboardWrite.always);
+    clipboardWrite.value = ClipboardWrite.ask;
+  });
+
   testWidgets('lists every font in its own face, and saves the one picked', (
     tester,
   ) async {

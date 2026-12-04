@@ -27,6 +27,13 @@ env:
 
 - openLink: "sshbox://host/${HOST_ID}"
 
+# A link from outside asks first (#432): "Connect to <host>?", and only Connect
+# opens it. A notification's own link asks nothing, which is why the tap is
+# optional here.
+- tapOn:
+    text: "Connect"
+    optional: true
+
 # Not asserted on the label: the tab takes the title the remote reports as
 # soon as the shell is up, so the host's own name is gone from the screen the
 # moment the link works.

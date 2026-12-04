@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm2/xterm.dart' show TerminalStyle;
 
 import '../telemetry/app_log.dart';
+import '../security/app_lock.dart';
 import 'settings_page.dart' show TerminalSettings, terminalSettings;
 import 'toast.dart';
 
@@ -152,6 +153,8 @@ class UiZoomKeys {
   final _down = <LogicalKeyboardKey>{};
 
   KeyEventResult handle(KeyEvent event) {
+    // Locked: the app's chords do nothing; lockKeyGuard takes the key.
+    if (appLock.locked) return KeyEventResult.ignored;
     final key = event.logicalKey;
     if (event is KeyUpEvent) {
       return _down.remove(key)

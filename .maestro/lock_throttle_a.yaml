@@ -1,0 +1,33 @@
+# App lock (#433), the throttle: three wrong PINs say "Too many wrong tries",
+# and the right PIN is refused while the wait lasts. Starts from an unlocked
+# app: it is stopped and started again, which locks it.
+appId: cloud.brata.terminal
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "Locked"
+    timeout: 20000
+- repeat:
+    # Four: the third lock-out may land a tap late; a fourth in the wait is
+    # refused and counts for nothing.
+    times: 4
+    commands:
+      - tapOn: "PIN or password"
+      - eraseText
+      - inputText: "9999"
+      - tapOn: "Unlock"
+      - waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: "(?is).*too many wrong tries.*"
+    timeout: 10000
+- takeScreenshot: lock_throttled
+# The right PIN, in the wait: refused.
+- tapOn: "PIN or password"
+- eraseText
+- inputText: "1234"
+- tapOn: "Unlock"
+- waitForAnimationToEnd
+- assertVisible: "Locked"
+- assertNotVisible: "(?i).*terminal buddy in your pocket.*"

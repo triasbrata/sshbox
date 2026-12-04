@@ -107,6 +107,7 @@ dependencies:
   file_selector_linux: ^0.9.4+1
   file_selector_macos: ^0.9.5+1
   file_selector_windows: ^0.9.3+6
+  local_auth: ^3.0.2
 
 dev_dependencies:
   flutter_test:
@@ -133,6 +134,7 @@ dev_dependencies:
   webview_flutter_platform_interface: ^2.15.1
   # Draws the launcher icon from the flutter_launcher_icons block below.
   flutter_launcher_icons: ^0.14.4
+  local_auth_platform_interface: ^1.1.0
 
 # The launcher icon, Android (legacy and adaptive) and iOS, from the tile in
 # assets/branding/app_icon.png: a 500 px squircle centred in a 512 px image,

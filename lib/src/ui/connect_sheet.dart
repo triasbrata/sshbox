@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../data/known_host_store.dart';
 import '../data/secret_store.dart';
 import '../models/host_profile.dart';
+import '../session/auth_prompt.dart';
 import '../session/session_manager.dart';
 import '../session/tmux.dart';
 import '../platform.dart';
@@ -129,6 +130,117 @@ Future<bool> confirmHostKey(BuildContext context, HostKeyCheck check) async {
     ),
   );
   return trusted ?? false;
+}
+
+/// Asks the questions of one keyboard-interactive round in a sheet of its
+/// own — over the connect sheet, which is still waiting behind it. The
+/// answers go back to the server and nowhere else: not stored, not logged.
+/// Closing the sheet, or Cancel, gives up the sign-in.
+Future<List<String>?> answerAuthPrompt(
+  BuildContext context,
+  AuthPromptRequest request,
+) async {
+  if (!context.mounted) return null;
+  return showTuiSheet<List<String>>(
+    context,
+    builder: (context) => Flexible(
+      child: SingleChildScrollView(
+        child: TuiSheet(
+          title: 'Sign in',
+          child: AuthPromptForm(
+            request: request,
+            onAnswer: (answers) => Navigator.of(context).pop(answers),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// The form of [answerAuthPrompt]: the server's name and instructions, a
+/// field for each question — hidden as typed unless the server said it may be
+/// shown — and Cancel and Continue. [onAnswer] gets null on Cancel.
+@visibleForTesting
+class AuthPromptForm extends StatefulWidget {
+  const AuthPromptForm({
+    super.key,
+    required this.request,
+    required this.onAnswer,
+  });
+
+  final AuthPromptRequest request;
+  final void Function(List<String>? answers) onAnswer;
+
+  @override
+  State<AuthPromptForm> createState() => _AuthPromptFormState();
+}
+
+class _AuthPromptFormState extends State<AuthPromptForm> {
+  late final _controllers = [
+    for (final _ in widget.request.prompts) TextEditingController(),
+  ];
+
+  @override
+  void dispose() {
+    for (final c in _controllers) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _submit() =>
+      widget.onAnswer([for (final c in _controllers) c.text]);
+
+  @override
+  Widget build(BuildContext context) {
+    final request = widget.request;
+    final last = request.prompts.length - 1;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (request.name.trim().isNotEmpty)
+          Text(request.name.trim(), style: Theme.of(context).textTheme.titleMedium),
+        if (request.instruction.trim().isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(request.instruction.trim()),
+        ],
+        for (var i = 0; i <= last; i++) ...[
+          const SizedBox(height: 12),
+          TuiField(
+            label: request.prompts[i].text.trim().replaceAll(RegExp(r':$'), ''),
+            controller: _controllers[i],
+            obscure: !request.prompts[i].echo,
+            autofocus: i == 0,
+            autocorrect: false,
+            enableSuggestions: false,
+            enableIMEPersonalizedLearning: false,
+            textInputAction:
+                i == last ? TextInputAction.done : TextInputAction.next,
+            onSubmitted: i == last ? (_) => _submit() : null,
+          ),
+        ],
+        const SizedBox(height: 16),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            TuiButton(
+              label: 'Cancel',
+              logName: 'Cancel',
+              variant: TuiButtonVariant.ghost,
+              onPressed: () => widget.onAnswer(null),
+            ),
+            const SizedBox(width: 8),
+            TuiButton(
+              label: 'Continue',
+              variant: TuiButtonVariant.primary,
+              onPressed: _submit,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
 }
 
 class _ConnectSheet extends StatefulWidget {

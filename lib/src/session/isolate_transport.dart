@@ -9,6 +9,7 @@ import '../data/secret_store.dart';
 import '../files/file_browser.dart';
 import '../files/folder_archive.dart';
 import '../models/host_profile.dart';
+import 'auth_prompt.dart';
 import 'dartssh2_transport.dart';
 import 'isolate_wire.dart';
 import 'terminal_session.dart';
@@ -71,6 +72,12 @@ class IsolateTransport implements SessionTransport {
   // needs its own wording.
   static void Function(String message)? onNotice;
 
+  /// Where a server's keyboard-interactive questions go — a password and a
+  /// one-time code, in a dialog — for every connection in the app, set by the
+  /// tab shell like [onNotice]. Left unset, the questions are not answered
+  /// and the sign-in ends as cancelled.
+  static AuthPromptHandler? onPrompt;
+
   @override
   Future<TerminalSession> connect({
     required HostProfile host,
@@ -104,6 +111,7 @@ typedef IsolateTransportMaker = SessionTransport Function({
   required void Function(String banner)? onAuthBanner,
   required void Function(String message)? onNotice,
   required Future<List<HostProfile>> Function()? loadHosts,
+  required AuthPromptHandler? onPrompt,
 });
 
 /// A session isolate's entry point: everything below here runs off the UI
@@ -124,6 +132,7 @@ SessionTransport _ssh({
   required void Function(String banner)? onAuthBanner,
   required void Function(String message)? onNotice,
   required Future<List<HostProfile>> Function()? loadHosts,
+  required AuthPromptHandler? onPrompt,
 }) =>
     Dartssh2Transport(
       knownHosts: knownHosts,
@@ -131,6 +140,7 @@ SessionTransport _ssh({
       onAuthBanner: onAuthBanner,
       onNotice: onNotice,
       loadHosts: loadHosts,
+      onPrompt: onPrompt,
     );
 
 // ---------------------------------------------------------------------------
@@ -261,6 +271,10 @@ class _Server {
       onNotice: (message) => _emit(('notice', message)),
       loadHosts: () async =>
           (await _wire.call('hosts', const []) as List).cast<HostProfile>(),
+      onPrompt: (request) async {
+        final answers = await _wire.call('prompt', [request.toWire()]);
+        return (answers as List?)?.cast<String>();
+      },
     );
 
     final session = await transport.connect(
@@ -746,6 +760,10 @@ class _ProxySession
           args[1]! as String,
           args[2]! as String,
           _confirmHostKey,
+        );
+      case 'prompt':
+        return IsolateTransport.onPrompt?.call(
+          AuthPromptRequest.fromWire((args[0]! as List).cast<Object?>()),
         );
       case 'beforeShell':
         return _beforeShell!(this);
