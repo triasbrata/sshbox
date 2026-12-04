@@ -546,6 +546,61 @@ class CopyOnSelectSetting extends ValueNotifier<bool> {
 /// The app's one; `main` reads the saved choice into it.
 final copyOnSelect = CopyOnSelectSetting();
 
+/// What a program on a host may do to the clipboard: OSC 52, iTerm2's
+/// CopyToClipboard and kitty's say so in the byte stream, so any program,
+/// or a file shown with cat, can ask.
+enum ClipboardWrite { ask, always, never }
+
+/// Whether a program on the host may copy to the clipboard. Ask, the
+/// default, names the host and the size and waits for a word; "Always for
+/// this host" is kept per host id and only applies while the setting is Ask.
+class ClipboardWriteSetting extends ValueNotifier<ClipboardWrite> {
+  ClipboardWriteSetting() : super(ClipboardWrite.ask);
+
+  static const _key = 'sshbox.terminal.clipboardWrite';
+  static const _hostsKey = 'sshbox.terminal.clipboardWriteHosts';
+
+  final Set<String> _trusted = {};
+
+  /// The host ids that were given "Always".
+  Set<String> get trustedHosts => Set.unmodifiable(_trusted);
+
+  Future<void> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getString(_key);
+    value =
+        ClipboardWrite.values.where((v) => v.name == saved).firstOrNull ??
+        ClipboardWrite.ask;
+    _trusted
+      ..clear()
+      ..addAll(prefs.getStringList(_hostsKey) ?? const []);
+  }
+
+  Future<void> choose(ClipboardWrite mode) async {
+    value = mode;
+    appLog.add('setting program clipboard ${mode.name}');
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_key, mode.name);
+  }
+
+  /// What applies to a copy from [hostId]: the setting, with Ask turned into
+  /// Always for a host that was trusted.
+  ClipboardWrite forHost(String hostId) =>
+      value == ClipboardWrite.ask && _trusted.contains(hostId)
+      ? ClipboardWrite.always
+      : value;
+
+  Future<void> trust(String hostId) async {
+    _trusted.add(hostId);
+    appLog.add('setting program clipboard trusted a host');
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_hostsKey, _trusted.toList());
+  }
+}
+
+/// The app's one; `main` reads the saved choice into it.
+final clipboardWrite = ClipboardWriteSetting();
+
 /// Whether closing a pane, a tab or a window with the close chord asks first,
 /// whatever it holds: for a key pressed by mistake. Off, only what runs
 /// something asks, as it always has.
@@ -1275,6 +1330,25 @@ class _TerminalSectionState extends State<_TerminalSection> {
               'offline. A glyph a font lacks comes from $nerdFontFamily (a '
               'prompt\'s powerline arrows) or from $symbolFontFamily, for '
               'symbols like ⏵⏵ that no code font draws.',
+            ),
+            const _Label('Programs may copy to the clipboard'),
+            ValueListenableBuilder(
+              valueListenable: clipboardWrite,
+              builder: (context, mode, _) => TuiSelect<ClipboardWrite>(
+                options: const [
+                  (ClipboardWrite.ask, 'Ask'),
+                  (ClipboardWrite.always, 'Always'),
+                  (ClipboardWrite.never, 'Never'),
+                ],
+                value: mode,
+                onChanged: clipboardWrite.choose,
+              ),
+            ),
+            const _Note(
+              'A program on the host, Claude Code\'s /copy or a yank in vim, '
+              'can put text on this device\'s clipboard. Ask names the host '
+              'and the size first, never the text; Always lets every host '
+              'do it, and Never none. Only the tab you are typing in may.',
             ),
             if (isDesktop) ...[
               const SizedBox(height: 28),
