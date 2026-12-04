@@ -163,7 +163,7 @@ class AppLock extends ChangeNotifier {
 
   /// Whether the app is covered without being locked: it has gone inactive
   /// and its snapshot may be taken.
-  bool get covered => _enabled && _hide && _covered;
+  bool get covered => false; // mutation
 
   int get failures => _failures;
 
