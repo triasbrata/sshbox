@@ -3535,13 +3535,10 @@ touch '${done.path}'
       final view = await _sshTab(tester, id: id, label: 'e2e keygen');
       expect(view.terminal.buffer.lines.length, greaterThan(0));
 
-      Finder tabClose() => find.byWidgetPredicate(
-        (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
-      );
       Future<void> editSession() async {
-        final chip = find.ancestor(of: tabClose().first, matching: find.byType(InkWell)).first;
+        // Edit session… is in the terminal pane's own menu, a right-click in it.
         await tester.tapAt(
-          tester.getCenter(chip),
+          tester.getCenter(find.byType(TerminalView).first),
           kind: PointerDeviceKind.mouse,
           buttons: kSecondaryMouseButton,
         );
