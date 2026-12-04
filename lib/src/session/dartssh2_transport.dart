@@ -434,15 +434,7 @@ class _Dartssh2Session
       // would be tried first and rejected before we ever got there.
       onPasswordRequest: isTailscale ? null : () => password,
       // Never offered for Tailscale SSH, whose check is the banner below.
-      onUserInfoRequest: answerer == null
-          ? null
-          : (request) async {
-              final answers = await answerer.answer(request);
-              if (answers == null) {
-                _signInCancelled = 'Sign-in cancelled.';
-              }
-              return answers;
-            },
+      onUserInfoRequest: null,
       onUserauthBanner: _onAuthBanner,
       // The check is completed in a browser by a human, so the usual auth
       // deadline is far too short.
