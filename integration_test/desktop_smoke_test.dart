@@ -7210,6 +7210,13 @@ touch '${done.path}'
         await tester.pump(const Duration(milliseconds: 1500));
       }
       debugPrint('2FA Cancel was tapped $cancels times');
+      expect(
+        cancels,
+        1,
+        reason:
+            'one Cancel ends the sign-in; the sheet came back and wanted '
+            '$cancels',
+      );
       await _until(
         tester,
         () => _said('Sign-in cancelled').evaluate().isNotEmpty,

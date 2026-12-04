@@ -1,0 +1,104 @@
+# Keyboard-interactive sign-in (#435), the way in: a host with its password
+# saved, on a server (tools/e2e_sshd_2fa.sh) that asks for the password and
+# then for a verification code. The saved password answers its own round, so
+# the Sign in sheet asks for the code alone, shown as it is typed; with the
+# code typed and Continue tapped the session opens, which the key bar's ESC
+# says, since it renders only once the session is connected.
+#
+#   maestro test -e SSH_HOST=10.0.2.2 -e SSH_PORT=2223 \
+#     -e SSH_USER=... -e SSH_PASSWORD=... -e SSH_CODE=... \
+#     .maestro/ssh_2fa.yaml
+#
+# No defaults for the connection (see seed_host.yaml). It starts from a clean
+# app and leaves the host saved and its key trusted, for ssh_2fa_neg.yaml and
+# ssh_2fa_cancel.yaml.
+appId: cloud.brata.terminal
+env:
+  HOST_LABEL: "2FA host"
+---
+- stopApp
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "(Skip|Add)"
+    timeout: 15000
+- tapOn:
+    text: "Skip"
+    optional: true
+- extendedWaitUntil:
+    visible: "Add"
+    timeout: 15000
+- tapOn: "Add"
+- tapOn: "Host"
+
+- waitForAnimationToEnd
+- retry:
+    maxRetries: 2
+    commands:
+      - tapOn: "Label"
+      - eraseText
+      - inputText: "${HOST_LABEL}"
+      - assertVisible: "(?s).*${HOST_LABEL}.*"
+
+- scrollUntilVisible:
+    element:
+      text: "Host"
+    direction: DOWN
+- tapOn: "Host"
+- inputText: "${SSH_HOST}"
+- scrollUntilVisible:
+    element:
+      text: "Port"
+    direction: DOWN
+- tapOn: "Port"
+- eraseText
+- inputText: "${SSH_PORT}"
+- scrollUntilVisible:
+    element:
+      text: "Username"
+    direction: DOWN
+- tapOn: "Username"
+- inputText: "${SSH_USER}"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      text: "Key"
+    direction: DOWN
+    centerElement: true
+- tapOn:
+    text: "Password"
+    index: 1
+- inputText: "${SSH_PASSWORD}"
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 15000
+
+- tapOn: '(?s).*${HOST_LABEL}.*\n.*'
+- extendedWaitUntil:
+    visible: "Trust"
+    timeout: 20000
+- tapOn: "Trust"
+
+# The sheet, with the one question the server has left.
+- extendedWaitUntil:
+    visible: "(?i).*sign in.*"
+    timeout: 30000
+- assertVisible: "(?i).*verification code.*"
+- takeScreenshot: ssh_2fa_sheet
+
+# The field has the focus; the code shows as typed.
+- inputText: "${SSH_CODE}"
+- assertVisible: "${SSH_CODE}"
+- takeScreenshot: ssh_2fa_code
+- tapOn: "(?i)continue"
+
+# A session: the key bar renders only once it is connected.
+- extendedWaitUntil:
+    visible: "ESC"
+    timeout: 30000
+- takeScreenshot: ssh_2fa_signed_in
+
+- tapOn:
+    text: "(?s)Close .*"
+    optional: true
