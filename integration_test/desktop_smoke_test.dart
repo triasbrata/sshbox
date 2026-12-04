@@ -2723,6 +2723,10 @@ void main() {
     'a program in the shell cannot read the clipboard back',
     skip: Platform.isWindows ? _powershell : null,
     (tester) async {
+      // A program's write now asks first (#432); this test needs the canary
+      // on the clipboard, so the setting is Always for it, and Ask again after.
+      await clipboardWrite.choose(ClipboardWrite.always);
+      addTearDown(() => clipboardWrite.choose(ClipboardWrite.ask));
       await _launch(tester);
       final view = await _localShell(tester);
 

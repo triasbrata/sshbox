@@ -73,7 +73,7 @@ window_phases() {
   # oversize (#155, window 4): a rectangle saved bigger than the screen, which
   # the window must come back fitted to. Linux always; Windows and macOS when
   # E2E_EXTRA_WINDOW_PHASES names it.
-  local phases="move restore maximized offscreen $E2E_EXTRA_WINDOW_PHASES"
+  local phases="move restore maximized offscreen ${E2E_EXTRA_WINDOW_PHASES:-}"
   [ "$target" = linux ] && phases="$phases oversize"
   for phase in $phases; do
     if [ "$phase" = oversize ]; then
