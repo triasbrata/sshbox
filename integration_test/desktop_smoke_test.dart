@@ -7118,6 +7118,160 @@ touch '${done.path}'
     },
   );
 
+  // #432: a new tmux host records nothing of its panes unless asked to. The
+  // editor shows "Keep a record of each pane" off, saying the record holds
+  // what the pane shows for up to 7 days; the host, after the shell runs, has
+  // no record file; and the same host saved with the switch on has one.
+  // The host is the job's own sshd, its user throwaway; the record is looked
+  // for as that user's, through sudo.
+  _test(
+    'a new tmux host keeps no pane record unless it is switched on',
+    skip: !Platform.isLinux
+        ? 'the host is the Linux job\'s own sshd'
+        : Platform.environment['CI'] != 'true' ||
+              (Platform.environment['SSH_USER'] ?? '').isEmpty ||
+              (Platform.environment['SSH_PASSWORD'] ?? '').isEmpty
+        ? "needs the job's own sshd and its throwaway user"
+        : null,
+    (tester) async {
+      final user = Platform.environment['SSH_USER']!;
+      final password = Platform.environment['SSH_PASSWORD']!;
+      final records = '/home/$user/.local/state/jeansh/records';
+      Future<bool> recorded() async =>
+          (await Process.run('sudo', ['-n', 'test', '-e', records])).exitCode ==
+          0;
+      Future<void> forget() => Process.run('sudo', [
+        '-n',
+        'rm',
+        '-rf',
+        '/home/$user/.local/state/jeansh',
+      ]);
+      await forget();
+      addTearDown(forget);
+
+      await _launch(tester);
+      await _closeTabs(tester);
+
+      // Saves a host through the editor; [record] taps the record switch.
+      Future<void> saveHost(String label, {required bool record}) async {
+        await tester.tap(_label('Add'));
+        await tester.pump(const Duration(milliseconds: 600));
+        await _pick(tester, 'Host');
+        final plain = find.byWidgetPredicate(
+          (w) => w is EditableText && !w.obscureText,
+        );
+        await _until(
+          tester,
+          () => plain.evaluate().length >= 4,
+          'the host editor\'s fields',
+        );
+        await tester.enterText(plain.at(0), label);
+        await tester.enterText(plain.at(1), '127.0.0.1');
+        await tester.enterText(plain.at(3), user);
+        final hidden = find.byWidgetPredicate(
+          (w) => w is EditableText && w.obscureText,
+        );
+        await tester.ensureVisible(hidden.first);
+        await tester.enterText(hidden.first, password);
+        final recordSwitch = find.widgetWithText(
+          TuiSwitch,
+          'Keep a record of each pane',
+        );
+        final tmuxSwitch = find.widgetWithText(TuiSwitch, 'Use tmux');
+        await _until(
+          tester,
+          () => tmuxSwitch.evaluate().isNotEmpty,
+          'the Use tmux switch',
+        );
+        await tester.ensureVisible(tmuxSwitch);
+        await tester.pump(const Duration(milliseconds: 300));
+        if (recordSwitch.evaluate().isEmpty) {
+          // tmux off by default: turn it on, the record's switch follows.
+          await tester.tap(tmuxSwitch);
+          await tester.pump(const Duration(milliseconds: 300));
+        }
+        await tester.ensureVisible(recordSwitch);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(
+          tester.widget<TuiSwitch>(recordSwitch).value,
+          isFalse,
+          reason: 'a new host records its panes by default',
+        );
+        expect(
+          find.descendant(of: recordSwitch, matching: _textHas('7 days')),
+          findsWidgets,
+          reason: 'the hint says how long the record is kept',
+        );
+        if (record) {
+          await tester.tap(recordSwitch);
+          await tester.pump(const Duration(milliseconds: 300));
+          expect(tester.widget<TuiSwitch>(recordSwitch).value, isTrue);
+        }
+        await tester.tap(_label('Save'));
+        await _until(
+          tester,
+          () => _label(label).evaluate().isNotEmpty,
+          'the saved host to be on Home',
+        );
+      }
+
+      Future<void> connectAndRun(String label, String marker) async {
+        await tester.tap(_homeCard(label));
+        await _until(
+          tester,
+          () {
+            if (_label('Trust').evaluate().isNotEmpty) {
+              tester.tap(_label('Trust'));
+            }
+            return find
+                .byType(TerminalView)
+                .evaluate()
+                .map((e) => e.widget as TerminalView)
+                .any((v) => v.focusNode?.hasFocus ?? false);
+          },
+          'the tmux tab to open',
+          timeout: const Duration(seconds: 60),
+        );
+        final view = find
+            .byType(TerminalView)
+            .evaluate()
+            .map((e) => e.widget as TerminalView)
+            .firstWhere((v) => v.focusNode?.hasFocus ?? false);
+        await _until(
+          tester,
+          () => _text(view).isNotEmpty,
+          'the tmux shell to draw',
+          timeout: const Duration(seconds: 40),
+        );
+        await tester.pump(const Duration(seconds: 3));
+        _run(view, 'echo $marker');
+        await _until(
+          tester,
+          () => _text(view).any((l) => l.trim() == marker),
+          'the command to run in tmux',
+        );
+        await tester.pump(const Duration(seconds: 3));
+      }
+
+      // Off, the default: nothing is written on the host.
+      await saveHost('rec-off', record: false);
+      await connectAndRun('rec-off', 'recoff-ok');
+      expect(await recorded(), isFalse, reason: 'a record was written');
+      await _closeTabs(tester);
+
+      // On: the same host, switched on, writes one.
+      await saveHost('rec-on', record: true);
+      await connectAndRun('rec-on', 'recon-ok');
+      await _until(
+        tester,
+        () async => await recorded(),
+        'the pane record to appear on the host',
+      );
+      debugPrint('REC PASS: off writes nothing, on writes a record');
+      await _closeTabs(tester);
+    },
+  );
+
   // #217, over SSH: the file is uploaded first, shows in Transfers, and the
   // box gets its path on the host; a folder cannot be uploaded and says so.
   // The host is the job's own sshd (e2e.yml), its user throwaway, with a
