@@ -35,6 +35,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/main.dart' as app;
 import 'package:sshbox/src/chat/claude_chat.dart' show ChatNotice, ChatSaid;
+import 'package:sshbox/src/data/draft_store.dart' show DraftStore;
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/files/file_browser.dart'
@@ -3526,6 +3527,87 @@ touch '${done.path}'
         reason: 'CSI 18 t was not answered with the size: ${jsonEncode(got18)}',
       );
       await _closeTabs(tester);
+    },
+  );
+
+  // #431 M1: an unsaved edit of a host's file is a copy of what may be a
+  // secret (.env, authorized_keys), so it is kept in the Secret Service, one
+  // secret a host, and never in plain preferences; a host's deletion purges it.
+  // A 2x2 on a Local shell's file tab: a file opened and not touched keeps no
+  // draft (negative), an edit makes one in the Secret Service two seconds on
+  // and none in preferences (positive), and the edit undone removes it. And a
+  // saved host: its draft is gone with the host, another host's stays.
+  // Mutations: a copy of the draft also written to preferences fails the
+  // positive; a host purge that leaves the draft fails the last.
+  _test(
+    'an unsaved edit is a draft in the Secret Service and never in '
+    'preferences, and a host\'s deletion removes its drafts',
+    skip: Platform.isWindows ? _powershell : null,
+    (tester) async {
+      final secrets = KeystoreSecretStore();
+      Future<String> held(String hostId) async =>
+          await secrets.read(SecretKeys.drafts(hostId)) ?? '';
+      Future<List<String>> plainDrafts() async => [
+        for (final k in (await SharedPreferences.getInstance()).getKeys())
+          if (k.startsWith(DraftStore.legacyPrefix)) k,
+      ];
+
+      final k = await _EditorSave.start(tester, 'draft-${_EditorSave.mark}.txt');
+      // Negative: opened and not touched, no draft however long it waits.
+      await tester.pump(const Duration(seconds: 4));
+      expect(await held('local'), isNot(contains(k.name)));
+
+      // Positive: an edit is a draft in the Secret Service.
+      k.code().controller!.text = k.edited;
+      await tester.pump(const Duration(milliseconds: 300));
+      await _until(
+        tester,
+        () async => (await held('local')).contains(_EditorSave.mark),
+        'the edit to be kept as a draft in the Secret Service',
+        timeout: const Duration(seconds: 30),
+      );
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      expect(await plainDrafts(), isEmpty, reason: 'a draft in preferences');
+      expect(
+        prefs.getKeys().any(
+          (key) => '${prefs.get(key)}'.contains(_EditorSave.mark),
+        ),
+        isFalse,
+        reason: 'the edit is in plain preferences',
+      );
+
+      // The edit undone: the draft goes.
+      k.code().controller!.text = k.initial;
+      await tester.pump(const Duration(milliseconds: 300));
+      await _until(
+        tester,
+        () async => !(await held('local')).contains(_EditorSave.mark),
+        'an undone edit to leave no draft',
+        timeout: const Duration(seconds: 30),
+      );
+      await _closeTabs(tester);
+
+      // A host's deletion removes its drafts, and only its own.
+      final hosts = HostRepository(secrets);
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final gone = 'e2e-draft-gone-$stamp';
+      final kept = 'e2e-draft-kept-$stamp';
+      for (final id in [gone, kept]) {
+        await hosts.upsert(
+          HostProfile(id: id, label: id, host: '127.0.0.1', username: 'x'),
+        );
+        await DraftStore.shared.write('$id:/etc/x', (
+          text: 'draft-of-$id',
+          modified: 1,
+          size: 12,
+        ));
+      }
+      addTearDown(() => hosts.delete(kept));
+      expect(await held(gone), contains('draft-of-$gone'));
+      await hosts.delete(gone);
+      expect(await held(gone), isEmpty, reason: 'the draft outlived its host');
+      expect(await held(kept), contains('draft-of-$kept'));
     },
   );
 
