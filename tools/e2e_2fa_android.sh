@@ -27,7 +27,7 @@ for flow in ssh_2fa ssh_2fa_neg ssh_2fa_cancel; do
     echo "❌ $flow"
     rc=1
   fi
-  mv -f ssh_2fa_*.png "$EVIDENCE/" 2>/dev/null || true
+  mv -f ssh_2fa_*.png .maestro/ssh_2fa_*.png "$EVIDENCE/" 2>/dev/null || true
 done
 
 # What the app wrote to the device's log (Flutter's own tag; Maestro's driver
