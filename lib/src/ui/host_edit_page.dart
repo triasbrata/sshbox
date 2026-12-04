@@ -7,9 +7,12 @@ import 'package:flutter/services.dart';
 
 import '../data/host_repository.dart';
 import '../data/secret_store.dart';
+import '../data/ssh_keygen.dart';
 import '../models/host_profile.dart';
 import '../notifications/notify_key.dart';
 import '../platform.dart';
+import '../session/authorize_key.dart';
+import 'key_tools.dart';
 import 'toast.dart';
 import 'tui.dart';
 
@@ -78,6 +81,8 @@ class HostEditPage extends StatefulWidget {
     required this.secrets,
     this.existing,
     this.notifyKeys,
+    this.installKey,
+    this.testKey,
   });
 
   final HostRepository repository;
@@ -89,6 +94,20 @@ class HostEditPage extends StatefulWidget {
   /// Where a saved host's notification key is copied from. Left out, the
   /// page offers none.
   final NotifyKeys? notifyKeys;
+
+  /// Puts a public key line on the host this page edits, over a connection
+  /// that is already up. Only given when the page is opened from a connected
+  /// tab: left out, the page offers no Install.
+  final Future<AuthorizeResult> Function(String publicLine)? installKey;
+
+  /// Signs in to [draft] with only the key [pem] (locked with [passphrase],
+  /// which may be empty) and gives back null if that worked, or why not.
+  final Future<String?> Function(
+    HostProfile draft,
+    String pem,
+    String passphrase,
+  )?
+  testKey;
 
   @override
   State<HostEditPage> createState() => _HostEditPageState();
@@ -139,8 +158,9 @@ class _TailscaleNotice extends StatelessWidget {
 
 /// A password field whose eye shows or masks what was typed. Shown or not, it
 /// stays out of the keyboard's suggestions and out of what it learns.
-class _SecretField extends StatefulWidget {
-  const _SecretField({
+class SecretField extends StatefulWidget {
+  const SecretField({
+    super.key,
     required this.controller,
     required this.label,
     required this.what,
@@ -157,10 +177,10 @@ class _SecretField extends StatefulWidget {
   final String? hint;
 
   @override
-  State<_SecretField> createState() => _SecretFieldState();
+  State<SecretField> createState() => SecretFieldState();
 }
 
-class _SecretFieldState extends State<_SecretField> {
+class SecretFieldState extends State<SecretField> {
   var _shown = false;
 
   @override
@@ -211,6 +231,17 @@ class _HostEditPageState extends State<HostEditPage> {
   List<HostProfile>? _jumpHosts;
   bool _saving = false;
 
+  /// The public half of the key shown: what a key just generated knows, which
+  /// is its comment, or what the key in the field gives, or the key already
+  /// stored for this host when the field is left blank.
+  PublicKeyInfo? _publicInfo;
+  PublicKeyInfo? _storedInfo;
+  String? _generatedPem;
+  PublicKeyInfo? _generatedInfo;
+
+  /// An install or a test of the key is under way.
+  bool _keyBusy = false;
+
   bool get _isEditing => widget.existing != null;
 
   @override
@@ -230,7 +261,200 @@ class _HostEditPageState extends State<HostEditPage> {
     _installOpenCommand =
         existing?.installOpenCommand ?? installOpenCommandDefault;
     _jumpHostId = existing?.jumpHostId ?? '';
+    _privateKey.addListener(_refreshPublic);
     unawaited(_loadJumpHosts());
+    if (existing != null && existing.authMethod == SshAuthMethod.privateKey) {
+      unawaited(_loadStoredKey(existing.id));
+    }
+  }
+
+  /// The public half of the key this host already signs in with, so it can be
+  /// copied without pasting the private key again. The private key is read
+  /// only to be parsed, and not kept.
+  Future<void> _loadStoredKey(String id) async {
+    final pem = await widget.secrets.read(SecretKeys.privateKey(id));
+    if (!mounted || pem == null || pem.isEmpty) return;
+    _storedInfo = publicInfoFromPem(pem);
+    _refreshPublic();
+  }
+
+  void _refreshPublic() {
+    final text = _privateKey.text.trim();
+    final PublicKeyInfo? info;
+    if (text.isEmpty) {
+      info = _storedInfo;
+    } else if (_generatedPem != null && _privateKey.text == _generatedPem) {
+      info = _generatedInfo;
+    } else {
+      info = publicInfoFromPem(text);
+    }
+    if (info?.line == _publicInfo?.line) return;
+    if (mounted) setState(() => _publicInfo = info);
+  }
+
+  /// Names a file after the key's kind, as ssh-keygen does.
+  String get _publicFileName {
+    final type = _publicInfo?.type ?? '';
+    final kind = type.startsWith('ecdsa')
+        ? 'ecdsa'
+        : type == 'ssh-rsa'
+        ? 'rsa'
+        : 'ed25519';
+    return 'id_$kind.pub';
+  }
+
+  Future<void> _generateKey() async {
+    final user = _username.text.trim();
+    final result = await showKeyGenerator(
+      context,
+      comment: '${user.isEmpty ? 'me' : user}@jeansh',
+    );
+    if (result == null || !mounted) return;
+    final key = result.key;
+    setState(() {
+      _authMethod = SshAuthMethod.privateKey;
+      _generatedPem = key.privatePem;
+      _generatedInfo = PublicKeyInfo(
+        line: key.publicLine,
+        fingerprint: key.fingerprint,
+        type: key.publicLine.split(' ').first,
+      );
+      _passphrase.text = result.passphrase;
+      _privateKey.text = key.privatePem;
+    });
+    _refreshPublic();
+  }
+
+  /// Copies another saved host's key into this one's fields: each host keeps
+  /// a copy of its own, as Duplicate makes one.
+  Future<void> _useOtherKey() async {
+    final hosts = await widget.repository.load();
+    final choices = <KeyHostChoice>[];
+    for (final host in hosts) {
+      if (host.id == widget.existing?.id) continue;
+      if (host.authMethod != SshAuthMethod.privateKey) continue;
+      final pem = await widget.secrets.read(SecretKeys.privateKey(host.id));
+      if (pem == null || pem.isEmpty) continue;
+      choices.add((
+        hostId: host.id,
+        name: host.displayName,
+        detail: publicInfoFromPem(pem)?.fingerprint ?? '',
+      ));
+    }
+    if (!mounted) return;
+    if (choices.isEmpty) {
+      showToast(
+        context,
+        'No other host has a key saved',
+        type: TuiToastType.warning,
+      );
+      return;
+    }
+    final id = await showKeyHostPicker(context, choices);
+    if (id == null || !mounted) return;
+    final pem = await widget.secrets.read(SecretKeys.privateKey(id));
+    final passphrase = await widget.secrets.read(SecretKeys.passphrase(id));
+    if (!mounted || pem == null) return;
+    setState(() {
+      _privateKey.text = pem;
+      _passphrase.text = passphrase ?? '';
+    });
+  }
+
+  /// The key the page would save: the field, or the one stored when it is
+  /// blank.
+  Future<String?> _currentPem() async {
+    if (_privateKey.text.trim().isNotEmpty) return _privateKey.text;
+    final existing = widget.existing;
+    if (existing == null) return null;
+    return widget.secrets.read(SecretKeys.privateKey(existing.id));
+  }
+
+  Future<void> _installKey() async {
+    final info = _publicInfo;
+    final install = widget.installKey;
+    if (info == null || install == null) return;
+    setState(() => _keyBusy = true);
+    final AuthorizeResult result;
+    try {
+      result = await install(info.line);
+    } on AuthorizeKeyException catch (error) {
+      if (mounted) {
+        showToast(
+          context,
+          error.message,
+          type: TuiToastType.warning,
+          duration: const Duration(seconds: 6),
+        );
+      }
+      return;
+    } finally {
+      if (mounted) setState(() => _keyBusy = false);
+    }
+    if (!mounted) return;
+    showToast(
+      context,
+      result == AuthorizeResult.added
+          ? 'Key added\nIt is in ~/.ssh/authorized_keys on this host.'
+          : 'This host already trusts that key\nNothing was changed.',
+      type: TuiToastType.success,
+      duration: const Duration(seconds: 4),
+    );
+    if (widget.testKey == null) return;
+    final test = await showTuiConfirmDialog(
+      context,
+      title: 'Test the key',
+      message: 'Sign in with this key now?',
+      detail:
+          'Jeansh opens one more connection with only the key. Save the host '
+          'afterwards to sign in with it from now on.',
+      confirmLabel: 'Test',
+      confirmVariant: TuiButtonVariant.primary,
+    );
+    if (test && mounted) await _testKey();
+  }
+
+  Future<void> _testKey() async {
+    final test = widget.testKey;
+    final existing = widget.existing;
+    if (test == null || existing == null) return;
+    final pem = await _currentPem();
+    if (pem == null || !mounted) return;
+    setState(() => _keyBusy = true);
+    final String? problem;
+    try {
+      problem = await test(
+        existing.copyWith(
+          host: _host.text.trim().isEmpty ? existing.host : _host.text.trim(),
+          port: int.tryParse(_port.text.trim()) ?? existing.port,
+          username: _username.text.trim().isEmpty
+              ? existing.username
+              : _username.text.trim(),
+          authMethod: SshAuthMethod.privateKey,
+        ),
+        pem,
+        _passphrase.text,
+      );
+    } finally {
+      if (mounted) setState(() => _keyBusy = false);
+    }
+    if (!mounted) return;
+    if (problem == null) {
+      setState(() => _authMethod = SshAuthMethod.privateKey);
+      showToast(
+        context,
+        'Signed in with the key\nSave the host to use it from now on.',
+        type: TuiToastType.success,
+        duration: const Duration(seconds: 5),
+      );
+    } else {
+      showToast(
+        context,
+        "The key didn't sign in\n$problem",
+        type: TuiToastType.error,
+        duration: const Duration(seconds: 6),
+      );
+    }
   }
 
   Future<void> _loadJumpHosts() async {
@@ -626,8 +850,8 @@ class _HostEditPageState extends State<HostEditPage> {
                       gap,
                       if (_authMethod == SshAuthMethod.tailscale)
                         const _TailscaleNotice()
-                      else if (_authMethod == SshAuthMethod.password)
-                        _SecretField(
+                      else if (_authMethod == SshAuthMethod.password) ...[
+                        SecretField(
                           controller: _password,
                           label: 'Password',
                           what: 'password',
@@ -635,8 +859,24 @@ class _HostEditPageState extends State<HostEditPage> {
                           helper: _isEditing
                               ? 'Leave blank to keep the stored password'
                               : 'Saved encrypted in the device keystore.',
-                        )
-                      else ...[
+                        ),
+                        // From a connected tab: make a key, put it on this
+                        // host with the password's own connection, then sign
+                        // in with it.
+                        if (widget.installKey != null) ...[
+                          const SizedBox(height: 12),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: TuiButton(
+                              label: 'Set up a key instead',
+                              logName: 'Set up a key instead',
+                              prefix: '✦',
+                              variant: TuiButtonVariant.ghost,
+                              onPressed: () => unawaited(_generateKey()),
+                            ),
+                          ),
+                        ],
+                      ] else ...[
                         TuiField(
                           label: 'Private key (OpenSSH or PEM)',
                           controller: _privateKey,
@@ -654,22 +894,49 @@ class _HostEditPageState extends State<HostEditPage> {
                                     'included, or choose the file below.',
                         ),
                         const SizedBox(height: 12),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: TuiButton(
-                            label: 'Choose file', logName: 'Choose file',
-                            prefix: '+',
-                            variant: TuiButtonVariant.ghost,
-                            onPressed: _chooseKeyFile,
-                          ),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            TuiButton(
+                              label: 'Choose file', logName: 'Choose file',
+                              prefix: '+',
+                              variant: TuiButtonVariant.ghost,
+                              onPressed: _chooseKeyFile,
+                            ),
+                            TuiButton(
+                              label: 'Generate key',
+                              logName: 'Generate key',
+                              prefix: '✦',
+                              variant: TuiButtonVariant.ghost,
+                              onPressed: () => unawaited(_generateKey()),
+                            ),
+                            TuiButton(
+                              label: "Use another host's key",
+                              logName: 'Use another host key',
+                              variant: TuiButtonVariant.ghost,
+                              onPressed: () => unawaited(_useOtherKey()),
+                            ),
+                          ],
                         ),
                         gap,
-                        _SecretField(
+                        SecretField(
                           controller: _passphrase,
                           label: 'Key passphrase',
                           what: 'passphrase',
                           helper: 'Only if the key is encrypted',
                         ),
+                        if (_publicInfo case final info?) ...[
+                          gap,
+                          PublicKeyPanel(
+                            info: info,
+                            fileName: _publicFileName,
+                            busy: _keyBusy,
+                            onInstall: widget.installKey == null
+                                ? null
+                                : () => unawaited(_installKey()),
+                          ),
+                        ],
                       ],
                       const SizedBox(height: 32),
                       Align(

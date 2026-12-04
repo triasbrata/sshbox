@@ -1,0 +1,77 @@
+// Keys made by OpenSSH's own ssh-keygen with no passphrase, and what
+// ssh-keygen -lf printed for each: the vectors our fingerprints must match.
+// Made for this test and used for nothing else.
+class KeyVector {
+  const KeyVector(this.name, this.pem, this.publicLine, this.fingerprint);
+  final String name;
+  final String pem;
+  final String publicLine;
+  final String fingerprint;
+}
+
+const keyVectors = [
+  KeyVector(
+    'ed25519',
+    '''
+-----BEGIN OPENSSH PRIVATE KEY-----
+b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW
+QyNTUxOQAAACBIwwBi1w2cO5z21u+0uLj/vKq0R6T0QPeqRwfqY8NoQgAAAJgW0FQAFtBU
+AAAAAAtzc2gtZWQyNTUxOQAAACBIwwBi1w2cO5z21u+0uLj/vKq0R6T0QPeqRwfqY8NoQg
+AAAEAiiFG0q2LOmVacTTmoGa53cXjS/i/RRHACeHFYXhuNeUjDAGLXDZw7nPbW77S4uP+8
+qrRHpPRA96pHB+pjw2hCAAAAEmZpeC1lZDI1NTE5QGplYW5zaAECAw==
+-----END OPENSSH PRIVATE KEY-----
+''',
+    'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEjDAGLXDZw7nPbW77S4uP+8qrRHpPRA96pHB+pjw2hC fix-ed25519@jeansh',
+    'SHA256:OHsWQuCSnU2fbzhjpxTS/poMQdwDlUPDbjunWT2ruvg',
+  ),
+  KeyVector(
+    'ecdsa',
+    '''
+-----BEGIN OPENSSH PRIVATE KEY-----
+b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAaAAAABNlY2RzYS
+1zaGEyLW5pc3RwMjU2AAAACG5pc3RwMjU2AAAAQQTUWbTRFBt3uhBKn2/zOGWQYNXESqqo
+QQYVxw8/X0ayTJlFNKpZfvYsYWu43jG9M/h5l3ILsRw7RJDW0AD+NVf0AAAAsND1/+rQ9f
+/qAAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBNRZtNEUG3e6EEqf
+b/M4ZZBg1cRKqqhBBhXHDz9fRrJMmUU0qll+9ixha7jeMb0z+HmXcguxHDtEkNbQAP41V/
+QAAAAhAJmmJLCwv1YrArPV8bfj3SEkTU4MfgEWZYpYcbFSQ3yqAAAAEGZpeC1lY2RzYUBq
+ZWFuc2gBAgMEBQYH
+-----END OPENSSH PRIVATE KEY-----
+''',
+    'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBNRZtNEUG3e6EEqfb/M4ZZBg1cRKqqhBBhXHDz9fRrJMmUU0qll+9ixha7jeMb0z+HmXcguxHDtEkNbQAP41V/Q= fix-ecdsa@jeansh',
+    'SHA256:P6ocYdYPxdXVGv6Mcc+BEoCq3ukFH2h1Iks3HISEptg',
+  ),
+  KeyVector(
+    'rsa',
+    '''
+-----BEGIN OPENSSH PRIVATE KEY-----
+b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAABFwAAAAdzc2gtcn
+NhAAAAAwEAAQAAAQEA3jUv6RVv+fekDfwPRlMOzc3l2U/zH8JkIYLTlY3EiXolQU6j6KgN
+AcoFycr7SZ71wORw7Zr+Aab+Zfxu9uqsJKPPXOqCInUryqKSPmKFZ2kmkhwTlhP+jWeEuM
+VGG8ogLK5Z8YF2MMBRvYhhmIb70vfT03rLwjJxx/G8qIqUx18PfXabNn+0A/leg1ll6mrR
+bTucdn9hfHVTHISQ6NuOYjdNLAJTuxxz/Eo7ZKLzYi2kOyENL/jCVEtxsDF/jkXjfgTisl
+WR3Hd1gpot1dONIOaPsENk8Sp9tHb70nbAAuJ5uEzdD37gP3pBpnY8TXF16b594t1ZyKDp
+jEFK7NQGEwAAA8jtc2sM7XNrDAAAAAdzc2gtcnNhAAABAQDeNS/pFW/596QN/A9GUw7Nze
+XZT/MfwmQhgtOVjcSJeiVBTqPoqA0BygXJyvtJnvXA5HDtmv4Bpv5l/G726qwko89c6oIi
+dSvKopI+YoVnaSaSHBOWE/6NZ4S4xUYbyiAsrlnxgXYwwFG9iGGYhvvS99PTesvCMnHH8b
+yoipTHXw99dps2f7QD+V6DWWXqatFtO5x2f2F8dVMchJDo245iN00sAlO7HHP8SjtkovNi
+LaQ7IQ0v+MJUS3GwMX+OReN+BOKyVZHcd3WCmi3V040g5o+wQ2TxKn20dvvSdsAC4nm4TN
+0PfuA/ekGmdjxNcXXpvn3i3VnIoOmMQUrs1AYTAAAAAwEAAQAAAQEAz87Z8ZeU0ybfjByQ
+hGokzB+kt2jnrGn1jsl06sZcaV2L/dl3vJt9HpE6fI+SFjXNCwoY+n0a05zDCcncVJr/Rn
+zT7sd50JPX0nfbYPBuZlmWMsqDHrWwN7n6C3qiqFaNZHvhrdQvHkSdrS0gaK7ET3Zp6btL
+V2ApvJ28m7qOjSwBbDAJtGKosNQ5K2LxfZBDhMURol5bGyx0kCUC8gynIGQCe2Xyn0caIs
+BNwncFhGzFFjRmIKnx5/vzBQXiLpW8yUIh4nk2Ipy/ldviTNMuxPqOQAIJJx4qvCDV0vvf
+KnUOAmxVTVY8qdhcr/wiSFwZ8omhJusi4p+7qOhuTgL74QAAAIAoeK1d+3EGdWoLB6giS1
+vN4INOxDqqhZlZ5X9Rdw6pQCpvPNNZFKwKPoNs9kkM2dwgXoe5mbQw0cueKKV1n09urBRT
+N0DRVspWncCTjV7GVokzVg+X2p+vBuRL0tSQocwuITV2X/emJsnx6J2apKU0vGKvgdaLmH
+JWyIt/FL3bqwAAAIEA9B5zRaQHlTJVl2P5DSw64AfKmL4p0erJzSglHgoMuaD9DaLr+hEw
+wgr67gJV1VPetrlBRMnfxr3ZKHy7FlzzmMSGmlRUug5mHvmpgkq0mEgtMhcI96UaGTaTCC
+LBZs6zr4cXD0RVKJKvLQTGsm4Z1kySxhUFh+ExzyRz0XWPO7kAAACBAOkFvS4bfE0VgGqf
+lJ7g8rsNCjQZTek3AB9ga/dl1tql7mBATKqF0Shh5CFSvks1yW3KnLneA9qS9IZUXTYGLL
+6YURnXvvaDlQrFvaLxylfc1kGLXB78BX3V8unjYKH2o9LXLBkWToHeRsfGnTWZE9Tqmm5l
+x4oSQs98j69rt+4rAAAADmZpeC1yc2FAamVhbnNoAQIDBA==
+-----END OPENSSH PRIVATE KEY-----
+''',
+    'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDeNS/pFW/596QN/A9GUw7NzeXZT/MfwmQhgtOVjcSJeiVBTqPoqA0BygXJyvtJnvXA5HDtmv4Bpv5l/G726qwko89c6oIidSvKopI+YoVnaSaSHBOWE/6NZ4S4xUYbyiAsrlnxgXYwwFG9iGGYhvvS99PTesvCMnHH8byoipTHXw99dps2f7QD+V6DWWXqatFtO5x2f2F8dVMchJDo245iN00sAlO7HHP8SjtkovNiLaQ7IQ0v+MJUS3GwMX+OReN+BOKyVZHcd3WCmi3V040g5o+wQ2TxKn20dvvSdsAC4nm4TN0PfuA/ekGmdjxNcXXpvn3i3VnIoOmMQUrs1AYT fix-rsa@jeansh',
+    'SHA256:UBjXUXhr95B09qxAHgetwhlT7EwPhynRyDXvdtS2r/s',
+  ),
+];

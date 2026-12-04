@@ -62,6 +62,9 @@ dependencies:
   # Already here under dartssh2, pure Dart: signs relay requests with each
   # host's P-256 key.
   pointycastle: ^4.0.0
+  # Already here under dartssh2, pure Dart: makes the Ed25519 keys Settings
+  # generates.
+  pinenacl: ^0.6.0
   # Already here under uuid, pure Dart: SCRAM and MD5 for the database
   # browser's PostgreSQL and MongoDB sign-ins.
   crypto: ^3.0.7

@@ -457,6 +457,12 @@ class _TabsShellState extends State<TabsShell> {
           secrets: widget.secrets,
           existing: existing,
           notifyKeys: widget.sessions.notifyKeys,
+          // Only where there is a connection to put a key on the host over:
+          // Home's editor has none.
+          installKey: session.isConnected && !isLocalHostId(existing.id)
+              ? session.authorizeKey
+              : null,
+          testKey: session.testKeySignIn,
         ),
       ),
     );
