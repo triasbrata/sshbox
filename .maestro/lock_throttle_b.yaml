@@ -1,4 +1,7 @@
-# App lock (#433), after the wait: the right PIN opens Home again.
+# App lock (#433), the right PIN opens the app again: after the throttle's
+# wait, or after the app locked itself. The screen it opens on is wherever
+# the app was (Home, or Settings), so what is asserted is that the lock screen
+# is gone.
 appId: cloud.brata.terminal
 ---
 - tapOn: "PIN or password"
@@ -6,5 +9,5 @@ appId: cloud.brata.terminal
 - inputText: "1234"
 - tapOn: "Unlock"
 - extendedWaitUntil:
-    visible: "(?i).*terminal buddy in your pocket.*"
+    notVisible: "Locked"
     timeout: 15000
