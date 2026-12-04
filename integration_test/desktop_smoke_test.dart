@@ -901,6 +901,8 @@ Future<void> _twoFaConnect(WidgetTester tester) async {
     'the Sign in sheet',
     timeout: const Duration(seconds: 40),
   );
+  // Let the sheet finish sliding in: a tap on a button still moving misses.
+  await tester.pump(const Duration(seconds: 1));
 }
 
 /// Text on screen containing [part], whatever its case: the sheet draws its
