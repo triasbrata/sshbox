@@ -702,7 +702,8 @@ jobs:
   # second sshd on this runner that asks for a password and then a code.
   android-2fa:
     if: ${{ inputs.only == 'android-2fa' }}
-    runs-on: ubuntu-latest
+    # 22.04, as the Linux job: the PAM stack there is the one proven.
+    runs-on: ubuntu-22.04
     timeout-minutes: 60
     continue-on-error: true
     steps:
@@ -752,6 +753,10 @@ jobs:
           target: google_apis
           disable-animations: true
           script: tools/e2e_2fa_android.sh
+
+      - name: What the sshd saw
+        if: always()
+        run: sudo tail -n 60 /tmp/e2e_sshd_2fa/sshd.log || true
 
       - name: Keep the evidence screenshots
         if: always()
