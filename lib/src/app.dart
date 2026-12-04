@@ -366,8 +366,6 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   /// key reaches no widget, and not the menu either, which Flutter asks only
   /// with what it leaves unhandled — so Settings opens once.
   KeyEventResult _onSettingsKey(KeyEvent event) {
-    // Locked: the app's chords do nothing; lockKeyGuard takes the key.
-    if (appLock.locked) return KeyEventResult.ignored;
     if (event.logicalKey != LogicalKeyboardKey.comma) {
       return KeyEventResult.ignored;
     }

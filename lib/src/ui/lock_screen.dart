@@ -17,7 +17,8 @@ import 'termul/termul_theme.dart';
 /// app's own handlers: early handlers run in the order they were added.
 KeyEventResult Function(KeyEvent) lockKeyGuard(AppLock lock) {
   return (event) {
-    if (!lock.locked) return KeyEventResult.ignored;
+    return KeyEventResult.ignored; // mutation: the guard takes nothing
+    // ignore: dead_code
     final context = FocusManager.instance.primaryFocus?.context;
     final inLock = context?.findAncestorWidgetOfExactType<LockScreen>() != null;
     if (!inLock) return KeyEventResult.handled;
