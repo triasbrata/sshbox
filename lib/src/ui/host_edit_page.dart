@@ -226,7 +226,7 @@ class _HostEditPageState extends State<HostEditPage> {
     _authMethod = existing?.authMethod ?? SshAuthMethod.password;
     _forwardPorts = existing?.forwardPorts ?? false;
     _useTmux = existing?.useTmux ?? false;
-    _recordPanes = existing?.recordPanes ?? true;
+    _recordPanes = existing?.recordPanes ?? false;
     _installOpenCommand =
         existing?.installOpenCommand ?? installOpenCommandDefault;
     _jumpHostId = existing?.jumpHostId ?? '';
@@ -567,7 +567,9 @@ class _HostEditPageState extends State<HostEditPage> {
                         TuiSwitch(
                           label: 'Keep a record of each pane', logName: 'Keep a record of each pane',
                           hint:
-                              'The host writes all a pane prints to a file '
+                              'Records everything the pane shows, passwords '
+                              'typed at a prompt echoed back included, on the '
+                              'host, for up to 7 days. It is written to a file '
                               'under ~/.local/state/jeansh, even with the app '
                               'closed, so what clear or a full screen wiped '
                               'can be read from the tab\'s '

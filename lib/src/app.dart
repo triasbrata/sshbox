@@ -239,11 +239,11 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   final AppLinks _appLinks = AppLinks();
   StreamSubscription<Uri>? _linkSubscription;
   late final NotificationGateway _notifications = NotificationGateway(
-    onOpenLink: _handleLink,
+    onOpenLink: _handleOwnLink,
   );
   late final PushMessaging _push = PushMessaging(
     notifications: _notifications,
-    onOpenLink: _handleLink,
+    onOpenLink: _handleOwnLink,
     notifyKeys: _notifyKeys,
   );
 
@@ -663,7 +663,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   /// [NotificationGateway.showForHost]. Debug builds only: any web page or
   /// app can fire the link, and in a release build that would let it post a
   /// notification saying whatever it likes, under the app's name.
-  Future<void> _handleLink(Uri uri) async {
+  ///
+  /// A link from outside, the system's or another app's, can be fired by any
+  /// web page or app, and `host` would connect with the stored credentials:
+  /// it asks first, naming the host. [own] is a link this app made itself, a
+  /// notification's payload, which does not.
+  Future<void> _handleLink(Uri uri, {bool own = false}) async {
     if (uri.scheme != 'sshbox') return;
     if (uri.pathSegments.isEmpty) return;
     final hostId = uri.pathSegments.first;
@@ -674,6 +679,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       case 'transfers':
         _sessions.showTransfers(select: true);
       case 'host':
+        if (!own && !await _confirmLink(hostId)) return;
         await openHost(hostId);
       case 'notify' when kDebugMode:
         await _notifications.showForHost(
@@ -682,6 +688,32 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
           body: uri.queryParameters['body'] ?? 'Tap to return to your session',
         );
     }
+  }
+
+  /// A link this app made itself: see [_handleLink].
+  Future<void> _handleOwnLink(Uri uri) => _handleLink(uri, own: true);
+
+  /// "Connect to `host`?" for a link that came from outside. A host that is
+  /// not saved needs no question: [openHost] says it is gone.
+  Future<bool> _confirmLink(String hostId) async {
+    String? name;
+    if (hostId == 'local' || hostId.startsWith('wsl:')) {
+      name = hostId == 'local' ? 'this computer' : hostId.substring(4);
+    } else {
+      for (final host in await _repository.load()) {
+        if (host.id == hostId) name = host.displayName;
+      }
+    }
+    if (name == null) return true;
+    final context = _navigator.currentContext;
+    if (context == null || !context.mounted) return false;
+    return showTuiConfirmDialog(
+      context,
+      title: 'Connect to $name?',
+      message: 'A link outside Jeansh asked to open $name.',
+      confirmLabel: 'Connect',
+      confirmVariant: TuiButtonVariant.primary,
+    );
   }
 
   /// "Take me back to my session, or start a new one": what a notification

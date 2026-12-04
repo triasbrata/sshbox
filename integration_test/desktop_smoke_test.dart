@@ -76,6 +76,8 @@ import 'package:sshbox/src/ui/termul/tui_dialog.dart' show TuiDialog;
 import 'package:sshbox/src/ui/settings_page.dart'
     show
         SettingsPage,
+        ClipboardWrite,
+        clipboardWrite,
         localOpenCommand,
         localTmux,
         maxFontSize,
@@ -357,6 +359,25 @@ Finder _kind(String a, String b) => find.byWidgetPredicate((w) {
 /// main, a HomeRow in the redesign.
 Finder _homeCard(String title) =>
     find.ancestor(of: find.text(title), matching: _kind('Card', 'HomeRow'));
+
+/// Text on screen containing [part], whatever its case, in a Text or a RichText.
+Finder _textHas(String part) => find.byWidgetPredicate((w) {
+  final text = w is Text
+      ? (w.data ?? w.textSpan?.toPlainText())
+      : w is RichText
+      ? w.text.toPlainText()
+      : null;
+  return text != null && text.toLowerCase().contains(part.toLowerCase());
+});
+
+/// A TuiSwitch tapped at its toggle: the right end of its first row. The
+/// middle of the widget is its hint, which takes no tap.
+Future<void> _tapSwitch(WidgetTester tester, Finder switchFinder) async {
+  await tester.ensureVisible(switchFinder);
+  await tester.pump(const Duration(milliseconds: 800));
+  await tester.tapAt(tester.getTopRight(switchFinder) + const Offset(-30, 22));
+  await tester.pump(const Duration(milliseconds: 600));
+}
 
 /// Waits until no list on screen is scrolling: a Scrollable still moving
 /// ignores the pointer, so a tap made meanwhile hits nothing.
@@ -7082,6 +7103,120 @@ touch '${done.path}'
     },
   );
 
+  // #432: a program on the host writing to the clipboard (OSC 52) asks first.
+  // Ask, the default, names the host and the size and never the text, and the
+  // clipboard is untouched until Allow; Deny keeps what was there; "Always for
+  // this host" makes the next copy silent; Never shows no dialog at all.
+  _test(
+    'a program\'s clipboard write asks first, and the answer decides',
+    skip: Platform.isLinux ? null : 'the Local shell here is a POSIX one',
+    (tester) async {
+      Future<void> reset() async {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove('sshbox.terminal.clipboardWriteHosts');
+        await prefs.remove('sshbox.terminal.clipboardWrite');
+        await clipboardWrite.load();
+      }
+
+      await reset();
+      addTearDown(reset);
+      expect(clipboardWrite.value, ClipboardWrite.ask, reason: 'the default');
+
+      await _launch(tester);
+      final view = await _localShell(tester);
+      Future<String?> clip() async =>
+          (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+      Future<void> put(String text) =>
+          Clipboard.setData(ClipboardData(text: text));
+      void copy(String text) =>
+          _run(view, "printf '\\033]52;c;%s\\a' \"\$(printf $text | base64)\"");
+      final dialog = find.ancestor(
+        of: _textHas('Copy to the clipboard?'),
+        matching: find.byType(TuiDialog),
+      );
+      Future<void> asked(String size) => _until(
+        tester,
+        () => _textHas('Copy to the clipboard?').evaluate().isNotEmpty,
+        'the question before the copy of $size',
+      );
+
+      // Allow.
+      await put('before');
+      copy('hello');
+      await asked('5 bytes');
+      expect(
+        find.descendant(of: dialog, matching: _textHas('5 bytes')),
+        findsWidgets,
+        reason: 'the size',
+      );
+      expect(
+        find.descendant(of: dialog, matching: _textHas('Local shell')),
+        findsWidgets,
+        reason: 'the host',
+      );
+      expect(
+        find.descendant(of: dialog, matching: _textHas('hello')),
+        findsNothing,
+        reason: 'never the text',
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(await clip(), 'before', reason: 'untouched until Allow');
+      await tester.tap(_label('Allow'));
+      await _until(
+        tester,
+        () => _textHas('Copy to the clipboard?').evaluate().isEmpty,
+        'the dialog to go',
+      );
+      await tester.runAsync(() async {
+        for (var i = 0; i < 50 && await clip() != 'hello'; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+      });
+      expect(await clip(), 'hello', reason: 'Allow copies');
+
+      // Deny.
+      await put('before');
+      copy('second');
+      await asked('second');
+      await tester.tap(_label('Deny'));
+      await tester.pump(const Duration(seconds: 2));
+      expect(_textHas('Copy to the clipboard?'), findsNothing);
+      expect(await clip(), 'before', reason: 'Deny keeps the old value');
+
+      // Always for this host: this copy goes, and the next asks nothing.
+      copy('third');
+      await asked('third');
+      await tester.tap(_label('Always for this host'));
+      await tester.runAsync(() async {
+        for (var i = 0; i < 50 && await clip() != 'third'; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+      });
+      expect(await clip(), 'third');
+      expect(clipboardWrite.trustedHosts, isNotEmpty);
+      await put('before');
+      copy('fourth');
+      await tester.runAsync(() async {
+        for (var i = 0; i < 50 && await clip() != 'fourth'; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+      });
+      expect(await clip(), 'fourth', reason: 'the trusted host copies');
+      await tester.pump(const Duration(seconds: 1));
+      expect(_textHas('Copy to the clipboard?'), findsNothing);
+
+      // Never: no dialog, no copy, whatever was trusted.
+      await clipboardWrite.choose(ClipboardWrite.never);
+      await put('before');
+      copy('fifth');
+      await tester.pump(const Duration(seconds: 3));
+      expect(_textHas('Copy to the clipboard?'), findsNothing);
+      expect(await clip(), 'before', reason: 'Never copies nothing');
+      debugPrint('CLIP PASS: ask, allow, deny, always, never');
+      await _closeTabs(tester);
+    },
+  );
+
   // #435: keyboard-interactive. The server asks for the password, which the
   // host has saved and answers, then for a verification code, which the
   // person types into a Sign in sheet that shows it as typed.
@@ -7145,6 +7280,160 @@ touch '${done.path}'
         expect(await secrets.read(key), isNot(code), reason: key);
       }
       debugPrint('2FA PASS: signed in with a typed code, a command ran');
+      await _closeTabs(tester);
+    },
+  );
+
+  // #432: a new tmux host records nothing of its panes unless asked to. The
+  // editor shows "Keep a record of each pane" off, saying the record holds
+  // what the pane shows for up to 7 days; the host, after the shell runs, has
+  // no record file; and the same host saved with the switch on has one.
+  // The host is the job's own sshd, its user throwaway; the record is looked
+  // for as that user's, through sudo.
+  _test(
+    'a new tmux host keeps no pane record unless it is switched on',
+    skip: !Platform.isLinux
+        ? 'the host is the Linux job\'s own sshd'
+        : Platform.environment['CI'] != 'true' ||
+              (Platform.environment['SSH_USER'] ?? '').isEmpty ||
+              (Platform.environment['SSH_PASSWORD'] ?? '').isEmpty
+        ? "needs the job's own sshd and its throwaway user"
+        : null,
+    (tester) async {
+      final user = Platform.environment['SSH_USER']!;
+      final password = Platform.environment['SSH_PASSWORD']!;
+      final records = '/home/$user/.local/state/jeansh/records';
+      Future<bool> recorded() async =>
+          (await Process.run('sudo', ['-n', 'test', '-e', records])).exitCode ==
+          0;
+      Future<void> forget() => Process.run('sudo', [
+        '-n',
+        'rm',
+        '-rf',
+        '/home/$user/.local/state/jeansh',
+      ]);
+      await forget();
+      addTearDown(forget);
+
+      await _launch(tester);
+      await _closeTabs(tester);
+
+      // Saves a host through the editor; [record] taps the record switch.
+      Future<void> saveHost(String label, {required bool record}) async {
+        await tester.tap(_label('Add'));
+        await tester.pump(const Duration(milliseconds: 600));
+        await _pick(tester, 'Host');
+        final plain = find.byWidgetPredicate(
+          (w) => w is EditableText && !w.obscureText,
+        );
+        await _until(
+          tester,
+          () => plain.evaluate().length >= 4,
+          'the host editor\'s fields',
+        );
+        await tester.enterText(plain.at(0), label);
+        await tester.enterText(plain.at(1), '127.0.0.1');
+        await tester.enterText(plain.at(3), user);
+        final hidden = find.byWidgetPredicate(
+          (w) => w is EditableText && w.obscureText,
+        );
+        await tester.ensureVisible(hidden.first);
+        await tester.enterText(hidden.first, password);
+        final recordSwitch = find.byWidgetPredicate(
+          (w) => w is TuiSwitch && w.label == 'Keep a record of each pane',
+        );
+        final tmuxSwitch = find.byWidgetPredicate(
+          (w) => w is TuiSwitch && w.label == 'Use tmux',
+        );
+        await _until(
+          tester,
+          () => tmuxSwitch.evaluate().isNotEmpty,
+          'the Use tmux switch',
+        );
+        // tmux off by default: turn it on, and the record's switch follows.
+        for (var i = 0; i < 4 && recordSwitch.evaluate().isEmpty; i++) {
+          await _tapSwitch(tester, tmuxSwitch);
+        }
+        debugPrint(
+          'REC switches: ${find.byType(TuiSwitch).evaluate().map((e) => "${(e.widget as TuiSwitch).label}=${(e.widget as TuiSwitch).value}").join(" | ")}',
+        );
+        await tester.ensureVisible(recordSwitch);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(
+          tester.widget<TuiSwitch>(recordSwitch).value,
+          isFalse,
+          reason: 'a new host records its panes by default',
+        );
+        expect(
+          tester.widget<TuiSwitch>(recordSwitch).hint,
+          contains('7 days'),
+          reason: 'the hint says how long the record is kept',
+        );
+        if (record) {
+          await _tapSwitch(tester, recordSwitch);
+          expect(tester.widget<TuiSwitch>(recordSwitch).value, isTrue);
+        }
+        await tester.tap(_label('Save'));
+        await _until(
+          tester,
+          () => _label(label).evaluate().isNotEmpty,
+          'the saved host to be on Home',
+        );
+      }
+
+      Future<void> connectAndRun(String label, String marker) async {
+        await tester.tap(_homeCard(label));
+        await _until(
+          tester,
+          () {
+            if (_label('Trust').evaluate().isNotEmpty) {
+              tester.tap(_label('Trust'));
+            }
+            return find
+                .byType(TerminalView)
+                .evaluate()
+                .map((e) => e.widget as TerminalView)
+                .any((v) => v.focusNode?.hasFocus ?? false);
+          },
+          'the tmux tab to open',
+          timeout: const Duration(seconds: 60),
+        );
+        final view = find
+            .byType(TerminalView)
+            .evaluate()
+            .map((e) => e.widget as TerminalView)
+            .firstWhere((v) => v.focusNode?.hasFocus ?? false);
+        await _until(
+          tester,
+          () => _text(view).isNotEmpty,
+          'the tmux shell to draw',
+          timeout: const Duration(seconds: 40),
+        );
+        await tester.pump(const Duration(seconds: 3));
+        _run(view, 'echo $marker');
+        await _until(
+          tester,
+          () => _text(view).any((l) => l.trim() == marker),
+          'the command to run in tmux',
+        );
+        await tester.pump(const Duration(seconds: 3));
+      }
+
+      // Off, the default: nothing is written on the host.
+      await saveHost('rec-off', record: false);
+      await connectAndRun('rec-off', 'recoff-ok');
+      expect(await recorded(), isFalse, reason: 'a record was written');
+      await _closeTabs(tester);
+
+      // On: the same host, switched on, writes one.
+      await saveHost('rec-on', record: true);
+      await connectAndRun('rec-on', 'recon-ok');
+      await _until(
+        tester,
+        () async => await recorded(),
+        'the pane record to appear on the host',
+      );
+      debugPrint('REC PASS: off writes nothing, on writes a record');
       await _closeTabs(tester);
     },
   );
