@@ -7075,6 +7075,68 @@ touch '${done.path}'
     },
   );
 
+  // #433, on a Mac: with the app lock on, clicking another app covers Jeansh
+  // with its name alone (key app-lock-cover) and coming back takes it off;
+  // with "Hide content" off there is no cover. The other app is Finder,
+  // brought to the front through System Events, and Jeansh brought back the
+  // same way.
+  _test(
+    'the app lock cover: another app in front covers it, hide off covers '
+    'nothing',
+    skip: Platform.isMacOS
+        ? null
+        : 'the cover is what a Mac shows as it is left',
+    (tester) async {
+      Future<void> osa(String script) async {
+        final r = await Process.run('osascript', ['-e', script]);
+        expect(r.exitCode, 0, reason: 'osascript: ${r.stderr}');
+      }
+
+      await _launch(tester);
+      await appLock.enable('1234');
+      addTearDown(() async {
+        await appLock.setHideContent(true);
+        if (appLock.enabled) await appLock.disable('1234');
+      });
+      final cover = find.byKey(const ValueKey('app-lock-cover'));
+      expect(cover, findsNothing);
+
+      Future<void> front(String app) => osa(
+        'tell application "System Events" to set frontmost of process '
+        '"$app" to true',
+      );
+
+      // Another app in front: covered.
+      await osa('tell application "Finder" to activate');
+      await _until(
+        tester,
+        () => cover.evaluate().isNotEmpty,
+        'the cover once Finder is in front',
+        timeout: const Duration(seconds: 20),
+      );
+      debugPrint('COVER PASS: Finder in front covers the app');
+
+      // Back: gone.
+      await front('Jeansh');
+      await _until(
+        tester,
+        () => cover.evaluate().isEmpty,
+        'the cover to go when Jeansh is back in front',
+        timeout: const Duration(seconds: 20),
+      );
+      debugPrint('COVER PASS: back in front, the cover goes');
+
+      // Hide content off: nothing covers it.
+      await appLock.setHideContent(false);
+      await osa('tell application "Finder" to activate');
+      await tester.pump(const Duration(seconds: 4));
+      expect(cover, findsNothing, reason: 'hide off, yet a cover');
+      await front('Jeansh');
+      await tester.pump(const Duration(seconds: 1));
+      debugPrint('COVER PASS: hide off, no cover');
+    },
+  );
+
   // #217, over SSH: the file is uploaded first, shows in Transfers, and the
   // box gets its path on the host; a folder cannot be uploaded and says so.
   // The host is the job's own sshd (e2e.yml), its user throwaway, with a
