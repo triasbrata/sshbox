@@ -1,0 +1,51 @@
+# App lock (#433), one change in Settings from an unlocked app, picked with
+# -e CHANGE=...:
+#   hide_off  turns "Hide content in app switcher and screenshots" off
+#   idle_1    sets "Lock when idle for" to 1 min
+#   idle_never  sets it to Never
+#   lock_off  turns the app lock off with the PIN
+appId: cloud.brata.terminal
+---
+- tapOn: "Settings"
+- runFlow:
+    when:
+      true: ${CHANGE == 'hide_off'}
+    commands:
+      - scrollUntilVisible:
+          element: "Hide content in app switcher and screenshots"
+          direction: DOWN
+          timeout: 20000
+      - tapOn: "Hide content in app switcher and screenshots"
+      - takeScreenshot: lock_hide_off
+- runFlow:
+    when:
+      true: ${CHANGE == 'idle_1' || CHANGE == 'idle_never'}
+    commands:
+      - scrollUntilVisible:
+          element: "Lock when idle for"
+          direction: DOWN
+          timeout: 20000
+      - tapOn:
+          below: "Lock when idle for"
+          text: ".+"
+      - tapOn: "${CHANGE == 'idle_1' ? '1 min' : 'Never'}"
+      - takeScreenshot: lock_idle_set
+- runFlow:
+    when:
+      true: ${CHANGE == 'lock_off'}
+    commands:
+      - scrollUntilVisible:
+          element: "App lock"
+          direction: DOWN
+          timeout: 20000
+      - tapOn: "App lock"
+      - extendedWaitUntil:
+          visible: "(?i).*turn off app lock.*"
+          timeout: 10000
+      - tapOn: "PIN or password"
+      - inputText: "1234"
+      - tapOn: "Continue"
+      - extendedWaitUntil:
+          visible: "(?i).*app lock off.*"
+          timeout: 10000
+      - takeScreenshot: lock_off

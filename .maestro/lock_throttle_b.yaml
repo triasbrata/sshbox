@@ -1,0 +1,10 @@
+# App lock (#433), after the wait: the right PIN opens Home again.
+appId: cloud.brata.terminal
+---
+- tapOn: "PIN or password"
+- eraseText
+- inputText: "1234"
+- tapOn: "Unlock"
+- extendedWaitUntil:
+    visible: "Hosts"
+    timeout: 15000

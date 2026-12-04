@@ -1,0 +1,46 @@
+# App lock (#433), turning it on: Settings > App lock, a PIN twice, and the
+# app, started again, is locked: "Locked", and Home's text nowhere on screen.
+# From a clean app, so the lock is the only thing in the way.
+appId: cloud.brata.terminal
+---
+- stopApp
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "(Skip|Add)"
+    timeout: 15000
+- tapOn:
+    text: "Skip"
+    optional: true
+- extendedWaitUntil:
+    visible: "Add"
+    timeout: 15000
+- tapOn: "Settings"
+- scrollUntilVisible:
+    element: "App lock"
+    direction: DOWN
+    timeout: 20000
+- tapOn: "App lock"
+- extendedWaitUntil:
+    visible: "(?i).*set a pin or password.*"
+    timeout: 10000
+- tapOn: "PIN or password"
+- inputText: "1234"
+- tapOn: "Again"
+- inputText: "1234"
+- hideKeyboard
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: "(?i).*app lock on.*"
+    timeout: 10000
+- takeScreenshot: lock_on
+
+# Started again: locked.
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "Locked"
+    timeout: 20000
+- assertNotVisible: "Hosts"
+- takeScreenshot: lock_locked

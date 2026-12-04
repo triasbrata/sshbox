@@ -1,0 +1,29 @@
+# App lock (#433), what is on screen now, picked with -e SEE=...:
+#   locked    the lock screen
+#   unlocked  no lock screen
+#   home      the app started again shows Home straight away
+appId: cloud.brata.terminal
+---
+- runFlow:
+    when:
+      true: ${SEE == 'home'}
+    commands:
+      - stopApp
+      - launchApp:
+          clearState: false
+      - extendedWaitUntil:
+          visible: "Hosts"
+          timeout: 20000
+- runFlow:
+    when:
+      true: ${SEE == 'locked'}
+    commands:
+      - extendedWaitUntil:
+          visible: "Locked"
+          timeout: 20000
+      - assertNotVisible: "Hosts"
+- runFlow:
+    when:
+      true: ${SEE == 'unlocked' || SEE == 'home'}
+    commands:
+      - assertNotVisible: "Locked"
