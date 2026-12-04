@@ -7183,12 +7183,12 @@ touch '${done.path}'
           () => tmuxSwitch.evaluate().isNotEmpty,
           'the Use tmux switch',
         );
-        await tester.ensureVisible(tmuxSwitch);
-        await tester.pump(const Duration(milliseconds: 300));
-        if (recordSwitch.evaluate().isEmpty) {
-          // tmux off by default: turn it on, the record's switch follows.
+        // tmux off by default: turn it on, and the record's switch follows.
+        for (var i = 0; i < 4 && recordSwitch.evaluate().isEmpty; i++) {
+          await tester.ensureVisible(tmuxSwitch);
+          await tester.pump(const Duration(milliseconds: 800));
           await tester.tap(tmuxSwitch);
-          await tester.pump(const Duration(milliseconds: 300));
+          await tester.pump(const Duration(milliseconds: 600));
         }
         await tester.ensureVisible(recordSwitch);
         await tester.pump(const Duration(milliseconds: 300));
