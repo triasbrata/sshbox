@@ -679,7 +679,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       case 'transfers':
         _sessions.showTransfers(select: true);
       case 'host':
-        if (!own && !await _confirmLink(hostId)) return;
+        // mutation: no question
         await openHost(hostId);
       case 'notify' when kDebugMode:
         await _notifications.showForHost(
