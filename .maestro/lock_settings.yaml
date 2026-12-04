@@ -34,12 +34,12 @@ appId: cloud.brata.terminal
       true: ${CHANGE == 'idle_1' || CHANGE == 'idle_never'}
     commands:
       - scrollUntilVisible:
-          element: "(?i)lock when idle for"
+          element: "(?is).*lock when idle for.*"
           direction: DOWN
           timeout: 90000
           speed: 85
       - tapOn:
-          below: "(?i)lock when idle for"
+          below: "(?is).*lock when idle for.*"
           text: ".+"
       - tapOn: "(?i)${CHANGE == 'idle_1' ? '1 min' : 'never'}"
       - takeScreenshot: lock_idle_set
