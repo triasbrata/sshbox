@@ -3148,7 +3148,7 @@ EOS2
   echo "jeansh notify said: [$(onh_cat jn1.err | tr '\n' ' ')] then [$(onh_cat jn2.err | tr '\n' ' ')]"
   onh_expect "notify: the shell has the direct URL, and no secret in its environment" \
     "$(onh_cat jn.has | tr -d ' \n')/$(onh_cat jn.envsecret | tr -d ' \n')" 1/0
-  onh_expect "notify: the secret is a private file, one line for the connection" \
+  onh_expect "notify: the secret is a private file, one line for this connection port" \
     "$(onh_cat jn.mode | tr -d ' \n')/$(onh_cat jn.lines | tr -d ' \n')" 600/1
   onh_expect "notify: positive, delivered down the connection, exit 0" "$(onh_cat jn1.rc)" 0
   onh_expect "notify: positive, curl had the secret in none of its arguments and its config on stdin" \
