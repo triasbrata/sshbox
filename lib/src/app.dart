@@ -1047,10 +1047,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                   // on one.
                   // Under the app lock: locked, nothing of the app, a toast
                   // included, shows.
-                  child: AppLockGate(
-                    lock: appLock,
-                    child: ToastLayer(child: child!),
-                  ),
+                  child: ToastLayer(child: child!),
                 ),
               ),
             ),
