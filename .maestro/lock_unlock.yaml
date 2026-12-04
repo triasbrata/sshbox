@@ -12,7 +12,7 @@ appId: cloud.brata.terminal
     visible: "(?i).*wrong pin or password.*"
     timeout: 10000
 - assertVisible: "Locked"
-- assertNotVisible: "Hosts"
+- assertNotVisible: "(?i).*terminal buddy in your pocket.*"
 - takeScreenshot: lock_wrong
 
 - tapOn: "PIN or password"
@@ -20,7 +20,7 @@ appId: cloud.brata.terminal
 - inputText: "1234"
 - tapOn: "Unlock"
 - extendedWaitUntil:
-    visible: "Hosts"
+    visible: "(?i).*terminal buddy in your pocket.*"
     timeout: 15000
 - assertNotVisible: "Locked"
 - takeScreenshot: lock_unlocked

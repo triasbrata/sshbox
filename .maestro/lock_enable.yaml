@@ -43,5 +43,5 @@ appId: cloud.brata.terminal
 - extendedWaitUntil:
     visible: "Locked"
     timeout: 20000
-- assertNotVisible: "Hosts"
+- assertNotVisible: "(?i).*terminal buddy in your pocket.*"
 - takeScreenshot: lock_locked

@@ -6,5 +6,5 @@ appId: cloud.brata.terminal
 - inputText: "1234"
 - tapOn: "Unlock"
 - extendedWaitUntil:
-    visible: "Hosts"
+    visible: "(?i).*terminal buddy in your pocket.*"
     timeout: 15000

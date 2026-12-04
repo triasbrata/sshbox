@@ -28,4 +28,4 @@ appId: cloud.brata.terminal
 - tapOn: "Unlock"
 - waitForAnimationToEnd
 - assertVisible: "Locked"
-- assertNotVisible: "Hosts"
+- assertNotVisible: "(?i).*terminal buddy in your pocket.*"
