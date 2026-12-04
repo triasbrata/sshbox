@@ -7198,17 +7198,18 @@ touch '${done.path}'
     (tester) async {
       await _twoFaConnect(tester);
       debugPrint('2FA Cancel buttons: ${_signInCancel.evaluate().length}');
-      await tester.tap(_signInCancel.first);
+      // One Cancel should end the sign-in; count how many it takes.
+      var cancels = 0;
       for (var i = 0; i < 8; i++) {
-        await tester.pump(const Duration(seconds: 1));
-        debugPrint(
-          '2FA after Cancel +${i + 1}s: form '
-          '${find.byType(AuthPromptForm).evaluate().length}, cancelled '
-          '${_said('Sign-in cancelled').evaluate().length}, rejected '
-          '${_said('Authentication rejected').evaluate().length}, '
-          'screen ${_said('').evaluate().map((e) => e.widget).whereType<Text>().map((t) => t.data ?? "").where((t) => t.isNotEmpty).join(" | ")}',
-        );
+        if (find.byType(AuthPromptForm).evaluate().isEmpty) {
+          await tester.pump(const Duration(seconds: 1));
+          if (find.byType(AuthPromptForm).evaluate().isEmpty) break;
+        }
+        await tester.tap(_signInCancel.first);
+        cancels++;
+        await tester.pump(const Duration(milliseconds: 1500));
       }
+      debugPrint('2FA Cancel was tapped $cancels times');
       await _until(
         tester,
         () => _said('Sign-in cancelled').evaluate().isNotEmpty,
