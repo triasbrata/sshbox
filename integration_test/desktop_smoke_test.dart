@@ -3499,19 +3499,21 @@ touch '${done.path}'
       final read18 = File('${dir.path}/r18');
       final done = File('${dir.path}/done');
       // Raw and silent, so what the terminal sends back lands in a file and
-      // nothing else does; `cat` ends a second after the reply, if any.
+      // nothing else does. A reply comes a frame or so after the request (a
+      // first try that read at once saw the title come back in the NEXT read),
+      // so it is waited for before reading what is there.
       _run(
         view,
         "stty raw -echo; printf '\\033]2;$title\\007'; "
-        "printf '\\033[21t'; timeout 1 cat > ${read21.path}; "
-        "printf '\\033[18t'; timeout 1 cat > ${read18.path}; "
+        "printf '\\033[21t'; sleep 2; timeout 1 cat > ${read21.path}; "
+        "printf '\\033[18t'; sleep 2; timeout 1 cat > ${read18.path}; "
         'stty sane; : > ${done.path}',
       );
       await _until(
         tester,
         () => done.existsSync(),
         'the shell to have asked and listened twice',
-        timeout: const Duration(seconds: 30),
+        timeout: const Duration(seconds: 40),
       );
       final got21 = read21.readAsBytesSync();
       final got18 = utf8.decode(read18.readAsBytesSync(), allowMalformed: true);
