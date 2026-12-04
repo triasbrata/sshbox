@@ -69,6 +69,7 @@ env:
     text: "Password"
     index: 1
 - inputText: "${SSH_PASSWORD}"
+- takeScreenshot: ssh_2fa_before_save
 - tapOn: "Save"
 - waitForAnimationToEnd
 - takeScreenshot: ssh_2fa_after_save
