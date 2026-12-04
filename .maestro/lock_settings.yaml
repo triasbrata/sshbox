@@ -38,6 +38,7 @@ appId: cloud.brata.terminal
           direction: DOWN
           timeout: 90000
           speed: 85
+          centerElement: true
       # The select shows its value: N min or Never; the other select in the
       # section says Immediately or After 1 min, which these do not match.
       - tapOn: "(?i)(\\d+ min|never)"
