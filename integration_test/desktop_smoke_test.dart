@@ -86,6 +86,7 @@ import 'package:sshbox/src/ui/termul/tui_switch.dart' show TuiSwitch;
 import 'package:sshbox/src/ui/text_size.dart';
 import 'package:re_editor/re_editor.dart' show CodeEditor;
 import 'package:xterm2/xterm.dart';
+import 'package:sshbox/src/ui/connect_sheet.dart' show AuthPromptForm;
 
 import 'win_desk.dart' show winRect, winWindows;
 import 'win_ole_drag.dart';
@@ -838,6 +839,95 @@ Future<TerminalView> _winSshTab(WidgetTester tester) async {
   );
   return view()!;
 }
+
+/// Why the keyboard-interactive tests skip: they want the job's second sshd,
+/// the one that asks for a password and then a code (tools/e2e_sshd_2fa.sh).
+final _twoFaSkip = !Platform.isLinux
+    ? 'real X typing, and a PAM sshd made by the Linux job'
+    : (Platform.environment['SSH_2FA_USER'] ?? '').isEmpty ||
+          (Platform.environment['SSH_2FA_CODE'] ?? '').isEmpty
+    ? "needs the job's sshd that asks for a one-time code"
+    : null;
+
+/// Types [text] into the window with real X keys, then [enter] if asked.
+Future<void> _xType(
+  WidgetTester tester,
+  String text, {
+  bool enter = true,
+}) async {
+  await _xdo(['windowfocus', '--sync', await _window()]);
+  await _xdo(['type', '--delay', '40', text]);
+  if (enter) await _xdo(['key', '--clearmodifiers', 'Return']);
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
+/// The 2FA host saved with its password, the app started and the host tapped:
+/// returns once the Sign in sheet is up, the host key trusted if it asked.
+Future<void> _twoFaConnect(WidgetTester tester) async {
+  final user = Platform.environment['SSH_2FA_USER']!;
+  final password = Platform.environment['SSH_2FA_PASSWORD']!;
+  final port = int.parse(Platform.environment['SSH_2FA_PORT']!);
+  final secrets = KeystoreSecretStore();
+  final hosts = HostRepository(secrets);
+  const id = 'e2e-2fa';
+  await secrets
+      .write(SecretKeys.password(id), password)
+      .timeout(
+        const Duration(seconds: 30),
+        onTimeout: () => fail('the keyring never took the password'),
+      );
+  await hosts.upsert(
+    HostProfile(
+      id: id,
+      label: 'e2e 2fa',
+      host: '127.0.0.1',
+      port: port,
+      username: user,
+    ),
+  );
+  addTearDown(() => hosts.delete(id));
+  await _launch(tester);
+  await _closeTabs(tester);
+  await tester.tap(_homeCard('e2e 2fa'));
+  await _until(
+    tester,
+    () {
+      if (_label('Trust').evaluate().isNotEmpty) {
+        tester.tap(_label('Trust'));
+        return false;
+      }
+      return find.byType(AuthPromptForm).evaluate().isNotEmpty;
+    },
+    'the Sign in sheet',
+    timeout: const Duration(seconds: 40),
+  );
+  // Let the sheet finish sliding in: a tap on a button still moving misses.
+  await tester.pump(const Duration(seconds: 1));
+}
+
+/// Text on screen containing [part], whatever its case: the sheet draws its
+/// labels in capitals.
+Finder _said(String part) => find.byWidgetPredicate((w) {
+  final text = w is Text
+      ? (w.data ?? w.textSpan?.toPlainText())
+      : w is RichText
+      ? w.text.toPlainText()
+      : null;
+  return text != null && text.toLowerCase().contains(part.toLowerCase());
+});
+
+/// Cancel on the Sign in sheet itself.
+Finder get _signInCancel => find.descendant(
+  of: find.byType(AuthPromptForm),
+  matching: _label('Cancel'),
+);
+
+Finder get _signInField => find.descendant(
+  of: find.byType(AuthPromptForm),
+  matching: find.byType(TextField),
+);
+
+bool get _signInHasTerminal => find.byType(TerminalView).evaluate().isNotEmpty;
 
 /// Opens the Git panel from a Local shell and picks [repo] in it.
 Future<void> _gitPanelOn(WidgetTester tester, Directory repo) async {
@@ -6988,6 +7078,161 @@ touch '${done.path}'
         'WINSSH PASS: the app sent ${jsonEncode(sent.toString())}; the '
         "stand-in's console gave it ${jsonEncode(read())}",
       );
+      await _closeTabs(tester);
+    },
+  );
+
+  // #435: keyboard-interactive. The server asks for the password, which the
+  // host has saved and answers, then for a verification code, which the
+  // person types into a Sign in sheet that shows it as typed.
+  _test(
+    'keyboard-interactive: the code is asked at a Sign in sheet, typed, and a '
+    'shell opens that runs a command',
+    skip: _twoFaSkip,
+    (tester) async {
+      final code = Platform.environment['SSH_2FA_CODE']!;
+      final password = Platform.environment['SSH_2FA_PASSWORD']!;
+      await _twoFaConnect(tester);
+      expect(
+        find.descendant(
+          of: find.byType(AuthPromptForm),
+          matching: _said('Verification code'),
+        ),
+        findsWidgets,
+        reason: 'the question the sheet asks',
+      );
+      expect(
+        find.descendant(
+          of: find.byType(AuthPromptForm),
+          matching: _said('Password'),
+        ),
+        findsNothing,
+        reason: 'the saved password answered its own round',
+      );
+      expect(_signInField, findsOneWidget);
+      expect(
+        tester.widget<TextField>(_signInField).obscureText,
+        isFalse,
+        reason: 'a code is shown as it is typed',
+      );
+      await _xType(tester, code);
+      TerminalView? view() => find
+          .byType(TerminalView)
+          .evaluate()
+          .map((e) => e.widget as TerminalView)
+          .where((v) => v.focusNode?.hasFocus ?? false)
+          .firstOrNull;
+      await _until(
+        tester,
+        () {
+          final shown = view();
+          return shown != null && _text(shown).isNotEmpty;
+        },
+        'the shell after the code',
+        timeout: const Duration(seconds: 40),
+      );
+      _run(view()!, r'echo twofa-$((6*7))');
+      await _until(
+        tester,
+        () => _text(view()!).any((l) => l.trim() == 'twofa-42'),
+        'the command to run in the signed-in shell',
+      );
+      // Neither the code nor the password is kept anywhere the app writes.
+      expect(appLog.current, isNot(contains(code)));
+      expect(appLog.current, isNot(contains(password)));
+      final secrets = KeystoreSecretStore();
+      for (final key in SecretKeys.allFor('e2e-2fa')) {
+        expect(await secrets.read(key), isNot(code), reason: key);
+      }
+      debugPrint('2FA PASS: signed in with a typed code, a command ran');
+      await _closeTabs(tester);
+    },
+  );
+
+  // #435: a wrong code is refused: the sheet asks again or the sign-in is
+  // rejected, and in neither case is there a shell; Cancel then ends it
+  // with "Sign-in cancelled." and no tab.
+  _test(
+    'keyboard-interactive: a wrong code opens no shell and Cancel gives up',
+    skip: _twoFaSkip,
+    (tester) async {
+      await _twoFaConnect(tester);
+      await _xType(tester, '00000000');
+      final rejected = _said('Authentication rejected');
+      await _until(
+        tester,
+        () =>
+            rejected.evaluate().isNotEmpty ||
+            (find.byType(AuthPromptForm).evaluate().isNotEmpty &&
+                tester
+                    .widget<TextField>(_signInField)
+                    .controller!
+                    .text
+                    .isEmpty),
+        'the wrong code to be refused',
+        timeout: const Duration(seconds: 40),
+      );
+      expect(_signInHasTerminal, isFalse, reason: 'a wrong code got a shell');
+      if (find.byType(AuthPromptForm).evaluate().isNotEmpty) {
+        debugPrint('2FA the sheet asked again after the wrong code');
+        debugPrint('2FA Cancel buttons: ${_signInCancel.evaluate().length}');
+        await tester.tap(_signInCancel.first);
+        await tester.pump(const Duration(milliseconds: 500));
+        await _until(
+          tester,
+          () => _said('Sign-in cancelled').evaluate().isNotEmpty,
+          'Sign-in cancelled.',
+        );
+      } else {
+        debugPrint('2FA the sign-in was rejected after the wrong code');
+      }
+      expect(_signInHasTerminal, isFalse, reason: 'a shell opened');
+      debugPrint('2FA PASS: a wrong code opened no shell');
+      await _closeTabs(tester);
+    },
+  );
+
+  // #435: Cancel on the first question ends the sign-in at once.
+  _test(
+    'keyboard-interactive: Cancel at the sheet says Sign-in cancelled and opens '
+    'no tab',
+    skip: _twoFaSkip,
+    (tester) async {
+      await _twoFaConnect(tester);
+      debugPrint('2FA Cancel buttons: ${_signInCancel.evaluate().length}');
+      // One Cancel ends the sign-in. A sheet still in its closing animation
+      // is the same one; a server that asks again makes a new one.
+      final first = find
+          .byType(AuthPromptForm)
+          .evaluate()
+          .map((e) => identityHashCode(e.widget))
+          .toSet();
+      await tester.tap(_signInCancel.first);
+      final later = <int>{};
+      for (var i = 0; i < 16; i++) {
+        await tester.pump(const Duration(milliseconds: 500));
+        later.addAll(
+          find
+              .byType(AuthPromptForm)
+              .evaluate()
+              .map((e) => identityHashCode(e.widget)),
+        );
+      }
+      final again = later.difference(first);
+      debugPrint('2FA new sheets after the one Cancel: ${again.length}');
+      expect(
+        again,
+        isEmpty,
+        reason: 'one Cancel ends the sign-in; the sheet came back',
+      );
+      expect(find.byType(AuthPromptForm), findsNothing);
+      await _until(
+        tester,
+        () => _said('Sign-in cancelled').evaluate().isNotEmpty,
+        'Sign-in cancelled.',
+      );
+      expect(_signInHasTerminal, isFalse, reason: 'a tab opened');
+      debugPrint('2FA PASS: Cancel gave up, no tab');
       await _closeTabs(tester);
     },
   );

@@ -1,0 +1,31 @@
+# Keyboard-interactive sign-in (#435), Cancel: one tap on the Sign in sheet's
+# Cancel ends the sign-in -- it says so, the sheet is gone and no tab opened.
+# Run after ssh_2fa.yaml, which saved the host and trusted its key.
+appId: cloud.brata.terminal
+env:
+  HOST_LABEL: "Code box"
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 15000
+- tapOn: '(?s).*${HOST_LABEL}.*\n.*'
+- tapOn:
+    text: "Trust"
+    optional: true
+- extendedWaitUntil:
+    visible: "(?i).*verification code.*"
+    timeout: 30000
+
+# Once.
+- tapOn: "(?i)cancel"
+- extendedWaitUntil:
+    visible: "(?is).*sign-in cancelled.*"
+    timeout: 15000
+- takeScreenshot: ssh_2fa_cancelled
+# The sheet does not come back for a second Cancel, and no session opened.
+- waitForAnimationToEnd
+- assertNotVisible: "(?i).*verification code.*"
+- assertNotVisible: "ESC"
