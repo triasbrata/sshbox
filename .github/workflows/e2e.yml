@@ -686,6 +686,15 @@ jobs:
       - run: flutter build apk --debug
         timeout-minutes: 25
 
+      - name: Install the sshd
+        timeout-minutes: 10
+        uses: ./.github/actions/apt-install
+        with:
+          args: -y -qq openssh-server
+
+      - name: Start an sshd for the saved host
+        run: tools/e2e_sshd.sh
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |

@@ -73,4 +73,16 @@ stage "the lock turns off" lock_settings -e CHANGE=lock_off
 expect_secure absent "lock off"
 stage "with the lock off the app opens straight to Home" lock_assert -e SEE=home
 
+# Forgot PIN: with a saved host (the runner's own sshd; SSH_USER and
+# SSH_PASSWORD from the environment), the lock turned on with the data kept,
+# and the lock screen's way out, which deletes every secret.
+if [ -n "${SSH_USER:-}" ] && [ -n "${SSH_PASSWORD:-}" ]; then
+  stage "a host is saved, its password with it" seed_host \
+    -e SSH_HOST=10.0.2.2 -e SSH_PORT=22 -e "SSH_USER=$SSH_USER" -e "SSH_PASSWORD=$SSH_PASSWORD"
+  stage "the lock turns on, the host kept" lock_enable_keep
+  stage "Forgot PIN deletes the secrets and turns the lock off" lock_forgot
+else
+  echo "no sshd here: the Forgot PIN stage is skipped"
+fi
+
 exit $rc
