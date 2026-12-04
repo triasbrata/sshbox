@@ -21,6 +21,8 @@ import 'bug_report.dart';
 import 'key_bar.dart';
 import 'terminal_page.dart' show openUrl;
 import 'update_dialog.dart';
+import 'security_settings.dart';
+import '../security/app_lock.dart';
 import 'terminal_schemes.dart';
 import 'text_size.dart';
 import 'tmux_panes.dart';
@@ -853,6 +855,7 @@ class SettingsPage extends StatelessWidget {
                   // run.
                   if (isDesktop) const _LocalShellSection(),
                   _NotificationsSection(notifyKeys),
+                  const _SecuritySection(),
                   const _PrivacySection(),
                   // Desktop alone: Android updates through Play, and there is
                   // no desktop build to offer anywhere else.
@@ -2377,6 +2380,20 @@ class _LocalShellSectionState extends State<_LocalShellSection> {
 /// section answers — what Jeansh sends about you — and because Report a bug
 /// belongs beside the switch: they are the two ways anything goes out, and a
 /// user looking for either is looking for the same thing.
+/// App lock, and what goes with it: see [AppLock].
+class _SecuritySection extends StatelessWidget {
+  const _SecuritySection();
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const _SectionHeader('Security'),
+      SecuritySettings(lock: appLock),
+    ],
+  );
+}
+
 class _PrivacySection extends StatelessWidget {
   const _PrivacySection();
 

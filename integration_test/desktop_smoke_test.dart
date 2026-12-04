@@ -88,6 +88,8 @@ import 'package:sshbox/src/ui/termul/tui_switch.dart' show TuiSwitch;
 import 'package:sshbox/src/ui/text_size.dart';
 import 'package:re_editor/re_editor.dart' show CodeEditor;
 import 'package:xterm2/xterm.dart';
+import 'package:sshbox/src/security/app_lock.dart' show appLock;
+
 import 'package:sshbox/src/ui/connect_sheet.dart' show AuthPromptForm;
 
 import 'win_desk.dart' show winRect, winWindows;
@@ -7100,6 +7102,170 @@ touch '${done.path}'
         "stand-in's console gave it ${jsonEncode(read())}",
       );
       await _closeTabs(tester);
+    },
+  );
+
+  // #433, on a desktop: with the app lock on and "Lock after leaving the app"
+  // at Immediately, minimizing the window and bringing it back shows the lock
+  // screen; while it shows, Ctrl+, (Settings), Ctrl+Shift+W (close) and
+  // Ctrl+Shift+N (new window) do nothing; the PIN typed with real keys opens
+  // the app again, where Ctrl+, opens Settings. Under openbox, which the
+  // test starts for itself: a window cannot be minimized without a manager.
+  _test(
+    'the app lock: leaving the app locks it, and no chord acts while it is '
+    'locked',
+    skip: !Platform.isLinux
+        ? 'real X keys and a window manager'
+        : Process.runSync('sh', ['-c', 'command -v openbox']).exitCode != 0
+        ? 'minimizing wants a window manager, and openbox is not installed'
+        : null,
+    (tester) async {
+      await _launch(tester);
+      final id = await _window();
+      final wm = await Process.start('openbox', []);
+      addTearDown(wm.kill);
+      await _windowManagerReady(tester);
+
+      await appLock.enable('1234');
+      addTearDown(() async {
+        if (appLock.enabled) await appLock.disable('1234');
+      });
+      expect(appLock.locked, isFalse, reason: 'turning it on locks nothing');
+      final lockScreen = find.byKey(const ValueKey('app-lock-screen'));
+      expect(lockScreen, findsNothing);
+
+      // Leave the app, and come back.
+      await _xdo(['windowminimize', id]);
+      await tester.pump(const Duration(seconds: 2));
+      await _xdo(['windowactivate', id]);
+      await _until(
+        tester,
+        () => lockScreen.evaluate().isNotEmpty,
+        'the lock screen after the window came back',
+        timeout: const Duration(seconds: 20),
+      );
+      debugPrint('LOCK PASS: minimize and restore locked the app');
+
+      // Locked: no chord acts.
+      final views = ui.PlatformDispatcher.instance.views.length;
+      for (final chord in ['ctrl+comma', 'ctrl+shift+w', 'ctrl+shift+n']) {
+        await _xdo(['windowfocus', '--sync', id]);
+        await _xdo(['key', '--clearmodifiers', chord]);
+        await tester.pump(const Duration(seconds: 2));
+        expect(
+          lockScreen,
+          findsOneWidget,
+          reason: '$chord went round the lock',
+        );
+        // Offstage counts: the app under the lock is kept, hidden.
+        expect(
+          find.byType(SettingsPage, skipOffstage: false),
+          findsNothing,
+          reason: chord,
+        );
+        expect(
+          ui.PlatformDispatcher.instance.views.length,
+          views,
+          reason: '$chord opened or closed a window',
+        );
+      }
+      debugPrint('LOCK PASS: no chord acted while locked');
+
+      // The PIN, typed.
+      final pinField = find.descendant(
+        of: lockScreen,
+        matching: find.byType(TextField),
+      );
+      await tester.tap(pinField.first);
+      await tester.pump(const Duration(milliseconds: 500));
+      await _xdo(['windowfocus', '--sync', id]);
+      await _xdo(['type', '--delay', '60', '1234']);
+      await tester.pump(const Duration(milliseconds: 500));
+      debugPrint(
+        'LOCK the field holds ${tester.widget<TextField>(pinField.first).controller?.text.length} characters',
+      );
+      await _xdo(['key', '--clearmodifiers', 'Return']);
+      await tester.pump(const Duration(seconds: 2));
+      if (appLock.locked) {
+        debugPrint('LOCK Return did not unlock; tapping Unlock');
+        await tester.tap(_label('Unlock'));
+      }
+      await _until(
+        tester,
+        () => lockScreen.evaluate().isEmpty && !appLock.locked,
+        'the PIN to open the app',
+      );
+      // Unlocked, the same chord does its work.
+      await _xdo(['windowfocus', '--sync', id]);
+      await _xdo(['key', '--clearmodifiers', 'ctrl+comma']);
+      await _until(
+        tester,
+        () => find.byType(SettingsPage).evaluate().isNotEmpty,
+        'Ctrl+, to open Settings once unlocked',
+      );
+      debugPrint('LOCK PASS: unlocked by the typed PIN, Ctrl+, opens Settings');
+    },
+  );
+
+  // #433, on a Mac: with the app lock on, clicking another app covers Jeansh
+  // with its name alone (key app-lock-cover) and coming back takes it off;
+  // with "Hide content" off there is no cover. The other app is Finder,
+  // brought to the front through System Events, and Jeansh brought back the
+  // same way.
+  _test(
+    'the app lock cover: another app in front covers it, hide off covers '
+    'nothing',
+    skip: Platform.isMacOS
+        ? null
+        : 'the cover is what a Mac shows as it is left',
+    (tester) async {
+      Future<void> osa(String script) async {
+        final r = await Process.run('osascript', ['-e', script]);
+        expect(r.exitCode, 0, reason: 'osascript: ${r.stderr}');
+      }
+
+      await _launch(tester);
+      await appLock.enable('1234');
+      addTearDown(() async {
+        await appLock.setHideContent(true);
+        if (appLock.enabled) await appLock.disable('1234');
+      });
+      final cover = find.byKey(const ValueKey('app-lock-cover'));
+      expect(cover, findsNothing);
+
+      Future<void> front(String app) => osa(
+        'tell application "System Events" to set frontmost of process '
+        '"$app" to true',
+      );
+
+      // Another app in front: covered.
+      await osa('tell application "Finder" to activate');
+      await _until(
+        tester,
+        () => cover.evaluate().isNotEmpty,
+        'the cover once Finder is in front',
+        timeout: const Duration(seconds: 20),
+      );
+      debugPrint('COVER PASS: Finder in front covers the app');
+
+      // Back: gone.
+      await front('Jeansh');
+      await _until(
+        tester,
+        () => cover.evaluate().isEmpty,
+        'the cover to go when Jeansh is back in front',
+        timeout: const Duration(seconds: 20),
+      );
+      debugPrint('COVER PASS: back in front, the cover goes');
+
+      // Hide content off: nothing covers it.
+      await appLock.setHideContent(false);
+      await osa('tell application "Finder" to activate');
+      await tester.pump(const Duration(seconds: 4));
+      expect(cover, findsNothing, reason: 'hide off, yet a cover');
+      await front('Jeansh');
+      await tester.pump(const Duration(seconds: 1));
+      debugPrint('COVER PASS: hide off, no cover');
     },
   );
 

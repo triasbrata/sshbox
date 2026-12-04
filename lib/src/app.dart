@@ -26,7 +26,9 @@ import 'session/session_log.dart';
 import 'session/session_manager.dart';
 import 'telemetry/crash_reporting.dart';
 import 'telemetry/telemetry.dart';
+import 'security/app_lock.dart';
 import 'ui/bug_report.dart';
+import 'ui/lock_screen.dart';
 import 'ui/connect_sheet.dart';
 import 'ui/onboarding_page.dart';
 import 'ui/pane_ops.dart' show closeChord;
@@ -179,6 +181,10 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   /// Closing a window that is not the last: asked when a tab of it holds a
   /// live session, whose shell would end with it.
   Future<bool> _mayCloseWindow(AppWindow window) async {
+    // A locked app's window stays: closing it would end its sessions, and
+    // the question could not be answered under the lock. The OS can still
+    // quit the app.
+    if (appLock.locked) return false;
     final live = window.sessions.liveCount;
     final context = window.navigator.currentContext;
     if (context == null || !context.mounted) return true;
@@ -256,7 +262,21 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    // First, so that no chord below runs while the app is locked.
+    FocusManager.instance.addEarlyKeyEventHandler(_lockGuard);
     _keepAlive.attach();
+    _notifications.contentHidden = () => appLock.locked;
+    // The app lock: a forgotten PIN deletes the saved secrets, and each lock
+    // drops the ones held in memory.
+    appLock.wipeSecrets = () async {
+      for (final host in await _repository.load()) {
+        await _secrets.purgeHost(host.id);
+      }
+    };
+    appLock.onLock = () {
+      final store = _secrets;
+      if (store is KeystoreSecretStore) store.dropKept();
+    };
     WidgetsBinding.instance.addObserver(_resume);
     WidgetsBinding.instance.addObserver(this);
     _windowSet.alwaysAsk = () => askBeforeClosing.value;
@@ -281,6 +301,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     }
     if (isDesktop) {
       _menuChannel.setMethodCallHandler((call) async {
+        // The native menu does nothing while the app is locked.
+        if (appLock.locked) return;
         if (call.method == 'openSettings') _toggleSettings();
         if (call.method == 'checkForUpdates') _checkFromMenu();
         if (call.method == 'zoomIn') _zoom(1);
@@ -299,6 +321,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   }
 
   Timer? _updateTimer;
+
+  late final _lockGuard = lockKeyGuard(appLock);
 
   /// The Mac's native menu, its Settings… and Check for Updates… clicked,
   /// arrives here — see `AppDelegate`. Windows and Linux have no menu bar
@@ -342,6 +366,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   /// key reaches no widget, and not the menu either, which Flutter asks only
   /// with what it leaves unhandled — so Settings opens once.
   KeyEventResult _onSettingsKey(KeyEvent event) {
+    // Locked: the app's chords do nothing; lockKeyGuard takes the key.
+    if (appLock.locked) return KeyEventResult.ignored;
     if (event.logicalKey != LogicalKeyboardKey.comma) {
       return KeyEventResult.ignored;
     }
@@ -372,6 +398,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   /// the focus never sees it. Where the runner opens no second window the
   /// key is not taken at all.
   KeyEventResult _onNewWindowKey(KeyEvent event) {
+    // Locked: the app's chords do nothing; lockKeyGuard takes the key.
+    if (appLock.locked) return KeyEventResult.ignored;
     if (!_windowSet.multi || event.logicalKey != LogicalKeyboardKey.keyN) {
       return KeyEventResult.ignored;
     }
@@ -407,6 +435,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   /// the last of which is the app quitting. Taken here for the reason ⌘N is:
   /// Flutter hears a ⌘ key before the menu does.
   KeyEventResult _onCloseKey(KeyEvent event) {
+    // Locked: the app's chords do nothing; lockKeyGuard takes the key.
+    if (appLock.locked) return KeyEventResult.ignored;
     if (event.logicalKey != LogicalKeyboardKey.keyW) {
       return KeyEventResult.ignored;
     }
@@ -940,6 +970,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     lastFault.removeListener(_offerToReport);
     secretNotice.removeListener(_saySecretNotice);
     localTmux.removeListener(_noTmux.clear);
+    FocusManager.instance.removeEarlyKeyEventHandler(_lockGuard);
     FocusManager.instance.removeEarlyKeyEventHandler(_onSettingsKey);
     FocusManager.instance.removeEarlyKeyEventHandler(_onNewWindowKey);
     FocusManager.instance.removeEarlyKeyEventHandler(_onCloseKey);
@@ -1046,7 +1077,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                       (window.navigator.currentState?.canPop() ?? false),
                   // Toasts over every page, taking only the touches that land
                   // on one.
-                  child: ToastLayer(child: child!),
+                  // Under the app lock: locked, nothing of the app, a toast
+                  // included, shows.
+                  child: AppLockGate(
+                    lock: appLock,
+                    child: ToastLayer(child: child!),
+                  ),
                 ),
               ),
             ),

@@ -1,0 +1,73 @@
+# App lock (#433), one change in Settings from an unlocked app, picked with
+# -e CHANGE=...:
+#   hide_off  turns "Hide content in app switcher and screenshots" off
+#   idle_1    sets "Lock when idle for" to 1 min
+#   idle_never  sets it to Never
+#   lock_off  turns the app lock off with the PIN
+appId: cloud.brata.terminal
+---
+# Home has a Settings button; an earlier change may have left us in it.
+- tapOn:
+    text: "Settings"
+    optional: true
+# To the top of the page, whatever an earlier change left it scrolled to.
+- repeat:
+    times: 8
+    commands:
+      - swipe:
+          start: 50%,28%
+          end: 50%,88%
+          duration: 250
+- runFlow:
+    when:
+      true: ${CHANGE == 'hide_off'}
+    commands:
+      - scrollUntilVisible:
+          element: "Hide content in app switcher and screenshots"
+          direction: DOWN
+          timeout: 90000
+          speed: 85
+      - tapOn: "Hide content in app switcher and screenshots"
+      - takeScreenshot: lock_hide_off
+- runFlow:
+    when:
+      true: ${CHANGE == 'idle_1' || CHANGE == 'idle_never'}
+    commands:
+      # Down to the buttons under the selects, then back up to the select
+      # that shows N min or Never: coming from below, it ends on screen, where
+      # scrolling down to its label stopped with the select under the edge.
+      - scrollUntilVisible:
+          element: "Lock now"
+          direction: DOWN
+          timeout: 90000
+          speed: 85
+      - scrollUntilVisible:
+          element: "(?i)(\\d+ min|never)"
+          direction: UP
+          timeout: 60000
+          speed: 40
+      # The select shows its value: N min or Never; the other select in the
+      # section says Immediately or After 1 min, which these do not match.
+      - tapOn: "(?i)(\\d+ min|never)"
+      - tapOn: "(?i)${CHANGE == 'idle_1' ? '1 min' : 'never'}"
+      - takeScreenshot: lock_idle_set
+- runFlow:
+    when:
+      true: ${CHANGE == 'lock_off'}
+    commands:
+      - scrollUntilVisible:
+          element: "App lock"
+          direction: DOWN
+          timeout: 90000
+          speed: 85
+      - tapOn: "App lock"
+      - extendedWaitUntil:
+          visible: "(?i).*turn off app lock.*"
+          timeout: 10000
+      - tapOn: "PIN or password"
+      - inputText: "1234"
+      - tapOn: "Continue"
+      - extendedWaitUntil:
+          visible: "(?i).*app lock off.*"
+          timeout: 10000
+      - takeScreenshot: lock_off
