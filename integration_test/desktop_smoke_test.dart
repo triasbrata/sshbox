@@ -7191,6 +7191,9 @@ touch '${done.path}'
           await tester.tap(tmuxSwitch);
           await tester.pump(const Duration(milliseconds: 600));
         }
+        debugPrint(
+          'REC switches: ${find.byType(TuiSwitch).evaluate().map((e) => "${(e.widget as TuiSwitch).label}=${(e.widget as TuiSwitch).value}").join(" | ")}',
+        );
         await tester.ensureVisible(recordSwitch);
         await tester.pump(const Duration(milliseconds: 300));
         expect(
