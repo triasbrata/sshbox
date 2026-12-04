@@ -10,6 +10,14 @@ appId: cloud.brata.terminal
 - tapOn:
     text: "Settings"
     optional: true
+# To the top of the page, whatever an earlier change left it scrolled to.
+- repeat:
+    times: 8
+    commands:
+      - swipe:
+          start: 50%,28%
+          end: 50%,88%
+          duration: 250
 - runFlow:
     when:
       true: ${CHANGE == 'hide_off'}
@@ -26,14 +34,14 @@ appId: cloud.brata.terminal
       true: ${CHANGE == 'idle_1' || CHANGE == 'idle_never'}
     commands:
       - scrollUntilVisible:
-          element: "Lock when idle for"
+          element: "(?i)lock when idle for"
           direction: DOWN
           timeout: 90000
           speed: 85
       - tapOn:
-          below: "Lock when idle for"
+          below: "(?i)lock when idle for"
           text: ".+"
-      - tapOn: "${CHANGE == 'idle_1' ? '1 min' : 'Never'}"
+      - tapOn: "(?i)${CHANGE == 'idle_1' ? '1 min' : 'never'}"
       - takeScreenshot: lock_idle_set
 - runFlow:
     when:
