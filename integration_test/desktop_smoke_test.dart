@@ -3552,7 +3552,7 @@ touch '${done.path}'
           if (k.startsWith(DraftStore.legacyPrefix)) k,
       ];
 
-      final k = await _EditorSave.start(tester, 'draft-${_EditorSave.mark}.txt');
+      final k = await _EditorSave.start(tester, 'draft-test.txt');
       // Negative: opened and not touched, no draft however long it waits.
       await tester.pump(const Duration(seconds: 4));
       expect(await held('local'), isNot(contains(k.name)));
