@@ -33,12 +33,19 @@ appId: cloud.brata.terminal
     when:
       true: ${CHANGE == 'idle_1' || CHANGE == 'idle_never'}
     commands:
+      # Down to the buttons under the selects, then back up to the select
+      # that shows N min or Never: coming from below, it ends on screen, where
+      # scrolling down to its label stopped with the select under the edge.
       - scrollUntilVisible:
-          element: "(?is).*lock when idle for.*"
+          element: "Lock now"
           direction: DOWN
           timeout: 90000
           speed: 85
-          centerElement: true
+      - scrollUntilVisible:
+          element: "(?i)(\\d+ min|never)"
+          direction: UP
+          timeout: 60000
+          speed: 40
       # The select shows its value: N min or Never; the other select in the
       # section says Immediately or After 1 min, which these do not match.
       - tapOn: "(?i)(\\d+ min|never)"
