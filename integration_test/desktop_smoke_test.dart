@@ -7045,7 +7045,12 @@ touch '${done.path}'
           findsOneWidget,
           reason: '$chord went round the lock',
         );
-        expect(find.byType(SettingsPage), findsNothing, reason: chord);
+        // Offstage counts: the app under the lock is kept, hidden.
+        expect(
+          find.byType(SettingsPage, skipOffstage: false),
+          findsNothing,
+          reason: chord,
+        );
         expect(
           ui.PlatformDispatcher.instance.views.length,
           views,
