@@ -8073,6 +8073,128 @@ touch '${done.path}'
     },
   );
 
+  // #436: the update feed is signed (ed25519, latest.json.sig, over the feed's
+  // exact bytes), and a copy checks it before it believes a word of it. With
+  // the test key the debug build holds: a signed feed offers the release; no
+  // signature at all, or a feed changed after it was signed, is refused with
+  // a line saying so, and nothing is offered or marked.
+  _test(
+    'the update feed must be signed: a missing signature and a changed feed '
+    'are refused',
+    skip: updateHost.isEmpty ? 'this build has no update host baked in' : null,
+    (tester) async {
+      var mode = 'nosig';
+      final server = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        Uri.parse(updateHost).port,
+      );
+      addTearDown(() => server.close(force: true));
+      String feed({String sha = ''}) => jsonEncode({
+        'version': '9.9.8',
+        'build': 998,
+        'platforms': {
+          updatePlatform: {
+            'path': 'desktop/$updatePlatform/jeansh.tar.gz',
+            'size': 1,
+            'sha256': sha.isEmpty ? '0' * 64 : sha,
+          },
+        },
+      });
+      server.listen((request) {
+        final response = request.response;
+        switch (request.uri.path) {
+          case '/latest.json':
+            // Changed after it was signed: another hash in the same feed.
+            response.write(mode == 'tampered' ? feed(sha: '1' * 64) : feed());
+          case '/latest.json.sig':
+            if (mode == 'nosig') {
+              response.statusCode = HttpStatus.notFound;
+            } else {
+              // Always over the feed as it was before anyone changed it.
+              response.write(signFeed(utf8.encode(feed())));
+            }
+          default:
+            response.statusCode = HttpStatus.notFound;
+        }
+        unawaited(response.close());
+      });
+
+      // Today's check is done, so the app's own look at startup asks nothing
+      // and every question below is the one the test asks.
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(
+        Updater.checkedKey,
+        DateTime.now().millisecondsSinceEpoch,
+      );
+      updateAvailable.value = null;
+      await _launch(tester);
+
+      final check = _label('Check for updates');
+      Future<void> ask() async {
+        if (check.evaluate().isEmpty) {
+          await _settings(tester);
+          await tester.scrollUntilVisible(
+            check,
+            300,
+            scrollable: find.byType(Scrollable).first,
+          );
+        }
+        await tester.ensureVisible(check);
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.tap(check);
+      }
+
+      // No signature: refused, and said plainly.
+      mode = 'nosig';
+      await ask();
+      await _until(
+        tester,
+        () =>
+            _textHas('is out, but the update feed is not signed')
+                .evaluate()
+                .isNotEmpty,
+        'the unsigned feed to be refused in words',
+      );
+      expect(find.text('Jeansh 9.9.8 is out'), findsNothing);
+      expect(_label('Download'), findsNothing);
+      expect(
+        updateAvailable.value,
+        isNull,
+        reason: 'a chip for an unsigned feed',
+      );
+      debugPrint('FEED PASS: no signature, refused');
+
+      // Changed after it was signed.
+      mode = 'tampered';
+      await ask();
+      await _until(
+        tester,
+        () => _textHas('signature does not match').evaluate().isNotEmpty,
+        'the changed feed to be refused in words',
+      );
+      expect(find.text('Jeansh 9.9.8 is out'), findsNothing);
+      expect(_label('Download'), findsNothing);
+      expect(
+        updateAvailable.value,
+        isNull,
+        reason: 'a chip for a changed feed',
+      );
+      debugPrint('FEED PASS: changed after signing, refused');
+
+      // Signed: offered.
+      mode = 'ok';
+      await ask();
+      await _until(
+        tester,
+        () => find.text('Jeansh 9.9.8 is out').evaluate().isNotEmpty,
+        'the signed feed to offer the release',
+      );
+      expect(_label('Download'), findsOneWidget);
+      await _pick(tester, 'Not now');
+      debugPrint('FEED PASS: signed, offered');
+    },
+  );
+
   // #65: a newer release is said where the user will see it — the daily
   // check offers it, and once put off it stays marked on Home and in
   // Settings — and Help checks on demand, answering up to date when it is,
