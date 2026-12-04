@@ -7199,7 +7199,16 @@ touch '${done.path}'
       await _twoFaConnect(tester);
       debugPrint('2FA Cancel buttons: ${_signInCancel.evaluate().length}');
       await tester.tap(_signInCancel.first);
-      await tester.pump(const Duration(milliseconds: 500));
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(seconds: 1));
+        debugPrint(
+          '2FA after Cancel +${i + 1}s: form '
+          '${find.byType(AuthPromptForm).evaluate().length}, cancelled '
+          '${_said('Sign-in cancelled').evaluate().length}, rejected '
+          '${_said('Authentication rejected').evaluate().length}, '
+          'screen ${_said('').evaluate().map((e) => e.widget).whereType<Text>().map((t) => t.data ?? "").where((t) => t.isNotEmpty).join(" | ")}',
+        );
+      }
       await _until(
         tester,
         () => _said('Sign-in cancelled').evaluate().isNotEmpty,
