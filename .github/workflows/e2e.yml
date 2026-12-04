@@ -677,6 +677,12 @@ jobs:
       - uses: ./.github/actions/flutter
         timeout-minutes: 15
 
+      - name: Is appcompat on the app's classpath
+        continue-on-error: true
+        run: |
+          flutter pub get >/dev/null
+          cd android && ./gradlew --no-daemon -q :app:dependencies --configuration debugRuntimeClasspath | grep -i "appcompat\|androidx.fragment" | head
+
       - run: flutter build apk --debug
         timeout-minutes: 25
 
