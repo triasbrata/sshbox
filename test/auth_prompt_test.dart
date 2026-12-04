@@ -76,6 +76,29 @@ void main() {
       expect(await answerer.answer(_round([('Code: ', true)])), isNull);
     });
 
+    test('answerOrCancel throws on Cancel, so the connection closes at once '
+        'instead of answering the server with nothing', () async {
+      var asks = 0;
+      final answerer = KeyboardInteractiveAnswerer(
+        savedPassword: null,
+        ask: (_) async {
+          asks++;
+          return null;
+        },
+      );
+      await expectLater(
+        answerer.answerOrCancel(_round([('Verification code: ', true)])),
+        throwsA(isA<SignInCancelled>()),
+      );
+      expect(asks, 1);
+      // A round that is answered still answers.
+      final ok = KeyboardInteractiveAnswerer(
+        savedPassword: null,
+        ask: (_) async => ['1'],
+      );
+      expect(await ok.answerOrCancel(_round([('Code: ', true)])), ['1']);
+    });
+
     test('a short answer list is a give-up, never a partial answer', () async {
       final answerer = KeyboardInteractiveAnswerer(
         savedPassword: null,

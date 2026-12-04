@@ -437,11 +437,16 @@ class _Dartssh2Session
       onUserInfoRequest: answerer == null
           ? null
           : (request) async {
-              final answers = await answerer.answer(request);
-              if (answers == null) {
+              try {
+                return await answerer.answerOrCancel(request);
+              } on SignInCancelled {
                 _signInCancelled = 'Sign-in cancelled.';
+                // Thrown on, not answered with null: dartssh2 takes null for
+                // "this method is done", answers the server with nothing, and
+                // a PAM stack asks again. An error closes the connection
+                // there and then, and no other method starts.
+                rethrow;
               }
-              return answers;
             },
       onUserauthBanner: _onAuthBanner,
       // The check is completed in a browser by a human, so the usual auth
@@ -833,6 +838,10 @@ class KeyboardInteractiveAnswerer {
   final AuthPromptHandler ask;
   bool _savedUsed = false;
 
+  /// [answer], but giving up throws [SignInCancelled] — see `_login`.
+  Future<List<String>> answerOrCancel(SSHUserInfoRequest request) async =>
+      await answer(request) ?? (throw SignInCancelled());
+
   /// The answers for [request], or null when the user gave up.
   Future<List<String>?> answer(SSHUserInfoRequest request) async {
     final fields = [
@@ -867,4 +876,11 @@ class KeyboardInteractiveAnswerer {
     }
     return [for (final a in answers) a!];
   }
+}
+
+/// The user gave up on a server's questions.
+@visibleForTesting
+class SignInCancelled implements Exception {
+  @override
+  String toString() => 'Sign-in cancelled.';
 }
