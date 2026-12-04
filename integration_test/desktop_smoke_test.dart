@@ -3773,10 +3773,13 @@ touch '${done.path}'
         await _pick(tester, 'Delete');
         await _until(
           tester,
-          () => _label('Delete').evaluate().isNotEmpty,
+          () => find.textContaining('Every open session for this host').evaluate().isNotEmpty,
           'the delete confirmation',
         );
-        await tester.tap(_label('Delete').last);
+        await tester.pump(const Duration(milliseconds: 800));
+        await tester.tap(
+          find.descendant(of: find.byType(TuiDialog), matching: _label('Delete')),
+        );
         await _until(
           tester,
           () => find.textContaining('Forget its host key too?').evaluate().isNotEmpty,
