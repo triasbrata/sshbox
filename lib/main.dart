@@ -40,6 +40,7 @@ Future<void> main() async {
   await localTmux.load();
   await showDotfiles.load();
   await copyOnSelect.load();
+  await clipboardWrite.load();
   await askBeforeClosing.load();
   await localOpenCommand.load();
   await linkModifier.load();

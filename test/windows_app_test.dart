@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sshbox/src/ui/termul/tui_button.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/app.dart';
 import 'package:sshbox/src/data/secret_store.dart';
@@ -252,6 +253,14 @@ void main() {
   ) async {
     final shell = _Shell();
     await _start(tester, shell, initialLink: 'sshbox://host/h1');
+    // From outside the app, so it asks first.
+    expect(shell.connected, isEmpty);
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) => widget is TuiButton && widget.label == 'Connect',
+      ),
+    );
+    await _settle(tester);
     expect(shell.connected, ['h1']);
   });
 

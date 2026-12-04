@@ -30,7 +30,7 @@ class HostProfile {
     this.fileRoot = '',
     this.forwardPorts = false,
     this.useTmux = false,
-    this.recordPanes = true,
+    this.recordPanes = false,
     this.installOpenCommand = installOpenCommandDefault,
     this.jumpHostId = '',
     this.os,
@@ -171,6 +171,8 @@ class HostProfile {
       fileRoot: json['fileRoot'] as String? ?? '',
       forwardPorts: json['forwardPorts'] as bool? ?? false,
       useTmux: json['useTmux'] as bool? ?? false,
+      // A host saved before the key existed was recording, as it was then
+      // the default: it keeps that. New hosts start off.
       recordPanes: json['recordPanes'] as bool? ?? true,
       installOpenCommand:
           json['installOpenCommand'] as bool? ?? installOpenCommandDefault,

@@ -373,8 +373,8 @@ void main() {
     );
   });
 
-  testWidgets('a tmux host keeps a record of each pane unless told not to, '
-      'and only a tmux host is asked', (tester) async {
+  testWidgets('a tmux host keeps no record of its panes unless told to, says '
+      'what a record is, and only a tmux host is asked', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await tester.binding.setSurfaceSize(const Size(800, 2000));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -405,7 +405,14 @@ void main() {
     await tester.tap(findTuiSwitchTrack('Use tmux'));
     await tester.pumpAndSettle();
     final toggle = findTuiSwitch(record);
-    expect(tester.widget<TuiSwitch>(toggle).value, isTrue);
+    expect(tester.widget<TuiSwitch>(toggle).value, isFalse);
+    expect(
+      tester.widget<TuiSwitch>(toggle).hint,
+      startsWith(
+        'Records everything the pane shows, passwords typed at a prompt '
+        'echoed back included, on the host, for up to 7 days.',
+      ),
+    );
 
     await tester.ensureVisible(findTuiSwitchTrack(record));
     await tester.pumpAndSettle();
@@ -414,7 +421,38 @@ void main() {
     await tester.pumpAndSettle();
     final saved = (await repository.load()).single;
     expect(saved.useTmux, isTrue);
-    expect(saved.recordPanes, isFalse);
+    expect(saved.recordPanes, isTrue);
+  });
+
+  testWidgets('a host saved with its record on keeps it on', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.binding.setSurfaceSize(const Size(800, 2000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final secrets = InMemorySecretStore();
+    const box = HostProfile(
+      id: 'box',
+      label: 'box',
+      host: '10.0.0.5',
+      username: 'me',
+      useTmux: true,
+      recordPanes: true,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HostEditPage(
+          repository: HostRepository(secrets),
+          secrets: secrets,
+          existing: box,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<TuiSwitch>(findTuiSwitch('Keep a record of each pane'))
+          .value,
+      isTrue,
+    );
   });
 
   testWidgets('the jeansh command is only put on a host when its switch is '
