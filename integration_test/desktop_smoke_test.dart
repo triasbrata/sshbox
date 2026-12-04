@@ -7173,11 +7173,12 @@ touch '${done.path}'
         );
         await tester.ensureVisible(hidden.first);
         await tester.enterText(hidden.first, password);
-        final recordSwitch = find.widgetWithText(
-          TuiSwitch,
-          'Keep a record of each pane',
+        final recordSwitch = find.byWidgetPredicate(
+          (w) => w is TuiSwitch && w.label == 'Keep a record of each pane',
         );
-        final tmuxSwitch = find.widgetWithText(TuiSwitch, 'Use tmux');
+        final tmuxSwitch = find.byWidgetPredicate(
+          (w) => w is TuiSwitch && w.label == 'Use tmux',
+        );
         await _until(
           tester,
           () => tmuxSwitch.evaluate().isNotEmpty,
@@ -7198,8 +7199,8 @@ touch '${done.path}'
           reason: 'a new host records its panes by default',
         );
         expect(
-          find.descendant(of: recordSwitch, matching: _textHas('7 days')),
-          findsWidgets,
+          tester.widget<TuiSwitch>(recordSwitch).hint,
+          contains('7 days'),
           reason: 'the hint says how long the record is kept',
         );
         if (record) {
