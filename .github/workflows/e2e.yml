@@ -981,7 +981,7 @@ jobs:
           args: >-
             -yq --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev
             liblzma-dev libstdc++-12-dev libsecret-1-dev xvfb dbus-x11 gnome-keyring
-            tmux xclip dunst xdotool python3-gi gir1.2-gtk-3.0 openbox x11-utils
+            tmux xclip dunst xdotool python3-gi gir1.2-gtk-3.0 openbox x11-utils ffmpeg
 
       - uses: ./.github/actions/flutter
         timeout-minutes: 15
