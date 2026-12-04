@@ -3477,6 +3477,58 @@ touch '${done.path}'
     },
   );
 
+  // #431 L2: CSI 21 t asks a terminal to report its window title, and the reply
+  // goes to the program as input, so a title a program set with OSC 2 comes back
+  // as keystrokes (xterm's old title-injection hole). The terminal no longer
+  // answers it; CSI 18 t, the text-area size, still does. A 2x2 in a Local shell
+  // with the tty raw and a program reading what the terminal sends: after a title
+  // is set and 21 t asked, nothing is read (the title is not typed), and after
+  // 18 t the size report is read. Mutation: the 21 t reply restored.
+  _test(
+    'CSI 21 t is not answered, so a window title is never typed back, and CSI '
+    '18 t still reports the size',
+    skip: Platform.isWindows ? _powershell : null,
+    (tester) async {
+      await _launch(tester);
+      final view = await _localShell(tester);
+      final dir = _shortScratch();
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final title = 'TITLE-$stamp-INJECT';
+      final read21 = File('${dir.path}/r21');
+      final read18 = File('${dir.path}/r18');
+      final done = File('${dir.path}/done');
+      // Raw and silent, so what the terminal sends back lands in a file and
+      // nothing else does; `cat` ends a second after the reply, if any.
+      _run(
+        view,
+        "stty raw -echo; printf '\\033]2;$title\\007'; "
+        "printf '\\033[21t'; timeout 1 cat > ${read21.path}; "
+        "printf '\\033[18t'; timeout 1 cat > ${read18.path}; "
+        'stty sane; : > ${done.path}',
+      );
+      await _until(
+        tester,
+        () => done.existsSync(),
+        'the shell to have asked and listened twice',
+        timeout: const Duration(seconds: 30),
+      );
+      final got21 = read21.readAsBytesSync();
+      final got18 = utf8.decode(read18.readAsBytesSync(), allowMalformed: true);
+      expect(
+        utf8.decode(got21, allowMalformed: true),
+        isNot(contains(title)),
+        reason: 'the window title was typed back as input',
+      );
+      expect(got21, isEmpty, reason: 'CSI 21 t was answered');
+      expect(
+        RegExp(r'\x1b\[8;\d+;\d+t').hasMatch(got18),
+        isTrue,
+        reason: 'CSI 18 t was not answered with the size: ${jsonEncode(got18)}',
+      );
+      await _closeTabs(tester);
+    },
+  );
+
   // #223 part 2: a tap on one of the app's own controls is a line with a
   // fixed name and where it was, and no name a host or a user chose.
   _test('a tap on a control is logged by its fixed name, never a host label', (
