@@ -82,7 +82,7 @@ flutter {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
-    // The app lock's theme parent (Theme.AppCompat.*) and FragmentActivity.
+    // The launch themes extend Theme.AppCompat (local_auth's prompt needs it).
     implementation("androidx.appcompat:appcompat:1.7.0")
     // NativeCrashesTest: the native crash scrub, on the JVM.
     testImplementation("junit:junit:4.13.2")
