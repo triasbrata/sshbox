@@ -767,7 +767,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: maestro-${{ github.run_id }}-android-2fa
-          path: ~/.maestro/tests/**/screenshots/*.png
+          path: ~/.maestro/tests/**/*.png
           retention-days: 7
           if-no-files-found: ignore
 
