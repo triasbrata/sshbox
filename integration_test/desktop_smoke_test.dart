@@ -369,6 +369,15 @@ Finder _textHas(String part) => find.byWidgetPredicate((w) {
   return text != null && text.toLowerCase().contains(part.toLowerCase());
 });
 
+/// A TuiSwitch tapped at its toggle: the right end of its first row. The
+/// middle of the widget is its hint, which takes no tap.
+Future<void> _tapSwitch(WidgetTester tester, Finder switchFinder) async {
+  await tester.ensureVisible(switchFinder);
+  await tester.pump(const Duration(milliseconds: 800));
+  await tester.tapAt(tester.getTopRight(switchFinder) + const Offset(-30, 22));
+  await tester.pump(const Duration(milliseconds: 600));
+}
+
 /// Waits until no list on screen is scrolling: a Scrollable still moving
 /// ignores the pointer, so a tap made meanwhile hits nothing.
 Future<void> _scrollsStill(WidgetTester tester) => _until(
@@ -7186,10 +7195,7 @@ touch '${done.path}'
         );
         // tmux off by default: turn it on, and the record's switch follows.
         for (var i = 0; i < 4 && recordSwitch.evaluate().isEmpty; i++) {
-          await tester.ensureVisible(tmuxSwitch);
-          await tester.pump(const Duration(milliseconds: 800));
-          await tester.tap(tmuxSwitch);
-          await tester.pump(const Duration(milliseconds: 600));
+          await _tapSwitch(tester, tmuxSwitch);
         }
         debugPrint(
           'REC switches: ${find.byType(TuiSwitch).evaluate().map((e) => "${(e.widget as TuiSwitch).label}=${(e.widget as TuiSwitch).value}").join(" | ")}',
@@ -7207,8 +7213,7 @@ touch '${done.path}'
           reason: 'the hint says how long the record is kept',
         );
         if (record) {
-          await tester.tap(recordSwitch);
-          await tester.pump(const Duration(milliseconds: 300));
+          await _tapSwitch(tester, recordSwitch);
           expect(tester.widget<TuiSwitch>(recordSwitch).value, isTrue);
         }
         await tester.tap(_label('Save'));
