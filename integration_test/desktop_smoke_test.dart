@@ -7103,6 +7103,7 @@ touch '${done.path}'
         }
       });
       expect(await clip(), 'fourth', reason: 'the trusted host copies');
+      await tester.pump(const Duration(seconds: 1));
       expect(_textHas('Copy to the clipboard?'), findsNothing);
 
       // Never: no dialog, no copy, whatever was trusted.
