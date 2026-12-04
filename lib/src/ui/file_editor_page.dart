@@ -12,6 +12,7 @@ import 'package:markdown/markdown.dart' as md;
 import 'package:re_editor/re_editor.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../data/draft_store.dart';
 import '../files/file_browser.dart';
 import '../files/transfers.dart';
 import 'code_languages.dart';
@@ -195,8 +196,6 @@ enum _Conflict { overwrite, reload }
 /// ponytail: prefs rewrite their whole store on every write, so drafts of big
 /// files are skipped. Move drafts to files if losing those starts to matter.
 const _draftLimit = 256 * 1024;
-
-String _draftPrefsKey(String key) => 'editor.draft.$key';
 
 /// The text size a file tab reads at, which a diff tab reads at too: a size
 /// picked in either is the size in both.
@@ -682,37 +681,34 @@ class _TextFileTabState extends State<_TextFileTab> {
     final stamp = _stamp;
     final dirty = text != _original;
 
-    final prefs = await SharedPreferences.getInstance();
     if (!dirty) {
-      await prefs.remove(_draftPrefsKey(key));
+      await DraftStore.shared.remove(key);
       return;
     }
+    // A file opened through sudo is one the user could not read as
+    // themselves: never copied into a draft.
+    if (_asRoot) return;
     if (text.length > _draftLimit) return;
-    await prefs.setString(
-      _draftPrefsKey(key),
-      jsonEncode({
-        'text': text,
-        'modified': stamp?.modified?.millisecondsSinceEpoch,
-        'size': stamp?.size,
-      }),
-    );
+    await DraftStore.shared.write(key, (
+      text: text,
+      modified: stamp?.modified?.millisecondsSinceEpoch,
+      size: stamp?.size,
+    ));
   }
 
   Future<RemoteText?> _readDraft() async {
     final key = widget.draftKey;
     if (key == null) return null;
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_draftPrefsKey(key));
-    if (raw == null) return null;
-    final json = jsonDecode(raw) as Map<String, dynamic>;
-    final modified = json['modified'] as int?;
+    final draft = await DraftStore.shared.read(key);
+    if (draft == null) return null;
+    final modified = draft.modified;
     return (
-      text: json['text'] as String,
+      text: draft.text,
       stamp: (
         modified: modified == null
             ? null
             : DateTime.fromMillisecondsSinceEpoch(modified),
-        size: json['size'] as int?,
+        size: draft.size,
       ),
     );
   }
@@ -720,8 +716,7 @@ class _TextFileTabState extends State<_TextFileTab> {
   Future<void> _clearDraft() async {
     final key = widget.draftKey;
     if (key == null) return;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_draftPrefsKey(key));
+    await DraftStore.shared.remove(key);
   }
 
   void _restoreDraft() {

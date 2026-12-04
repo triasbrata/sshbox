@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'chat/outbox.dart';
+import 'data/draft_store.dart';
 import 'data/host_repository.dart';
 import 'data/secret_store.dart';
 import 'db/db_session.dart';
@@ -602,6 +603,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     final hosts = await _repository.load();
     // Unsent chat messages of a host deleted while the app was closed.
     unawaited(OutboxStore.shared.sweep({for (final host in hosts) host.id}));
+    // Drafts an earlier build left in plain preferences move to the keychain.
+    unawaited(DraftStore.shared.migrateLegacy());
     return window.sessions.restoreTabs(
       hosts: hosts,
       databases: await loadDatabases(),

@@ -10,6 +10,8 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:re_editor/re_editor.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/data/draft_store.dart';
+import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/telemetry/app_log.dart';
 import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/ui/file_editor_page.dart';
@@ -161,6 +163,8 @@ const _unsavedWarning =
     'in it.';
 
 void main() {
+  setUp(() => DraftStore.shared = DraftStore(InMemorySecretStore()));
+
   testWidgets('Ctrl with the wheel over an image tab zooms the picture only, '
       'not the UI text', (tester) async {
     SharedPreferences.setMockInitialValues({});
@@ -748,6 +752,36 @@ void main() {
       expect(browser.sudoWrites, ['/home/me/notes.txt']);
       // Tried without one first, for a sudo that might not have asked.
       expect(browser.passwordsTried, [null, 'hunter2', 'hunter2']);
+    });
+
+    testWidgets('a file opened with sudo is never kept as a draft', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      final browser = SudoFakeFileBrowser()..failReadWith = denied;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: FileEditorPage(
+            browser: browser,
+            path: '/home/me/notes.txt',
+            draftKey: 'box:/home/me/notes.txt',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OPEN WITH SUDO'));
+      await untilPrompted(tester);
+      await tester.enterText(passwordField, 'hunter2');
+      await tester.tap(find.bySemanticsLabel('Continue'));
+      await tester.pumpAndSettle();
+
+      _editor(tester).text = 'root secret\n';
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpWidget(const SizedBox());
+
+      expect(await DraftStore.shared.read('box:/home/me/notes.txt'), isNull);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getKeys().where((k) => k.contains('draft')), isEmpty);
     });
 
     testWidgets('asks for no password where sudo does not', (tester) async {
