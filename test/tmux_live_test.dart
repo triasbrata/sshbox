@@ -1251,6 +1251,9 @@ void main() {
       host: 'here',
       username: 'me',
       useTmux: true,
+      // Pane record is off by default since #432; this group checks a record
+      // keeps going across a detach, so it asks for one.
+      recordPanes: true,
     );
 
     bool alive(String name) =>
