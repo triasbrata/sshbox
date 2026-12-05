@@ -3544,7 +3544,7 @@ tab_tags() {
 import re, sys
 x = sys.stdin.read()
 for node in re.findall(r"<node [^>]*>", x):
-    if re.search(r"(?:text|content-desc)=\"crew\"", node):
+    if re.search(r"content-desc=\"Tag crew, ", node):
         b = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", node)
         l, t, r, bt = map(int, b.groups())
         print((l + r) // 2, (t + bt) // 2)
@@ -3580,7 +3580,7 @@ for node in re.findall(r"<node [^>]*>", x):
   fi
   flow tab_tags_remove -e TAG=work || status=1
   sleep 1
-  if tag_has 'text="work"'; then
+  if tag_has 'Tag work, '; then
     echo "::error::tab tags: the emptied tag's label is still on the strip"
     status=1
   else

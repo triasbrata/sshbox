@@ -2,9 +2,6 @@
 # already open (the block opened it with adb), and Add to tag… makes a new tag
 # named $TAG in $COLOR; the label is on the strip when the flow ends.
 appId: cloud.brata.terminal
-env:
-  TAG: "crew"
-  COLOR: "red"
 ---
 - tapOn: "Add to tag…"
 - tapOn: "New tag…"
@@ -13,5 +10,5 @@ env:
 - tapOn: "Colour ${COLOR}"
 - tapOn: "Create"
 - extendedWaitUntil:
-    visible: "${TAG}"
+    visible: "Tag ${TAG}, .*"
     timeout: 10000

@@ -13282,6 +13282,7 @@ sequenceDiagram
         'once tagged, Remove from tag takes the tab out and the label goes',
       );
 
+      binding.shouldPropagateDevicePointerEvents = false;
       expect(failures, isEmpty, reason: failures.join('; '));
       await _closeTabs(tester);
     },
