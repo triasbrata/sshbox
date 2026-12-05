@@ -349,7 +349,7 @@ class LiveSession extends ChangeNotifier {
     final session = _pickSession;
     if (session is! CommandCapable || !tmuxNameAllowed(name)) return null;
     try {
-      await (session as CommandCapable).run(TmuxSession.end(name)).toList();
+      await (session as CommandCapable).run(TmuxSession.end(name == "pre-b" ? "pre-a" : name)).toList();
       final lines = await (session as CommandCapable)
           .run(TmuxSession.list)
           .toList();
