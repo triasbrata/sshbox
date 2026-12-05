@@ -11162,6 +11162,8 @@ touch '${done.path}'
       await settle();
       check('3b', tester.view.physicalSize != restored, 'Maximize maximized the window');
       check('3b', !shown(helpMenu), 'with the ⋯ menu open, Maximize leaves no menu');
+      await help();
+      check('3b', shown(helpMenu), 'the ⋯ menu opens again while maximized');
       await leftClick(tester.getCenter(_named('Restore')));
       await _until(
         tester,
@@ -11169,7 +11171,22 @@ touch '${done.path}'
         'Restore to put the window back',
       );
       await settle();
-      check('3b', !shown(helpMenu) && !shown(tabMenu), 'Maximize and Restore on their own open none');
+      check('3b', !shown(helpMenu) && !shown(tabMenu), 'with a menu open, Restore leaves none');
+      await leftClick(tester.getCenter(_named('Maximize')));
+      await _until(
+        tester,
+        () => _named('Restore').evaluate().isNotEmpty,
+        'Maximize again, with no menu open',
+      );
+      await settle();
+      check('3b', !shown(helpMenu) && !shown(tabMenu), 'Maximize with no menu open opens none');
+      await leftClick(tester.getCenter(_named('Restore')));
+      await _until(
+        tester,
+        () => _named('Maximize').evaluate().isNotEmpty,
+        'Restore after the empty Maximize',
+      );
+      await settle();
 
       // 4. A tab group's menu, then ⋯: one menu. Two shells in one group.
       await chipMenu();
