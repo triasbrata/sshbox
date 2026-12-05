@@ -2226,7 +2226,7 @@ class _TabStripState extends State<TabStrip> {
           (slot) => slot == active || slot is TabGroup && slot.ids.contains(active),
         )
         .firstOrNull;
-    final full = tagging == null ? slots : clusterByTag(slots, _tagOfSlot);
+    final full = slots;
     final visible = tagging == null
         ? slots
         : visibleSlots(
