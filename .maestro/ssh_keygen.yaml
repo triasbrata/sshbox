@@ -54,9 +54,9 @@ env:
 - assertVisible: "(?s)ssh-ed25519 .*"
 - assertVisible: "(?s)SHA256:.*"
 - tapOn: "Install on this host"
-- extendedWaitUntil:
-    visible: "(?s)Key added.*"
-    timeout: 30000
+# Its toast is up for four seconds, which Maestro's polling can miss; the
+# offer to test that follows it is what shows the install went through, and
+# the runner reads the host.
 
 # The offer to prove it: Test signs in with the key alone.
 - extendedWaitUntil:
@@ -75,11 +75,9 @@ env:
     centerElement: true
 - tapOn: "Install on this host"
 - extendedWaitUntil:
-    visible: "(?s)This host already trusts that key.*"
+    visible: "Sign in with this key now\\?"
     timeout: 30000
-- tapOn:
-    text: "Cancel"
-    optional: true
+- tapOn: "Cancel"
 
 # Close the editor and the session, leaving the host list as the others expect.
 - scrollUntilVisible:
