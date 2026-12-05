@@ -67,7 +67,6 @@ env:
 - extendedWaitUntil:
     visible: "(?s).*has 2 tmux sessions running.*"
     timeout: 30000
-- takeScreenshot: tmux-close-reminder
 - tapOn:
     point: "64%,9%"
 - extendedWaitUntil:
