@@ -1410,6 +1410,7 @@ class _TabStripState extends State<TabStrip> {
   @override
   void dispose() {
     _armTimer?.cancel();
+    _tappedTimer?.cancel();
     _scroll.dispose();
     titleBar.removeListener(_onTitleBar);
     FocusManager.instance.removeEarlyKeyEventHandler(_onPaneKey);
@@ -1575,6 +1576,28 @@ class _TabStripState extends State<TabStrip> {
   /// own name.
   String _nameFor(TabRef tab) =>
       widget.tagging?.titles[_idOf(tab)] ?? _nameOf(tab);
+
+  /// The tab whose chip was tapped a moment ago, so a second tap on it is a
+  /// double-click, which on a desktop asks for Rename tab…. Tracked here and
+  /// not left to a double-tap recogniser, which would hold every single tap
+  /// back to see whether another follows.
+  String? _tappedId;
+  Timer? _tappedTimer;
+
+  void _tapChip(String id, VoidCallback select, String auto) {
+    if (!isDesktop || widget.tagging == null) return select();
+    if (_tappedId == id) {
+      _tappedTimer?.cancel();
+      _tappedId = null;
+      appLog.add('action tab double click');
+      unawaited(_renameTab(id, auto));
+      return;
+    }
+    select();
+    _tappedId = id;
+    _tappedTimer?.cancel();
+    _tappedTimer = Timer(kDoubleTapTimeout, () => _tappedId = null);
+  }
 
   Future<void> _addToTag(String id) async {
     final tagging = widget.tagging;
@@ -2279,7 +2302,7 @@ class _TabStripState extends State<TabStrip> {
         selected: id == active,
         connected: tab.kind == TabKind.terminal && tab.session.isConnected,
         expand: single,
-        onTap: select,
+        onTap: () => _tapChip(id, select, auto),
         onClose: () => widget.onClose(tab),
         // A chat tab too: its messages wait for the connection, and with only
         // the chat showing there would be no way to bring it back.
@@ -2317,7 +2340,7 @@ class _TabStripState extends State<TabStrip> {
         label: dbName,
         selected: id == active,
         expand: single,
-        onTap: select,
+        onTap: () => _tapChip(id, select, tab.title),
         onClose: () => widget.onCloseDatabase?.call(tab),
         menu: menus[id] = [
           ..._paneMenu(dbOps),
@@ -2350,7 +2373,7 @@ class _TabStripState extends State<TabStrip> {
           selected: _transfersId == active,
           connected: transfers.anyRunning,
           expand: single,
-          onTap: select,
+          onTap: () => _tapChip(_transfersId, select, 'Transfers'),
           onClose: () => widget.onCloseTransfers?.call(),
           menu: menu,
         ),

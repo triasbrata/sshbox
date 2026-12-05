@@ -752,6 +752,51 @@ void main() {
       await tester.runAsync(m.closeAll);
     });
 
+    testWidgets('a double-click on a chip asks for Rename tab…; a single '
+        'click, or two far apart, does not', (tester) async {
+      final m = SessionManager();
+      final a = await tester.runAsync(() => _open(m, 'aa'));
+      final b = await tester.runAsync(() => _open(m, 'bb'));
+      final log = <String>[];
+      await tester.pumpWidget(_Harness(tabs: [_tab(a!), _tab(b!)], log: log));
+      await tester.tap(find.text('aa'));
+      await tester.pumpAndSettle();
+      expect(find.text('RENAME'), findsNothing);
+      // Two clicks a long while apart are two single clicks.
+      await tester.tap(find.text('aa'));
+      await tester.pumpAndSettle();
+      expect(find.text('RENAME'), findsNothing);
+      // Two clicks on different chips are not a double-click.
+      await tester.tap(find.text('aa'));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(find.text('bb'));
+      await tester.pumpAndSettle();
+      expect(find.text('RENAME'), findsNothing);
+
+      await tester.tap(find.text('aa'));
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.tap(find.text('aa'));
+      await tester.pumpAndSettle();
+      expect(find.text('RENAME'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'dbl');
+      await tester.tap(find.text('RENAME'));
+      await tester.pumpAndSettle();
+      expect(find.text('dbl'), findsOneWidget);
+      await tester.runAsync(m.closeAll);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('on a phone a double tap does nothing special', (tester) async {
+      final m = SessionManager();
+      final a = await tester.runAsync(() => _open(m, 'aa'));
+      await tester.pumpWidget(_Harness(tabs: [_tab(a!)], log: []));
+      await tester.tap(find.text('aa'));
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.tap(find.text('aa'));
+      await tester.pumpAndSettle();
+      expect(find.text('RENAME'), findsNothing);
+      await tester.runAsync(m.closeAll);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
     testWidgets('an empty name makes no tag', (tester) async {
       final m = SessionManager();
       final a = await tester.runAsync(() => _open(m, 'aa'));
