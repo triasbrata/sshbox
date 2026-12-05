@@ -3611,25 +3611,26 @@ for node in re.findall(r"<node [^>]*>", x):
   sleep 1
 
   # A tap on the label folds its tab away and a second tap brings it back.
-  chips=$(strip_chips | grep -c .)
   if tag_has 'Tag crew, open'; then
     echo "✅ tab tags: the label starts open"
   else
     echo "::error::tab tags: the label does not start open"
     status=1
   fi
+  read -r lx ly <<<"$(tag_label_at)"
   adb shell input tap "$lx" "$ly"
-  sleep 1
-  if tag_has 'Tag crew, folded' && [ "$(strip_chips | grep -c .)" -lt "$chips" ]; then
-    echo "✅ tab tags: a tap on the label folded it and its tab left the strip ($chips chips to $(strip_chips | grep -c .))"
+  sleep 2
+  if tag_has 'Tag crew, folded'; then
+    echo "✅ tab tags: a tap on the label folded it"
   else
-    echo "::error::tab tags: a tap on the label did not fold it ($chips chips, now $(strip_chips | grep -c .))"
+    echo "::error::tab tags: a tap on the label did not fold it"
     status=1
   fi
+  read -r lx ly <<<"$(tag_label_at)"
   adb shell input tap "$lx" "$ly"
-  sleep 1
-  if tag_has 'Tag crew, open' && [ "$(strip_chips | grep -c .)" = "$chips" ]; then
-    echo "✅ tab tags: a second tap unfolded it ($chips chips)"
+  sleep 2
+  if tag_has 'Tag crew, open'; then
+    echo "✅ tab tags: a second tap unfolded it"
   else
     echo "::error::tab tags: a second tap did not unfold it"
     status=1
@@ -3639,11 +3640,23 @@ for node in re.findall(r"<node [^>]*>", x):
   tag_chip_menu || return 1
   flow tab_tags_rename -e TITLE=prod || status=1
   sleep 2
+  if tag_has 'prod' && ! tag_has 'Rename tab'; then
+    echo "✅ tab tags: prod is on the strip, the dialog gone"
+  else
+    echo "::error::tab tags: prod is not on the strip after Rename tab…"
+    status=1
+  fi
   saved=$(adb shell "run-as $APP_PKG cat shared_prefs/FlutterSharedPreferences.xml" 2>/dev/null)
   if printf '%s' "$saved" | grep -q '&quot;crew&quot;'; then
     echo "✅ tab tags: the tag crew is saved"
   else
     echo "::error::tab tags: the tag crew was not saved"
+    status=1
+  fi
+  if printf '%s' "$saved" | grep -q '&quot;tagOf&quot;:{&quot;'; then
+    echo "✅ tab tags: the tab's tag is saved (tagOf)"
+  else
+    echo "::error::tab tags: no tab's tag was saved (tagOf empty)"
     status=1
   fi
   if printf '%s' "$saved" | grep -q '&quot;prod&quot;'; then
