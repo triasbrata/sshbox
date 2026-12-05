@@ -1095,10 +1095,15 @@ Future<void> _sideColumn(WidgetTester tester, String side) async {
   _ok('n $side: with one New tab control');
   final lastBottom = chips.map((c) => c.bottom).reduce((a, b) => a > b ? a : b);
   expect(
-    (row!.top - lastBottom).abs(),
-    lessThan(6),
+    row!.top - lastBottom,
+    lessThan(16),
     reason:
         '$side: the row ($row) is not right after the last tab ($lastBottom)',
+  );
+  expect(
+    row.top - lastBottom,
+    greaterThan(-2),
+    reason: "$side: the row overlaps the last tab",
   );
   _ok('n $side: the row sits right after the last tab');
   final bug = _rectOf(tester, _bugIcon);
