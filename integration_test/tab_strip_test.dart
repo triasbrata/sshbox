@@ -26,6 +26,9 @@ import 'package:integration_test/integration_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/main.dart' as app;
 import 'package:sshbox/src/ui/settings_page.dart' show localTmux;
+import 'package:sshbox/src/ui/tab_tags.dart' show tagColor;
+import 'package:sshbox/src/ui/termul/termul_theme.dart' show TermulThemeData;
+import 'package:sshbox/src/ui/termul/tui_dialog.dart' show TuiDialog;
 import 'package:xterm2/xterm.dart';
 
 const _phase = String.fromEnvironment('JEANSH_E2E_STRIP');
@@ -63,6 +66,14 @@ void main() {
           await _s2(tester);
         case 's3':
           await _s3(tester);
+        case 'g1':
+          await _g1(tester);
+        case 'g2':
+          await _g2(tester);
+        case 'g3':
+          await _g3(tester);
+        case 'g4':
+          await _g4(tester);
         default:
           fail('No phase $_phase');
       }
@@ -343,7 +354,7 @@ Future<void> _drag(
 
 // ---- Three Local shells, marked.
 
-Future<void> _threeShells(WidgetTester tester) async {
+Future<void> _threeShells(WidgetTester tester, [int count = 3]) async {
   await _launch(tester);
   await tester.tap(_homeCard('Local shell'));
   await _until(
@@ -354,7 +365,7 @@ Future<void> _threeShells(WidgetTester tester) async {
   );
   _run(_focused()!, 'echo TAB1');
   await _until(tester, () => _marker() == 'TAB1', 'TAB1 to be printed');
-  for (final n in [2, 3]) {
+  for (final n in [for (var i = 2; i <= count; i++) i]) {
     // The tab's menu, from a right-click, offers Duplicate session.
     await tester.tapAt(
       _chips(tester).last.center,
@@ -689,4 +700,341 @@ Future<void> _s3(WidgetTester tester) async {
   await _xdo(['windowsize', id, '1200', '700']);
   await _until(tester, () => _isVertical(tester), 'Left again when wide');
   _trace('s3: and Left again in a wide window');
+}
+
+
+// ---- Tab tags (#449).
+
+Finder get _tagChips =>
+    find.byWidgetPredicate((w) => '${w.runtimeType}' == '_TagChip');
+
+Rect _labelRect(WidgetTester tester, [int i = 0]) =>
+    tester.getRect(_tagChips.at(i));
+
+Color _tagRed(WidgetTester tester) => tagColor(
+  TermulThemeData.of(tester.element(_tagChips.first)).palette,
+  'red',
+);
+
+/// The chips with a 2 px line of [color] along their edge: the tag's mark.
+List<Rect> _lined(WidgetTester tester, Color color) {
+  final out = <Rect>[];
+  for (final e in find.byType(DecoratedBox).evaluate()) {
+    final w = e.widget as DecoratedBox;
+    final d = w.decoration;
+    if (w.position != DecorationPosition.foreground || d is! BoxDecoration) {
+      continue;
+    }
+    final b = d.border;
+    if (b is! Border) continue;
+    final has = [b.top, b.left, b.right].any(
+      (side) => side.width == 2 && side.color == color,
+    );
+    if (!has) continue;
+    out.add(tester.getRect(find.byWidget(w)));
+  }
+  out.sort(
+    (a, b) => a.left != b.left ? a.left.compareTo(b.left) : a.top.compareTo(b.top),
+  );
+  return out;
+}
+
+/// A right-click on [chip] and [item] in the menu it opens.
+Future<void> _menuOf(WidgetTester tester, Rect chip, String item) async {
+  await tester.tapAt(
+    chip.center,
+    kind: PointerDeviceKind.mouse,
+    buttons: kSecondaryMouseButton,
+  );
+  await _until(
+    tester,
+    () => _label(item).evaluate().isNotEmpty,
+    'the menu to offer $item',
+  );
+  await tester.pump(const Duration(milliseconds: 600));
+  await tester.tap(_label(item));
+  await tester.pump(const Duration(milliseconds: 800));
+}
+
+Future<void> _newTag(
+  WidgetTester tester,
+  int chip,
+  String name,
+  String color,
+) async {
+  await _menuOf(tester, _chips(tester)[chip], 'Add to tag…');
+  await _until(
+    tester,
+    () => _label('New tag…').evaluate().isNotEmpty,
+    'the pick dialog',
+  );
+  await tester.tap(_label('New tag…'));
+  final field = find.descendant(
+    of: find.byType(TuiDialog),
+    matching: find.byType(TextField),
+  );
+  await _until(tester, () => field.evaluate().isNotEmpty, 'the name field');
+  await tester.enterText(field, name);
+  await tester.tap(find.bySemanticsLabel('Colour $color'));
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.tap(_label('Create'));
+  await tester.pump(const Duration(milliseconds: 800));
+}
+
+Future<void> _joinTag(WidgetTester tester, int chip, String name) async {
+  await _menuOf(tester, _chips(tester)[chip], 'Add to tag…');
+  final option = find.descendant(
+    of: find.byType(TuiDialog),
+    matching: _label(name),
+  );
+  await _until(tester, () => option.evaluate().isNotEmpty, 'the tag to pick');
+  await tester.tap(option);
+  await tester.pump(const Duration(milliseconds: 800));
+}
+
+Future<void> _renameTo(WidgetTester tester, int chip, String title) async {
+  await _menuOf(tester, _chips(tester)[chip], 'Rename tab…');
+  final field = find.descendant(
+    of: find.byType(TuiDialog),
+    matching: find.byType(TextField),
+  );
+  await _until(tester, () => field.evaluate().isNotEmpty, 'the title field');
+  await tester.enterText(field, title);
+  await tester.tap(_label('Rename'));
+  await tester.pump(const Duration(milliseconds: 800));
+}
+
+void _ok(String step) => _trace('✅ $step');
+
+/// g1: a tag made, tabs joined to it and let go of by dragging, a label's
+/// run moved whole, and a click on the label folding it.
+Future<void> _g1(WidgetTester tester) async {
+  await _threeShells(tester, 4);
+  expect(_tagChips, findsNothing, reason: 'a label before any tag');
+  _ok('g1: four tabs, no label');
+
+  await _newTag(tester, 0, 'work', 'red');
+  await _until(tester, () => _tagChips.evaluate().length == 1, 'the label');
+  final red = _tagRed(tester);
+  var chips = _chips(tester);
+  expect(
+    _labelRect(tester).right,
+    lessThanOrEqualTo(chips[0].left + 2),
+    reason: 'the label does not lead the tab',
+  );
+  _ok('g1: the label leads the first tab');
+  expect(_lined(tester, red), hasLength(1), reason: 'one tab has the line');
+  expect(
+    _lined(tester, red).single.left,
+    closeTo(chips[0].left, 3),
+    reason: 'the line is not on the first tab',
+  );
+  _ok('g1: one tab has the red line, the first');
+  // Negative: a plain tap folds nothing.
+  await _click(tester, chips[3].center);
+  await tester.pump(const Duration(seconds: 1));
+  expect(_chips(tester), hasLength(4), reason: 'a tap on a tab folded the tag');
+  _ok('g1: a plain tap on a tab folds nothing (4 chips)');
+
+  await _joinTag(tester, 1, 'work');
+  expect(_lined(tester, red), hasLength(2));
+  expect(await _order(tester), ['TAB1', 'TAB2', 'TAB3', 'TAB4']);
+  _ok('g1: Add to tag… puts the second tab in, two lines');
+
+  // Positive: the fourth tab dragged between the two tagged ones joins.
+  chips = _chips(tester);
+  await _drag(
+    tester,
+    chips[3].center,
+    Offset(chips[1].left + 4, chips[1].center.dy),
+  );
+  await tester.pump(const Duration(seconds: 1));
+  expect(await _order(tester), ['TAB1', 'TAB4', 'TAB2', 'TAB3']);
+  expect(
+    _lined(tester, red),
+    hasLength(3),
+    reason: 'the dragged tab did not join',
+  );
+  _ok('g1: a tab dragged between tagged tabs joins (3 lines)');
+
+  // Positive: a member dragged past the end leaves.
+  chips = _chips(tester);
+  await _drag(
+    tester,
+    chips[1].center,
+    chips[3].centerRight + const Offset(30, 0),
+  );
+  await tester.pump(const Duration(seconds: 1));
+  expect(await _order(tester), ['TAB1', 'TAB2', 'TAB3', 'TAB4']);
+  expect(
+    _lined(tester, red),
+    hasLength(2),
+    reason: 'the member past the end kept its line',
+  );
+  _ok('g1: a member dragged past the end leaves (2 lines)');
+
+  // Negative: a member dropped before the label has no line.
+  chips = _chips(tester);
+  final label = _labelRect(tester);
+  await _drag(
+    tester,
+    chips[1].center,
+    Offset(label.left + 4, label.center.dy),
+  );
+  await tester.pump(const Duration(seconds: 1));
+  expect(await _order(tester), ['TAB2', 'TAB1', 'TAB3', 'TAB4']);
+  expect(
+    _lined(tester, red),
+    hasLength(1),
+    reason: 'a tab dropped before the label kept its line',
+  );
+  _ok('g1: a tab dropped before the label has no line (1 line)');
+
+  // The label's run moves whole.
+  await _joinTag(tester, 2, 'work');
+  expect(_lined(tester, red), hasLength(2));
+  await _drag(
+    tester,
+    _labelRect(tester).center,
+    _chips(tester).last.centerRight + const Offset(30, 0),
+  );
+  await tester.pump(const Duration(seconds: 1));
+  expect(await _order(tester), ['TAB2', 'TAB4', 'TAB1', 'TAB3']);
+  chips = _chips(tester);
+  expect(_labelRect(tester).left, greaterThan(chips[1].right - 4));
+  expect(_labelRect(tester).right, lessThanOrEqualTo(chips[2].left + 2));
+  expect(_lined(tester, red), hasLength(2));
+  _ok('g1: the label dragged to the end took its two tabs along');
+
+  // Fold, with an untagged tab in front.
+  await _click(tester, _chips(tester)[0].center);
+  await tester.pump(const Duration(seconds: 1));
+  await _click(tester, _labelRect(tester).center);
+  await tester.pump(const Duration(seconds: 1));
+  expect(
+    _chips(tester),
+    hasLength(2),
+    reason: 'folding left ${_chips(tester).length} chips',
+  );
+  _ok('g1: a click on the label hides its tabs (2 chips left)');
+  await _click(tester, _labelRect(tester).center);
+  await tester.pump(const Duration(seconds: 1));
+  expect(_chips(tester), hasLength(4));
+  _ok('g1: a second click brings them back (4 chips)');
+}
+
+/// g2: Rename tab… from the menu and by a double-click.
+Future<void> _g2(WidgetTester tester) async {
+  await _threeShells(tester, 3);
+  await _menuOf(tester, _chips(tester)[1], 'Rename tab…');
+  await _until(
+    tester,
+    () => _label('Rename tab').evaluate().isNotEmpty,
+    'the dialog',
+  );
+  await tester.tap(_label('Cancel'));
+  await tester.pump(const Duration(milliseconds: 800));
+  expect(_label('prod'), findsNothing);
+  expect(_label('Rename tab'), findsNothing);
+  _ok('g2: Cancel changes nothing');
+
+  await _renameTo(tester, 1, 'prod');
+  expect(_label('prod'), findsOneWidget, reason: 'the strip does not say prod');
+  _ok('g2: the strip shows prod');
+
+  await _renameTo(tester, 1, '');
+  expect(_label('prod'), findsNothing);
+  _ok('g2: an empty title gives the automatic name back');
+
+  var chips = _chips(tester);
+  await _click(tester, chips[0].center);
+  expect(_label('Rename tab'), findsNothing, reason: 'one click opened it');
+  _ok('g2: one click opens nothing');
+  await _click(tester, chips[0].center);
+  await _click(tester, chips[2].center);
+  await tester.pump(const Duration(milliseconds: 600));
+  expect(_label('Rename tab'), findsNothing, reason: 'two chips opened it');
+  _ok('g2: two clicks on different chips open nothing');
+  await tester.pump(const Duration(seconds: 1));
+  chips = _chips(tester);
+  _binding.shouldPropagateDevicePointerEvents = true;
+  try {
+    final id = await _window();
+    await _focusWindow();
+    await _xdo(['mousemove', '--window', id, ..._px(tester, chips[1].center)]);
+    await _xdo(['click', '--repeat', '2', '--delay', '80', '1']);
+    await tester.pump(const Duration(milliseconds: 800));
+  } finally {
+    _binding.shouldPropagateDevicePointerEvents = false;
+  }
+  expect(
+    _label('Rename tab').evaluate().isNotEmpty,
+    isTrue,
+    reason: 'a double-click opened nothing',
+  );
+  _ok('g2: a double-click opens Rename tab…');
+  await tester.tap(_label('Cancel'));
+  await tester.pump(const Duration(milliseconds: 600));
+}
+
+/// g3: two tagged tabs, folded, one renamed; g4 is the app started again.
+Future<void> _g3(WidgetTester tester) async {
+  await _threeShells(tester, 3);
+  await _newTag(tester, 0, 'work', 'red');
+  await _joinTag(tester, 1, 'work');
+  final red = _tagRed(tester);
+  expect(_lined(tester, red), hasLength(2));
+  await _renameTo(tester, 1, 'prod');
+  await _click(tester, _chips(tester)[2].center);
+  await tester.pump(const Duration(seconds: 1));
+  await _click(tester, _labelRect(tester).center);
+  await tester.pump(const Duration(seconds: 1));
+  expect(_chips(tester), hasLength(1));
+  await tester.pump(const Duration(seconds: 2));
+  final saved = await _savedTabs();
+  _trace('g3: saved $saved');
+  expect(saved, contains('work'), reason: 'the tag was not saved');
+  expect(saved, contains('prod'), reason: 'the title was not saved');
+  _ok('g3: tagged, folded and renamed, and saved');
+}
+
+/// g4: started again on g3's data.
+Future<void> _g4(WidgetTester tester) async {
+  await _launch(tester);
+  await _until(
+    tester,
+    () => _chips(tester).isNotEmpty,
+    'the tabs back',
+    timeout: const Duration(seconds: 40),
+  );
+  expect(
+    _tagChips.evaluate().length,
+    1,
+    reason: 'the tag label did not come back',
+  );
+  final red = _tagRed(tester);
+  expect(
+    _chips(tester),
+    hasLength(1),
+    reason: 'the tag did not come back folded',
+  );
+  _ok('g4: the label is back, folded (1 chip shows)');
+  await _click(tester, _labelRect(tester).center);
+  await tester.pump(const Duration(seconds: 1));
+  expect(_chips(tester), hasLength(3));
+  expect(
+    _lined(tester, red),
+    hasLength(2),
+    reason: 'the tagged tabs lost their red line',
+  );
+  expect(_label('prod'), findsOneWidget, reason: 'the title did not come back');
+  expect(_label('work'), findsOneWidget);
+  _ok('g4: unfolded, two tabs have the line, one reads prod, the label work');
+  final third = _chips(tester).last;
+  expect(
+    _lined(tester, red).where((r) => r.left >= third.left - 2),
+    isEmpty,
+    reason: 'the untagged tab has a line',
+  );
+  _ok('g4: the untagged tab stays plain');
 }
