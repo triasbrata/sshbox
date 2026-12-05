@@ -91,6 +91,7 @@ void installIsolate(SendPort toProxy) => runSessionIsolate(
     required onAuthBanner,
     required onNotice,
     required loadHosts,
+    required onPrompt,
   }) => _Transport(),
 );
 

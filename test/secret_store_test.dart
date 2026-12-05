@@ -328,6 +328,17 @@ void main() {
 
     tearDown(() => secretNotice.removeListener(listen));
 
+    test('dropKept forgets what was kept, so the next read asks the keychain '
+        'again (the app lock drops it on lock)', () async {
+      expect(await signed.read(password), 'hunter2-secret');
+      final reads = protected.reads;
+      expect(await signed.read(password), 'hunter2-secret');
+      expect(protected.reads, reads, reason: 'kept: no second read');
+      signed.dropKept();
+      expect(await signed.read(password), 'hunter2-secret');
+      expect(protected.reads, greaterThan(reads));
+    });
+
     test('moves a secret on its first read, and deletes the old one only '
         'after the new one reads back the same', () async {
       expect(await signed.read(password), 'hunter2-secret');

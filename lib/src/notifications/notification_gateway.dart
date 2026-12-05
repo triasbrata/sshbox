@@ -20,8 +20,16 @@ class NotificationGateway {
   /// serves `sshbox://` links.
   final Future<void> Function(Uri uri) onOpenLink;
 
+  /// Whether what a notification says must stay off it: set by the app lock,
+  /// true while the app is locked. A notice then reads "Jeansh" and nothing
+  /// of the host, the file or the message.
+  bool Function() contentHidden = () => false;
+
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
+
+  static const lockedTitle = 'Jeansh';
+  static const lockedBody = 'Unlock to see this.';
 
   static const _channelId = 'sshbox.sessions';
   static const _channelName = 'Sessions';
@@ -139,8 +147,8 @@ class NotificationGateway {
       // Stable per host, so a second notice for the same host replaces the
       // first instead of stacking up.
       id: hostId.hashCode & 0x7fffffff,
-      title: title,
-      body: body,
+      title: contentHidden() ? lockedTitle : title,
+      body: contentHidden() ? lockedBody : body,
       notificationDetails: const NotificationDetails(
         android: AndroidNotificationDetails(
           _channelId,
@@ -258,10 +266,11 @@ class NotificationGateway {
         '${transfer.name}: ${transfer.error}',
       ),
     };
+    final hide = contentHidden();
     await _plugin.show(
       id: id,
-      title: title,
-      body: body,
+      title: hide ? lockedTitle : title,
+      body: hide ? lockedBody : body,
       notificationDetails: NotificationDetails(
         android: AndroidNotificationDetails(
           _transfersChannelId,

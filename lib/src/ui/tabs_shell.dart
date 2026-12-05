@@ -21,6 +21,7 @@ import '../session/port_forwards.dart';
 import '../session/session_manager.dart';
 import '../session/tmux.dart';
 import '../telemetry/app_log.dart';
+import '../security/app_lock.dart';
 import '../windows/windows.dart';
 import 'bug_report.dart';
 import 'chat_page.dart';
@@ -161,6 +162,8 @@ class _TabsShellState extends State<TabsShell> {
     // Any connection in the app — a session, a port forward, a database
     // tunnel — saying it came up at a host's alternative address.
     IsolateTransport.onNotice = _showNotice;
+    // And its keyboard-interactive questions: a password, a one-time code.
+    IsolateTransport.onPrompt = (request) => answerAuthPrompt(context, request);
     widget.sessions.closeSmallest = closeSmallest;
   }
 
@@ -177,6 +180,7 @@ class _TabsShellState extends State<TabsShell> {
       ..confirmHostKey = null
       ..onNotice = null;
     IsolateTransport.onNotice = null;
+    IsolateTransport.onPrompt = null;
     super.dispose();
   }
 
@@ -1555,6 +1559,8 @@ class _TabStripState extends State<TabStrip> {
   /// from its menu. Taken only where there is another pane to act on, so a
   /// lone terminal still gets every key it gets today.
   KeyEventResult _onPaneKey(KeyEvent event) {
+    // Locked: the app's chords do nothing; lockKeyGuard takes the key.
+    if (appLock.locked) return KeyEventResult.ignored;
     // The release of a key taken on its press is taken too, even once the
     // pane it acted on has gone: the terminal below must not see half of it.
     if (event is KeyUpEvent) {

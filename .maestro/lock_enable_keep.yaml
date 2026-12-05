@@ -1,0 +1,30 @@
+# App lock (#433), turned on with the app's data kept (a saved host and its
+# password stay): Settings > App lock, a PIN twice, and the app, started again,
+# is locked. Starts from Home.
+appId: cloud.brata.terminal
+---
+- tapOn: "Settings"
+- scrollUntilVisible:
+    element: "App lock"
+    direction: DOWN
+    timeout: 90000
+    speed: 85
+- tapOn: "App lock"
+- extendedWaitUntil:
+    visible: "(?i).*set a pin or password.*"
+    timeout: 10000
+- tapOn: "PIN or password"
+- inputText: "1234"
+- tapOn: "Again"
+- inputText: "1234"
+- hideKeyboard
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: "(?i).*app lock on.*"
+    timeout: 10000
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "Locked"
+    timeout: 20000

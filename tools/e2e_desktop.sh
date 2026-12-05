@@ -73,7 +73,7 @@ window_phases() {
   # oversize (#155, window 4): a rectangle saved bigger than the screen, which
   # the window must come back fitted to. Linux always; Windows and macOS when
   # E2E_EXTRA_WINDOW_PHASES names it.
-  local phases="move restore maximized offscreen $E2E_EXTRA_WINDOW_PHASES"
+  local phases="move restore maximized offscreen ${E2E_EXTRA_WINDOW_PHASES:-}"
   [ "$target" = linux ] && phases="$phases oversize"
   for phase in $phases; do
     if [ "$phase" = oversize ]; then
@@ -665,7 +665,8 @@ case "$target" in
         flutter test "$tests" -d linux "$@" || rc=1
         # Only after a whole run, as above.
         [ -z "$JEANSH_E2E_PHASES" ] || "$0" window-phases || rc=1
-        [ -z "$JEANSH_E2E_PHASES" ] || "$0" mw-phases || rc=1
+        # E2E_NO_MW: the several-windows phases are a job of their own.
+        [ -z "$JEANSH_E2E_PHASES" ] || [ -n "${E2E_NO_MW:-}" ] || "$0" mw-phases || rc=1
         exit $rc' "$ROOT/tools/e2e_desktop.sh" "$tests" "$@"
     ;;
   windows | macos)

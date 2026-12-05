@@ -14,6 +14,8 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
+import 'package:sshbox/src/ui/termul/tui_button.dart';
+import 'package:sshbox/src/ui/termul/tui_dialog.dart';
 
 /// How many times the app log holds [line]: a test compares before and after.
 int _logged(String line) => line.allMatches(appLog.current).length;
@@ -126,7 +128,11 @@ class _Box
 /// The platform's half of what the app asks as it starts, answered as a
 /// device with nothing to say: nothing shared, no notification up, and no
 /// link — unless [launchedBy] is one, as a tapped notification's is.
-void _quietPlatform(WidgetTester tester, {String? launchedBy}) {
+void _quietPlatform(
+  WidgetTester tester, {
+  String? launchedBy,
+  String? tappedNotification,
+}) {
   final messenger = tester.binding.defaultBinaryMessenger;
   AndroidFlutterLocalNotificationsPlugin.registerWith();
   messenger.setMockMethodCallHandler(
@@ -134,12 +140,27 @@ void _quietPlatform(WidgetTester tester, {String? launchedBy}) {
     (call) async => switch (call.method) {
       'initialize' || 'requestNotificationsPermission' => true,
       'getActiveNotifications' => const <Object>[],
+      // What a tap on one of the app's own notifications launched it with.
+      'getNotificationAppLaunchDetails' when tappedNotification != null => {
+        'notificationLaunchedApp': true,
+        'notificationResponse': {
+          'notificationId': 1,
+          'actionId': null,
+          'input': null,
+          'notificationResponseType': 0,
+          'payload': tappedNotification,
+        },
+      },
       _ => null,
     },
   );
   messenger.setMockMethodCallHandler(
     const MethodChannel('sshbox/share'),
-    (_) async => null,
+    // The icon the notifications start from: without one they never do.
+    (call) async =>
+        call.method == 'notificationIcon' && tappedNotification != null
+        ? '17'
+        : null,
   );
   messenger.setMockMethodCallHandler(
     const MethodChannel('com.llfbandit.app_links/messages'),
@@ -163,6 +184,20 @@ Future<void> _start(WidgetTester tester, {_Box? over}) async {
   );
   await _settle(tester);
 }
+
+/// The question a link from outside the app is put behind, and its buttons.
+final _connectQuestion = find.byWidgetPredicate(
+  (widget) => widget is TuiDialog && widget.title.startsWith('Connect to '),
+);
+
+Finder _dialogButton(String label) => find.byWidgetPredicate(
+  (widget) => widget is TuiButton && widget.label == label,
+);
+
+void _savedHost() => SharedPreferences.setMockInitialValues({
+  'sshbox.hosts.v1': jsonEncode([_host.toJson()]),
+  'sshbox.telemetry.notice': true,
+});
 
 /// This machine's own shells as they were before they ran in tmux, for a
 /// test about something else: [_Box] cannot start tmux, and a shell that
@@ -426,6 +461,9 @@ void main() {
     _plainLocalShells();
     final box = _Box();
     await _start(tester, over: box);
+    // From outside the app, so it asks first.
+    await tester.tap(_dialogButton('Connect'));
+    await _settle(tester);
     expect(_onStrip(find.text('Ubuntu')), findsOneWidget);
 
     await tester.longPress(_onStrip(find.text('Ubuntu')));
@@ -438,6 +476,57 @@ void main() {
     expect(box.connected, ['wsl:Ubuntu', 'wsl:Ubuntu']);
     await tester.pump(const Duration(seconds: 10));
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('a link from outside the app asks before it connects, naming '
+      'the host, and connects nothing until it is said yes', (tester) async {
+    _savedHost();
+    _quietPlatform(tester, launchedBy: 'sshbox://host/h1');
+    final box = _Box();
+    await _start(tester, over: box);
+
+    expect(_connectQuestion, findsOneWidget);
+    expect(
+      tester.widget<TuiDialog>(_connectQuestion).title,
+      'Connect to WSL via tailnet?',
+    );
+    expect(box.connected, isEmpty);
+    expect(find.byType(BottomSheet), findsNothing);
+
+    await tester.tap(_dialogButton('Connect'));
+    await _settle(tester);
+    expect(_connectQuestion, findsNothing);
+    expect(box.connected, ['h1']);
+    await tester.pump(const Duration(seconds: 10));
+  });
+
+  testWidgets('a no to a link from outside connects nothing and opens '
+      'nothing', (tester) async {
+    _savedHost();
+    _quietPlatform(tester, launchedBy: 'sshbox://host/h1');
+    final box = _Box();
+    await _start(tester, over: box);
+
+    await tester.tap(_dialogButton('cancel'));
+    await _settle(tester);
+    expect(_connectQuestion, findsNothing);
+    expect(box.connected, isEmpty);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(_onStrip(find.text('WSL via tailnet')), findsNothing);
+    await tester.pump(const Duration(seconds: 10));
+  });
+
+  testWidgets('the app\'s own notification connects without asking', (
+    tester,
+  ) async {
+    _savedHost();
+    _quietPlatform(tester, tappedNotification: 'sshbox://host/h1');
+    final box = _Box();
+    await _start(tester, over: box);
+
+    expect(_connectQuestion, findsNothing);
+    expect(box.connected, ['h1']);
+    await tester.pump(const Duration(seconds: 10));
+  });
 
   testWidgets('a notification for a host deleted since says so, rather than '
       'opening nothing without a word', (tester) async {

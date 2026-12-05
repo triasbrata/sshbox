@@ -217,6 +217,14 @@ class KeystoreSecretStore implements SecretStore {
     _said.clear();
   }
 
+  /// The reads this run kept, dropped: the app lock's lock does it, so a
+  /// locked app holds no secret in memory and the next one is read from the
+  /// keychain again. Nothing is said or moved; only the copies go.
+  void dropKept() {
+    _kept.clear();
+    _reading.clear();
+  }
+
   /// What the keychain answered, null for no item, by key.
   final _kept = <String, String?>{};
 
