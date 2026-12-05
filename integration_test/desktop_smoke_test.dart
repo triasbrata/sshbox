@@ -2337,20 +2337,23 @@ Future<List<String>> _sshboxNames() async => [
 /// Sessions of a user's own, made by hand on the run's tmux server.
 Future<void> _tmuxMake(List<String> names) async {
   for (final name in names) {
-    final made = await Process.run('tmux', [
-      'new-session',
-      '-d',
-      '-s',
-      name,
-      'sleep 3600',
-    ]);
-    expect(made.exitCode, 0, reason: 'tmux new-session $name: ${made.stderr}');
+    // A server just killed by the test before can still be going down.
+    ProcessResult? made;
+    for (var i = 0; i < 8; i++) {
+      made = await Process.run('tmux', [
+        'new-session', '-d', '-s', name, '-x', '80', '-y', '24', 'sleep 3600',
+      ]);
+      if (made.exitCode == 0) break;
+      await Future<void>.delayed(const Duration(milliseconds: 750));
+    }
+    expect(made!.exitCode, 0, reason: 'tmux new-session $name: ${made.stderr}');
   }
 }
 
 /// This run's tmux server gone, with whatever a test left on it.
 Future<void> _tmuxEnd() async {
   await Process.run('tmux', ['kill-server']);
+  await Future<void>.delayed(const Duration(seconds: 1));
 }
 
 /// Whether text reading [part] shows at any moment of the next [within],
@@ -6778,9 +6781,8 @@ touch '${done.path}'
     );
     await tester.pump(const Duration(milliseconds: 300));
     report(failures, '0', closeKeepsTmux.value == false, 'the default ends the session');
-    final select = _kind('TuiSelect<bool>', 'DropdownButton<bool>');
-    await tester.ensureVisible(select);
-    await tester.tap(find.descendant(of: select, matching: _label('Keep it running')));
+    await tester.ensureVisible(_label('Keep it running'));
+    await tester.tap(_label('Keep it running'));
     await tester.pump(const Duration(milliseconds: 500));
     report(failures, '0', closeKeepsTmux.value == true, 'picking Keep it running sets it');
     final prefs = await SharedPreferences.getInstance();
