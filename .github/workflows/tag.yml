@@ -249,6 +249,10 @@ jobs:
   # the called jobs ask for.
   release:
     needs: [next, promote]
+    # Runs on promote's own result: a report-only e2e job that failed or was
+    # cancelled must not skip the release once the gate promoted the tag
+    # (v1.0.132 was promoted and then skipped this way).
+    if: ${{ !cancelled() && needs.promote.result == 'success' }}
     # pull-requests: read for release.yml's notes, written from the merged
     # pull requests' descriptions.
     permissions:

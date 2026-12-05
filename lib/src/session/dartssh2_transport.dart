@@ -11,6 +11,7 @@ import '../data/secret_store.dart';
 import '../files/file_browser.dart';
 import '../files/sftp_file_browser.dart';
 import '../models/host_profile.dart';
+import 'auth_prompt.dart';
 import 'terminal_session.dart';
 
 /// The SSH implementation of [SessionTransport].
@@ -26,6 +27,7 @@ class Dartssh2Transport implements SessionTransport {
     this.onAuthBanner,
     this.onNotice,
     this.loadHosts,
+    this.onPrompt,
   }) : _knownHosts = knownHosts ?? KnownHostStore();
 
   final KnownHostStore _knownHosts;
@@ -51,6 +53,11 @@ class Dartssh2Transport implements SessionTransport {
   /// host answered at its alternative address rather than its saved one.
   final void Function(String message)? onNotice;
 
+  /// Asked for the answers when a server signs in by keyboard-interactive:
+  /// a password and a one-time code, one round each. Left out, that method is
+  /// not offered, so a host that wants it is refused as before.
+  final AuthPromptHandler? onPrompt;
+
   @override
   Future<TerminalSession> connect({
     required HostProfile host,
@@ -67,6 +74,7 @@ class Dartssh2Transport implements SessionTransport {
       onAuthBanner,
       onNotice,
       loadHosts,
+      onPrompt,
     ).._environment = environment;
     await session._open(
       host: host,
@@ -219,6 +227,7 @@ class _Dartssh2Session
     this._onAuthBannerReceived,
     this._onNotice,
     this._loadHosts,
+    this._onPrompt,
   );
 
   final KnownHostStore _knownHosts;
@@ -226,6 +235,7 @@ class _Dartssh2Session
   final void Function(String banner)? _onAuthBannerReceived;
   final void Function(String message)? _onNotice;
   final Future<List<HostProfile>> Function()? _loadHosts;
+  final AuthPromptHandler? _onPrompt;
 
   final _output = StreamController<String>.broadcast();
   final _status = ValueNotifier(SessionStatus.connecting);
@@ -258,6 +268,10 @@ class _Dartssh2Session
   /// Set when we reject the server's key, so the generic handshake failure
   /// that follows can be reported as the security event it actually is.
   String? _hostKeyRefused;
+
+  /// Set when the user gave up on a server's questions, so the failure that
+  /// follows is reported as their choice and not as a rejected login.
+  String? _signInCancelled;
 
   @override
   Stream<String> get output => _output.stream;
@@ -406,6 +420,10 @@ class _Dartssh2Session
     final isTailscale = host.authMethod == SshAuthMethod.tailscale;
 
     final answered = await dial();
+    final prompts = _onPrompt;
+    final answerer = prompts == null || isTailscale
+        ? null
+        : KeyboardInteractiveAnswerer(savedPassword: password, ask: prompts);
     return SSHClient(
       _QuietCloseSocket(answered.socket),
       username: host.username,
@@ -415,6 +433,21 @@ class _Dartssh2Session
       // only one attempted — which is what tailscaled expects. Anything else
       // would be tried first and rejected before we ever got there.
       onPasswordRequest: isTailscale ? null : () => password,
+      // Never offered for Tailscale SSH, whose check is the banner below.
+      onUserInfoRequest: answerer == null
+          ? null
+          : (request) async {
+              try {
+                return await answerer.answerOrCancel(request);
+              } on SignInCancelled {
+                _signInCancelled = 'Sign-in cancelled.';
+                // Thrown on, not answered with null: dartssh2 takes null for
+                // "this method is done", answers the server with nothing, and
+                // a PAM stack asks again. An error closes the connection
+                // there and then, and no other method starts.
+                rethrow;
+              }
+            },
       onUserauthBanner: _onAuthBanner,
       // The check is completed in a browser by a human, so the usual auth
       // deadline is far too short.
@@ -775,6 +808,8 @@ class _Dartssh2Session
   String _describe(Object error) {
     final refused = _hostKeyRefused;
     if (refused != null) return refused;
+    final cancelled = _signInCancelled;
+    if (cancelled != null) return cancelled;
     if (error is SshSessionException) return error.message;
     if (error is SSHAuthFailError) {
       return 'Authentication rejected. Check the username and credentials.';
@@ -799,4 +834,66 @@ class _Dartssh2Session
     }
     return error.toString();
   }
+}
+
+/// Answers a server's keyboard-interactive rounds for one login.
+///
+/// The password saved with the host answers the first question that asks for
+/// it, once: a server that asks again is being told no, and asking the user
+/// beats sending the same wrong password in a loop. Nothing else is answered
+/// from storage, and nothing typed is kept — a one-time code is good for one
+/// use and goes nowhere but to the server.
+@visibleForTesting
+class KeyboardInteractiveAnswerer {
+  KeyboardInteractiveAnswerer({required this.savedPassword, required this.ask});
+
+  final String? savedPassword;
+  final AuthPromptHandler ask;
+  bool _savedUsed = false;
+
+  /// [answer], but giving up throws [SignInCancelled] — see `_login`.
+  Future<List<String>> answerOrCancel(SSHUserInfoRequest request) async =>
+      await answer(request) ?? (throw SignInCancelled());
+
+  /// The answers for [request], or null when the user gave up.
+  Future<List<String>?> answer(SSHUserInfoRequest request) async {
+    final fields = [
+      for (final p in request.prompts) AuthPromptField(p.promptText, echo: p.echo),
+    ];
+    if (fields.isEmpty) return const [];
+    final answers = List<String?>.filled(fields.length, null);
+    final saved = savedPassword;
+    if (!_savedUsed && saved != null && saved.isNotEmpty) {
+      final at = fields.indexWhere(asksForPassword);
+      if (at >= 0) {
+        answers[at] = saved;
+        _savedUsed = true;
+      }
+    }
+    final open = [
+      for (var i = 0; i < fields.length; i++)
+        if (answers[i] == null) i,
+    ];
+    if (open.isNotEmpty) {
+      final given = await ask(
+        AuthPromptRequest(
+          name: request.name,
+          instruction: request.instruction,
+          prompts: [for (final i in open) fields[i]],
+        ),
+      );
+      if (given == null || given.length != open.length) return null;
+      for (var k = 0; k < open.length; k++) {
+        answers[open[k]] = given[k];
+      }
+    }
+    return [for (final a in answers) a!];
+  }
+}
+
+/// The user gave up on a server's questions.
+@visibleForTesting
+class SignInCancelled implements Exception {
+  @override
+  String toString() => 'Sign-in cancelled.';
 }

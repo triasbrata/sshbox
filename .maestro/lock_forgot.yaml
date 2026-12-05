@@ -1,0 +1,42 @@
+# App lock (#433), Forgot PIN: no way round the lock, so the lock screen offers
+# to delete every saved secret and turn the lock off. Afterwards the app opens
+# with no lock, the host is still there, and its password is gone: connecting
+# says so instead of signing in. Starts from the locked app
+# (lock_enable_keep.yaml) with a saved host (HOST_LABEL).
+appId: cloud.brata.terminal
+env:
+  HOST_LABEL: "WSL via"
+---
+- extendedWaitUntil:
+    visible: "Locked"
+    timeout: 20000
+- tapOn: "(?i)forgot pin"
+- extendedWaitUntil:
+    visible: "(?is).*delete secrets and turn off.*"
+    timeout: 10000
+- takeScreenshot: lock_forgot
+- tapOn: "(?is).*delete secrets and turn off.*"
+
+# Unlocked, and no lock screen for good.
+- extendedWaitUntil:
+    visible: "(?is).*terminal buddy in your pocket.*"
+    timeout: 20000
+- assertNotVisible: "Locked"
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "(?is).*terminal buddy in your pocket.*"
+    timeout: 20000
+- assertNotVisible: "Locked"
+
+# The host stays, its password does not.
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 15000
+- tapOn: '(?s).*${HOST_LABEL}.*\n.*'
+- extendedWaitUntil:
+    visible: "(?is).*no password saved for this host.*"
+    timeout: 20000
+- takeScreenshot: lock_forgot_no_password
+- assertNotVisible: "Upload a file to /tmp"

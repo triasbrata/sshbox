@@ -9,6 +9,7 @@ import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/files/folder_archive.dart';
 import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/session/auth_prompt.dart';
 import 'package:sshbox/src/session/isolate_transport.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 
@@ -254,6 +255,53 @@ void main() {
     );
     await session.dispose();
   });
+
+  test('keyboard-interactive questions cross to the UI isolate and back, a '
+      'round at a time', () async {
+    final asked = <AuthPromptRequest>[];
+    IsolateTransport.onPrompt = (request) async {
+      asked.add(request);
+      return [for (final p in request.prompts) p.echo ? '123456' : 'pw'];
+    };
+    addTearDown(() => IsolateTransport.onPrompt = null);
+    final banners = <String>[];
+    final session = await IsolateTransport(
+      knownHosts: _NoKnownHosts(),
+      entryPoint: fakeSessionIsolate,
+      onAuthBanner: banners.add,
+    ).connect(
+      host: _host.copyWith(id: 'otp'),
+      secrets: _Secrets(const {}),
+      columns: 80,
+      rows: 24,
+    );
+    addTearDown(session.dispose);
+    await _settle();
+    expect(banners, ['answers=[pw] [123456]']);
+    expect(asked, hasLength(2));
+    expect(asked.first.name, 'Login');
+    expect(asked.first.prompts.single.echo, isFalse);
+    expect(asked.last.prompts.single.text, 'Code: ');
+    expect(asked.last.prompts.single.echo, isTrue);
+  });
+
+  test('with nobody to ask, the questions end as a give-up', () async {
+    IsolateTransport.onPrompt = null;
+    final banners = <String>[];
+    final session = await IsolateTransport(
+      knownHosts: _NoKnownHosts(),
+      entryPoint: fakeSessionIsolate,
+      onAuthBanner: banners.add,
+    ).connect(
+      host: _host.copyWith(id: 'otp'),
+      secrets: _Secrets(const {}),
+      columns: 80,
+      rows: 24,
+    );
+    addTearDown(session.dispose);
+    await _settle();
+    expect(banners, ['answers=null null']);
+  });
 }
 
 Future<TerminalSession> _connect() => IsolateTransport(
@@ -330,14 +378,16 @@ void fakeSessionIsolate(SendPort toProxy) => runSessionIsolate(
         required onAuthBanner,
         required onNotice,
         required loadHosts,
+        required onPrompt,
       }) =>
-          _FakeTransport(onAuthBanner),
+          _FakeTransport(onAuthBanner, onPrompt),
     );
 
 class _FakeTransport implements SessionTransport {
-  _FakeTransport(this._banner);
+  _FakeTransport(this._banner, this._prompt);
 
   final void Function(String banner)? _banner;
+  final AuthPromptHandler? _prompt;
 
   @override
   Future<TerminalSession> connect({
@@ -350,6 +400,24 @@ class _FakeTransport implements SessionTransport {
     Future<Map<String, String>> Function(ForwardCapable host)? beforeShell,
   }) async {
     final session = _FakeSession();
+    if (host.id == 'otp') {
+      // Two rounds, as a password and then a one-time code are asked: what
+      // the user answered comes back through the banner, to be read here.
+      final first = await _prompt!(const AuthPromptRequest(
+        name: 'Login',
+        instruction: 'two steps',
+        prompts: [AuthPromptField('Password: ', echo: false)],
+      ));
+      final second = first == null
+          ? null
+          : await _prompt(const AuthPromptRequest(
+              name: '',
+              instruction: '',
+              prompts: [AuthPromptField('Code: ', echo: true)],
+            ));
+      _banner?.call('answers=$first $second');
+      return session..start(environment, null);
+    }
     _banner?.call('visit https://example.test/auth');
     final secret = await secrets.read('sshbox.password.probe');
     final extra = await beforeShell?.call(session) ?? const {};

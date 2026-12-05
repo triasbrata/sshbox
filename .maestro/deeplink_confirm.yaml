@@ -1,0 +1,46 @@
+# #432: a link from outside Jeansh (`sshbox://host/<id>`, fired by any page or
+# app) asks before it connects: "Connect to <host>?", and nothing opens until
+# Connect. Cancel leaves no tab and no connect sheet; the same link, then
+# Connect, opens the terminal.
+#
+#   maestro test -e HOST_ID=<id of a saved host> .maestro/deeplink_confirm.yaml
+appId: cloud.brata.terminal
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "(?is).*terminal buddy in your pocket.*"
+    timeout: 20000
+
+- openLink: "sshbox://host/${HOST_ID}"
+- extendedWaitUntil:
+    visible: "(?is).*connect to .*"
+    timeout: 15000
+- takeScreenshot: link_asks
+# Asked, and nothing connected meanwhile: no key bar, no connect sheet.
+- waitForAnimationToEnd
+- assertNotVisible: "Upload a file to /tmp"
+- assertNotVisible: "(?is).*connecting.*"
+
+# Cancel: no tab, no sheet.
+- tapOn: "(?i)cancel"
+- waitForAnimationToEnd
+- assertNotVisible: "(?is).*connect to .*"
+- assertNotVisible: "Upload a file to /tmp"
+- assertNotVisible: "(?is).*connecting.*"
+- assertVisible: "(?is).*terminal buddy in your pocket.*"
+
+# The same link, and Connect: the terminal opens.
+- openLink: "sshbox://host/${HOST_ID}"
+- extendedWaitUntil:
+    visible: "(?is).*connect to .*"
+    timeout: 15000
+- tapOn: "Connect"
+- tapOn:
+    text: "Trust"
+    optional: true
+- extendedWaitUntil:
+    visible: "Upload a file to /tmp"
+    timeout: 30000
+- takeScreenshot: link_connected

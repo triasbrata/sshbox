@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'src/app.dart';
+import 'src/security/app_lock.dart';
 import 'src/session/port_forwards.dart';
 import 'src/session/session_log.dart';
 import 'src/telemetry/crash_reporting.dart';
@@ -40,9 +41,12 @@ Future<void> main() async {
   await localTmux.load();
   await showDotfiles.load();
   await copyOnSelect.load();
+  await clipboardWrite.load();
   await askBeforeClosing.load();
   await localOpenCommand.load();
   await linkModifier.load();
+  // Before the first frame, so a lock that is on starts locked.
+  await appLock.load();
   // Likewise, so the first tab is never drawn under the Mac's window buttons.
   await watchTitleBar();
   // Before any session can connect, so its entry joins the saved log rather

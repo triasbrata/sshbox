@@ -5,6 +5,9 @@
     <!-- Android 13+ refuses to post any notification without this. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 
+    <!-- App lock: unlock with a fingerprint or face. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
+
     <!-- Keeps the process alive while a shell is open. Without it Android
          freezes a backgrounded app and the SSH connection dies with it —
          opening the file picker was enough to drop a live session.

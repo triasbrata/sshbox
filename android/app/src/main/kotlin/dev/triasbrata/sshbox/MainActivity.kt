@@ -17,7 +17,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -33,7 +33,7 @@ import java.util.Locale
 // cannot open — so it is copied into our own cache first, and only the path
 // crosses the channel. A link or a snippet arrives as text and crosses as it
 // is, for Dart to paste at the prompt.
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     private var channel: MethodChannel? = null
 
     // A cold start: the app was dead, so the share, forwarded by ShareActivity,
@@ -204,6 +204,16 @@ class MainActivity : FlutterActivity() {
                 } else if (call.method == "richChords") {
                     richChords.wanted = call.arguments as Boolean
                     trace("rich wanted=${richChords.wanted}")
+                    result.success(null)
+                } else if (call.method == "secureWindow") {
+                    // App lock's screen protection: FLAG_SECURE blanks the
+                    // window in Recents and keeps it out of screenshots and
+                    // screen recordings.
+                    val on = call.arguments as Boolean
+                    runOnUiThread {
+                        if (on) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                    }
                     result.success(null)
                 } else if (call.method == "notificationIcon") {
                     // By id, never by name: JEANSH-8, see NotificationIcon.

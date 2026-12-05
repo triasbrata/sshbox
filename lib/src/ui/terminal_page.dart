@@ -1119,6 +1119,8 @@ class _TerminalPageState extends State<TerminalPage> {
     padding: padding,
     where: where,
     hostSize: hostSize,
+    hostId: _session.host.id,
+    hostName: _session.host.displayName,
   );
 }
 
@@ -1311,7 +1313,13 @@ class _PaneView extends StatefulWidget {
     this.padding,
     required this.where,
     this.hostSize,
+    required this.hostId,
+    required this.hostName,
   });
+
+  /// The host this pane runs on, for what a program on it asks to do.
+  final String hostId;
+  final String hostName;
 
   final Terminal terminal;
   final TerminalStyle textStyle;
@@ -1536,10 +1544,73 @@ class _PaneViewState extends State<_PaneView> {
     if (!mounted || !_focusNode.hasFocus || text.isEmpty) return;
     // iTerm2's CopyToClipboard takes whatever is printed until its EndCopy,
     // which [ClipboardTerminal] never sees.
-    if (utf8.encode(text).length > maxClipboardBytes) return;
+    final bytes = utf8.encode(text).length;
+    if (bytes > maxClipboardBytes) return;
+    switch (clipboardWrite.forHost(widget.hostId)) {
+      case ClipboardWrite.never:
+        appLog.add('program clipboard write refused by setting');
+      case ClipboardWrite.always:
+        _putProgramCopy(text);
+      case ClipboardWrite.ask:
+        // One question at a time: a program that copies in a loop would
+        // otherwise stack a dialog for every line.
+        if (_askingCopy) return;
+        unawaited(
+          _askProgramCopy(widget.hostId, widget.hostName, text, bytes),
+        );
+    }
+  }
+
+  bool _askingCopy = false;
+
+  void _putProgramCopy(String text) {
     unawaited(Clipboard.setData(ClipboardData(text: text)));
     showToast(context, 'Copied from the terminal', type: TuiToastType.success);
   }
+
+  /// Names the host and the size, and never the text.
+  Future<void> _askProgramCopy(
+    String hostId,
+    String hostName,
+    String text,
+    int bytes,
+  ) async {
+    _askingCopy = true;
+    final answer = await showDialog<_CopyAnswer>(
+      context: context,
+      builder: (ctx) => TuiDialog(
+        title: 'Copy to the clipboard?',
+        message:
+            'A program on $hostName wants to put ${_sizeOf(bytes)} on this '
+            'device\'s clipboard.',
+        actions: [
+          TuiButton(
+            label: 'Deny',
+            variant: TuiButtonVariant.ghost,
+            onPressed: () => Navigator.pop(ctx, _CopyAnswer.deny),
+          ),
+          TuiButton(
+            label: 'Always for this host',
+            variant: TuiButtonVariant.ghost,
+            onPressed: () => Navigator.pop(ctx, _CopyAnswer.always),
+          ),
+          TuiButton(
+            label: 'Allow',
+            variant: TuiButtonVariant.primary,
+            onPressed: () => Navigator.pop(ctx, _CopyAnswer.allow),
+          ),
+        ],
+      ),
+    );
+    _askingCopy = false;
+    if (answer == _CopyAnswer.always) await clipboardWrite.trust(hostId);
+    if (!mounted || answer == null || answer == _CopyAnswer.deny) return;
+    _putProgramCopy(text);
+  }
+
+  static String _sizeOf(int bytes) => bytes < 1024
+      ? '$bytes bytes'
+      : '${(bytes / 1024).toStringAsFixed(bytes < 10240 ? 1 : 0)} KB';
 
   /// The selection as the mouse button went down, to tell one the mouse has
   /// just made from one that was there already: see [_mouseUp].
@@ -2402,3 +2473,5 @@ class ConnectionError extends StatelessWidget {
     );
   }
 }
+
+enum _CopyAnswer { deny, allow, always }
