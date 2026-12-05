@@ -1,0 +1,98 @@
+# Edit session: a key made in the app, put on the host and tried (#434).
+#
+# From a connected shell tab's long-press menu, Edit session… opens the host's
+# editor with a way to set up a key: Generate makes an Ed25519 key, Install on
+# this host adds it to ~/.ssh/authorized_keys over the password's own
+# connection, and Test signs in with the key alone. Installing the same key a
+# second time changes nothing. What is on the host (modes, how many lines the
+# key made) is the runner's to read (tools/e2e_android.sh ssh_keygen); the
+# flow asserts what is on screen.
+appId: cloud.brata.terminal
+env:
+  HOST_LABEL: "WSL via"
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 15000
+- tapOn: '(?s).*${HOST_LABEL}.*\n.*'
+- tapOn:
+    text: "Trust"
+    optional: true
+- extendedWaitUntil:
+    visible: "Upload a file to /tmp"
+    timeout: 30000
+
+# The shell's tab carries the host's name; its menu has Edit session….
+- longPressOn: "(?s)${HOST_LABEL}.*"
+- tapOn: "Edit session…"
+- extendedWaitUntil:
+    visible: "Sign-in"
+    timeout: 10000
+
+# A connected tab offers the key; nothing is made yet.
+- assertNotVisible: "Install on this host"
+- scrollUntilVisible:
+    element:
+      text: "Set up a key instead"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Set up a key instead"
+- extendedWaitUntil:
+    visible: "Generate"
+    timeout: 10000
+- tapOn: "Generate"
+- extendedWaitUntil:
+    visible: "(?s)ssh-ed25519 .*"
+    timeout: 60000
+- assertVisible: "(?s)SHA256:.*"
+
+- scrollUntilVisible:
+    element:
+      text: "Install on this host"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Install on this host"
+- extendedWaitUntil:
+    visible: "(?s)Key added.*"
+    timeout: 30000
+
+# The offer to prove it: Test signs in with the key alone.
+- extendedWaitUntil:
+    visible: "Test"
+    timeout: 30000
+- tapOn: "Test"
+- extendedWaitUntil:
+    visible: "(?s)Signed in with the key.*"
+    timeout: 60000
+
+# Installing the same key again adds nothing, and says so.
+- scrollUntilVisible:
+    element:
+      text: "Install on this host"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Install on this host"
+- extendedWaitUntil:
+    visible: "(?s)This host already trusts that key.*"
+    timeout: 30000
+- tapOn:
+    text: "Cancel"
+    optional: true
+
+# Close the editor and the session, leaving the host list as the others expect.
+- scrollUntilVisible:
+    element:
+      text: "Save"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: "Upload a file to /tmp"
+    timeout: 10000
+- tapOn: "(?s)Close .*"
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 10000
