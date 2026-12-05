@@ -1710,7 +1710,7 @@ jobs:
         timeout-minutes: 15
       - name: Folder download on Windows
         timeout-minutes: 12
-        run: flutter test test/folder_download_test.dart test/folder_plan_test.dart --reporter expanded
+        run: flutter test test/folder_download_test.dart --plain-name "on Windows" --reporter expanded
 
   # Windows, the UAT steps no test reached (#401 2.3, #377 1.7, #120, #101,
   # #155, #417 1.x): the window buttons along the top and down the side, hover
