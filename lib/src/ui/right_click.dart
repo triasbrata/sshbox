@@ -168,6 +168,9 @@ class TabActions {
     this.closePane,
     this.move = const {},
     this.editSession,
+    this.addToTag,
+    this.removeFromTag,
+    this.renameTab,
     required this.close,
     this.restart,
     this.duplicate,
@@ -198,6 +201,11 @@ class TabActions {
   /// absent or null.
   final Map<PaneDirection, VoidCallback?> move;
   final VoidCallback? editSession;
+
+  /// Tab tags: put the tab in one, take it out, and give it a title.
+  final VoidCallback? addToTag;
+  final VoidCallback? removeFromTag;
+  final VoidCallback? renameTab;
   final VoidCallback close;
   final VoidCallback? restart;
   final VoidCallback? duplicate;
