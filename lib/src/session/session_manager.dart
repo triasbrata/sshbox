@@ -21,6 +21,7 @@ import '../notifications/direct_notify.dart';
 import '../notifications/notify_key.dart';
 import '../git/git_diff.dart';
 import '../git/git_repo.dart';
+import 'authorize_key.dart' as authorize;
 import 'clipboard_terminal.dart';
 import 'isolate_transport.dart';
 import 'local_transport.dart';
@@ -570,6 +571,60 @@ class LiveSession extends ChangeNotifier {
   /// chat is: it is this host's repositories, and the picker inside it is how
   /// you move between them.
   bool get gitOpen => _gitOpen;
+
+  /// Puts [publicLine] on this host's `~/.ssh/authorized_keys`, over the
+  /// connection that is already up, as Termius's key install does.
+  Future<authorize.AuthorizeResult> authorizeKey(String publicLine) async {
+    final session = _session;
+    if (session == null || !isConnected) {
+      throw const authorize.AuthorizeKeyException(
+        'Not connected\nReconnect this tab, then try again.',
+      );
+    }
+    return await authorize.authorizeKey(session, publicLine);
+  }
+
+  /// Signs in to [draft] with only the key [pem], on a connection of its own
+  /// that is closed again at once, to prove a key just installed works.
+  /// Null when it signed in, otherwise why not. The key is held in memory for
+  /// the test and written nowhere; a host key not already trusted is refused,
+  /// as this session's own check already pinned it.
+  Future<String?> testKeySignIn(
+    HostProfile draft,
+    String pem,
+    String passphrase,
+  ) async {
+    final secrets = InMemorySecretStore();
+    await secrets.write(SecretKeys.privateKey(draft.id), pem);
+    await secrets.write(SecretKeys.passphrase(draft.id), passphrase);
+    final transport =
+        _transport?.call(null, (_) {}) ?? IsolateTransport(onAuthBanner: (_) {});
+    TerminalSession? opened;
+    try {
+      opened = await transport
+          .connect(
+            host: draft.copyWith(authMethod: SshAuthMethod.privateKey),
+            secrets: secrets,
+            columns: 80,
+            rows: 24,
+            shell: false,
+          )
+          .timeout(const Duration(seconds: 25));
+      return null;
+    } on TimeoutException {
+      return 'The host did not answer in time.';
+    } on SshSessionException catch (error) {
+      return error.message;
+    } on Object {
+      return 'The host refused it.';
+    } finally {
+      try {
+        await opened?.dispose();
+      } on Object {
+        // Closing a test connection is not the user's business.
+      }
+    }
+  }
 
   /// Whether git can be run beside the shell at all. A transport that carries
   /// only a terminal cannot, and the key bar's button is dead there.
