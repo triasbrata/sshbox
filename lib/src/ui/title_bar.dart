@@ -455,7 +455,7 @@ class _WindowButtonState extends State<_WindowButton> {
           // These sit above the navigator, whose barrier would have closed an
           // open menu on this press: close it here.
           onTap: () {
-            closeOpenMenus();
+            // mutation: closeOpenMenus();
             widget.onTap();
           },
           child: hover == null
