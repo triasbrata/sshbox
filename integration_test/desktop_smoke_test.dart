@@ -6928,8 +6928,9 @@ touch '${done.path}'
       var gone = false;
       for (var i = 0; i < 40 && !gone; i++) {
         gone = !(await _tmuxNames()).contains(second);
-        if (!gone)
+        if (!gone) {
           await Future<void>.delayed(const Duration(milliseconds: 250));
+        }
       }
       report(failures, '2', gone, 'the session ended with the tab');
       report(
@@ -7224,8 +7225,9 @@ touch '${done.path}'
       var ended = false;
       for (var i = 0; i < 40 && !ended; i++) {
         ended = !(await _tmuxNames()).contains('pre-b');
-        if (!ended)
+        if (!ended) {
           await Future<void>.delayed(const Duration(milliseconds: 250));
+        }
       }
       names = await _tmuxNames();
       report(failures, '6b', ended, 'End session ended pre-b');
