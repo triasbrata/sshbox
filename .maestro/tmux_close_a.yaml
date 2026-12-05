@@ -68,7 +68,7 @@ env:
     visible: "(?s).*has 2 tmux sessions running.*"
     timeout: 30000
 - takeScreenshot: tmux-close-reminder
-- tapOn: "(?i)show them"
+- tapOn: "(?is).*show them.*"
 - extendedWaitUntil:
     visible: "Resume a tmux session"
     timeout: 30000

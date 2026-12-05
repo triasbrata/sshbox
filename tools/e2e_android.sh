@@ -3425,7 +3425,7 @@ tmux_close() {
   flow tmux_close_a || status=1
   sleep 3
   tmux_close_pref closeKeepsTmux boolean true "after Keep it running was picked" || status=1
-  tmux_close_pref tmuxSessionLimit int 1 "after the limit was made 1" || status=1
+  tmux_close_pref tmuxSessionLimit long 1 "after the limit was made 1" || status=1
   sessions=$(sshbox_sessions)
   if [ "$sessions" = 1 ]; then echo "✅ tmux close: ✕ left this tab's sshbox- session running ($sessions)"
   else echo "::error::tmux close: $sessions sshbox- sessions on the host after ✕ with Keep it running, wanted 1"; status=1; fi
@@ -3439,7 +3439,7 @@ tmux_close() {
   flow tmux_close_b || status=1
   sleep 3
   tmux_close_pref closeKeepsTmux boolean false "after End the session was picked" || status=1
-  tmux_close_pref tmuxSessionLimit int 5 "after the limit was put back" || status=1
+  tmux_close_pref tmuxSessionLimit long 5 "after the limit was put back" || status=1
   sessions=$(sshbox_sessions)
   if [ "$sessions" = 0 ]; then echo "✅ tmux close: ✕ with End the session ended it (no sshbox- session left)"
   else echo "::error::tmux close: $sessions sshbox- sessions left after ✕ with End the session, wanted 0"; status=1; fi
