@@ -474,8 +474,12 @@ env:
           visible: "Filter by name"
           timeout: 30000
       - tapOn: "(?s)\\W*jeansh-e2e-site.*"
-      - extendedWaitUntil:
-          visible: "(?s)\\W*swap\\.html"
+      # The folder holds enough files that this one is below the fold.
+      - scrollUntilVisible:
+          element:
+            text: "(?s)\\W*swap\\.html"
+          direction: DOWN
+          centerElement: true
           timeout: 20000
       - longPressOn: "(?s)\\W*swap\\.html"
       - waitForAnimationToEnd:
