@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 
 import 'termul_theme.dart';
 import 'tui_text.dart';
+import 'tui_tooltip.dart';
 
 /// Side-by-side vs stacked pane layout.
 enum TuiSplitAxis { horizontal, vertical }
@@ -361,9 +362,13 @@ class _Grip extends StatelessWidget {
   }
 }
 
-/// Strip chip for a tab group: outline around layout toggle + member chips.
+/// Strip chip for a split: ONE entry holding every pane's part side by side
+/// (icon and short title, a hairline between), as a browser's split view is
+/// one tab. Outline round the lot; a small lead glyph carries the layout and
+/// its menu, and a × at the end closes the whole split.
 ///
-/// Sharp Termul outline (no pill radius). Pass each tab's chip as [children].
+/// Pass each pane's part as [children]. On a [Axis.vertical] list the parts
+/// share the row's width; on a strip they keep their own.
 class TuiTabGroupChip extends StatelessWidget {
   const TuiTabGroupChip({
     super.key,
@@ -373,25 +378,43 @@ class TuiTabGroupChip extends StatelessWidget {
     this.onActivate,
     this.onFlip,
     this.onUngroup,
+    this.onClose,
+    this.compact = false,
     this.axis = Axis.horizontal,
   });
 
   final List<Widget> children;
 
-  /// Vertical lists the chips below the button, for a strip down the side.
+  /// Vertical is a list down the side: still one row, the parts sharing it.
   final Axis axis;
   final bool stacked;
   final bool active;
+
+  /// Only the parts, no lead glyph or ×: a side list narrowed to icons.
+  final bool compact;
   final VoidCallback? onActivate;
   final VoidCallback? onFlip;
   final VoidCallback? onUngroup;
 
+  /// Closes the whole split.
+  final VoidCallback? onClose;
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
+    final vertical = axis == Axis.vertical;
+    final parts = <Widget>[];
+    for (final (i, child) in children.indexed) {
+      if (i > 0) {
+        parts.add(
+          Container(width: 1, height: 18, color: p.border),
+        );
+      }
+      parts.add(vertical ? Expanded(child: child) : child);
+    }
 
     return Container(
-      margin: axis == Axis.vertical
+      margin: vertical
           ? const EdgeInsets.symmetric(vertical: 2, horizontal: 2)
           : const EdgeInsets.symmetric(horizontal: 2),
       decoration: BoxDecoration(
@@ -399,20 +422,40 @@ class TuiTabGroupChip extends StatelessWidget {
           color: active ? p.accent.withValues(alpha: 0.75) : p.border,
         ),
       ),
-      child: Flex(
-        direction: axis,
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: axis == Axis.vertical
-            ? CrossAxisAlignment.stretch
-            : CrossAxisAlignment.center,
+      child: Row(
+        mainAxisSize: vertical ? MainAxisSize.max : MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          _GroupLead(
-            stacked: stacked,
-            onActivate: onActivate,
-            onFlip: onFlip,
-            onUngroup: onUngroup,
-          ),
-          ...children,
+          if (!compact)
+            _GroupLead(
+              stacked: stacked,
+              onActivate: onActivate,
+              onFlip: onFlip,
+              onUngroup: onUngroup,
+            ),
+          ...parts,
+          if (!compact && onClose != null)
+            TuiTooltip(
+              message: 'Close split',
+              child: InkWell(
+                key: const ValueKey('split close'),
+                onTap: onClose,
+                child: SizedBox(
+                  width: 26,
+                  height: 28,
+                  child: Center(
+                    child: Text(
+                      '×',
+                      style: TextStyle(
+                        fontFamily: TermulFonts.mono,
+                        fontSize: 14,
+                        color: p.dim,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -488,7 +531,7 @@ class _GroupLeadState extends State<_GroupLead> {
             ? null
             : () => _menu.currentState?.showButtonMenu(),
         child: SizedBox(
-          width: 32,
+          width: 26,
           height: 28,
           child: Center(
             child: Text(
