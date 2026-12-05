@@ -216,6 +216,37 @@ void main() {
     expect(find.bySemanticsLabel('Maximize'), findsOneWidget);
   }, variant: drawnButtons);
 
+  testWidgets('the ⋯ menu closes when the window is maximized or restored by '
+      'its native buttons, which Flutter never sees pressed', (tester) async {
+    _answerAsAMac(tester);
+    await watchTitleBar();
+    await _pumpApp(tester);
+
+    for (final state in <Object>[
+      true,
+      false,
+      {'view': 0, 'value': true},
+    ]) {
+      await tester.tap(find.bySemanticsLabel('Help'));
+      await tester.pumpAndSettle();
+      expect(find.text('Zoom in'), findsOneWidget);
+      await _tellWindow(tester, 'maximized', state);
+      await tester.pumpAndSettle();
+      expect(find.text('Zoom in'), findsNothing);
+    }
+    await _tellWindow(tester, 'maximized', false);
+
+    // Nothing in those events opens one.
+    expect(find.text('Zoom in'), findsNothing);
+
+    // And a full-screen change on a Mac's strip, the same message.
+    await tester.tap(find.bySemanticsLabel('Help'));
+    await tester.pumpAndSettle();
+    await _tellWindow(tester, 'titleBar', {'inset': 0.0, 'height': 0.0});
+    await tester.pumpAndSettle();
+    expect(find.text('Zoom in'), findsNothing);
+  }, variant: drawnButtons);
+
   test('a window after the first says which it is, and the first is asked as '
       'it always was', () {
     expect(windowArguments(null, 0), isNull);

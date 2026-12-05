@@ -72,6 +72,13 @@ Future<void> watchTitleBar() async {
   if (!drawsInTitleBar) return;
   _lastPress = null;
   _window.setMethodCallHandler((call) async {
+    // The window's own state changing — maximized or restored from its
+    // native buttons or a snap, full screen coming or going — closes a menu
+    // left open: those presses never reach Flutter, so no barrier or button
+    // closes it.
+    if (call.method == 'titleBar' || call.method == 'maximized') {
+      closeOpenMenus();
+    }
     switch (call.method) {
       case 'titleBar':
         titleBar.value = _read(call.arguments);
@@ -452,7 +459,12 @@ class _WindowButtonState extends State<_WindowButton> {
         onExit: (_) => setState(() => _hover = false),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
+          // These sit above the navigator, whose barrier would have closed an
+          // open menu on this press: close it here.
+          onTap: () {
+            closeOpenMenus();
+            widget.onTap();
+          },
           child: hover == null
               ? look(_hover)
               : ValueListenableBuilder(
