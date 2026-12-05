@@ -452,7 +452,12 @@ class _WindowButtonState extends State<_WindowButton> {
         onExit: (_) => setState(() => _hover = false),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
+          // These sit above the navigator, whose barrier would have closed an
+          // open menu on this press: close it here.
+          onTap: () {
+            closeOpenMenus();
+            widget.onTap();
+          },
           child: hover == null
               ? look(_hover)
               : ValueListenableBuilder(
