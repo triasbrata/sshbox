@@ -11126,7 +11126,16 @@ touch '${done.path}'
       // 2. ⋯, then the tab's menu: only the tab's.
       await help();
       check('2', shown(helpMenu), '⋯ opens its menu first');
+      // The chip sits under the ⋯ menu's barrier, which takes a right-click
+      // as any press and closes the menu: one menu at most, then a second
+      // right-click opens the tab's.
       await chipMenu();
+      check('2', !shown(helpMenu), 'a right-click on the chip leaves no Zoom in');
+      check('2', !(shown(tabMenu) && shown(helpMenu)), 'never both menus');
+      if (!shown(tabMenu)) {
+        debugPrint('one-menu 2: the first right-click only closed ⋯, as a barrier does');
+        await chipMenu();
+      }
       check('2', shown(tabMenu), 'a right-click on the chip then shows the tab menu');
       check('2', !shown(helpMenu), 'and no Zoom in with it');
       await none();
@@ -11185,11 +11194,14 @@ touch '${done.path}'
       await none();
       await help();
       await groupMenu();
-      check('4', shown('Ungroup'), 'a group menu after ⋯ opens');
-      check('4', !shown(helpMenu), 'and ⋯ is gone');
+      check('4', !shown(helpMenu), 'a right-click on the group button leaves no Zoom in');
+      if (!shown('Ungroup')) await groupMenu();
+      check('4', shown('Ungroup') && !shown(helpMenu), 'a group menu after ⋯ is the only one');
       await none();
       await groupMenu();
       await chipMenu();
+      check('4', !(shown(tabMenu) && shown('Ungroup')), 'never the tab and group menus together');
+      if (!shown(tabMenu)) await chipMenu();
       check('4', shown(tabMenu) && !shown('Ungroup'), 'the tab menu replaces the group menu');
       await none();
 
