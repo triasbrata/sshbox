@@ -1575,7 +1575,7 @@ class _TabStripState extends State<TabStrip> {
   /// What a tab is called on the strip: the title the user gave it, else its
   /// own name.
   String _nameFor(TabRef tab) =>
-      widget.tagging?.titles[_idOf(tab)] ?? _nameOf(tab);
+      _nameOf(tab);
 
   /// The tab whose chip was tapped a moment ago, so a second tap on it is a
   /// double-click, which on a desktop asks for Rename tab…. Tracked here and
