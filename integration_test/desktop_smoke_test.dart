@@ -11196,7 +11196,7 @@ touch '${done.path}'
       await chipMenu();
       await _pick(tester, 'Group with…');
       await tester.pump(const Duration(milliseconds: 600));
-      await tester.tap(find.text('Local shell').last);
+      await tester.tap(_kind('SimpleDialogOption', 'TuiSheetOption').last);
       await _until(
         tester,
         () => find.byTooltip('Tab group').evaluate().isNotEmpty,
