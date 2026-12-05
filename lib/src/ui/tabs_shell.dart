@@ -2213,7 +2213,7 @@ class _TabStripState extends State<TabStrip> {
                         alignment: right
                             ? Alignment.centerRight
                             : Alignment.centerLeft,
-                        child: _BugButton(reverse: right),
+                        child: SizedBox.shrink(),
                       ),
                     ),
                   ),
