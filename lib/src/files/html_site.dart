@@ -145,14 +145,17 @@ class HtmlSite {
       ..set('Cross-Origin-Resource-Policy', 'same-origin')
       // Remote styles, scripts, pictures and fonts load as in any browser,
       // but no document from here — a page, an svg, anything a frame or a
-      // navigation opens — can reach the plain-http services of this device
-      // by fetch, XHR or WebSocket, nor post a form to one: connect-src keeps
-      // 'self' and https. Nothing else is restricted. On every response, as
-      // which of them is a document is the view's call, not the type's.
+      // navigation opens — can fetch, XHR or open a WebSocket to anything but
+      // this site, nor post a form anywhere else: connect-src and form-action
+      // keep 'self' (and data: and blob:, which are made in the page). So a
+      // script in a page, or one it pulls from a CDN, cannot read the folder
+      // it is served from and send it to another server, nor reach the
+      // plain-http services of this device. Nothing else is restricted. On
+      // every response, as which of them is a document is the view's call,
+      // not the type's.
       ..set(
         'Content-Security-Policy',
-        "connect-src 'self' https: wss: data: blob:; "
-            "form-action 'self' https:",
+        "connect-src 'self' data: blob:; form-action 'self'",
       );
     Future<void> refuse(int status, String text, [String? why]) async {
       if (why != null) _problem(request.uri.path, why);

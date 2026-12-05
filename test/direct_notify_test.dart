@@ -177,11 +177,12 @@ void main() {
     expect(answer, isEmpty);
   });
 
-  test("the shell's URL and secret, a fresh secret each connection", () {
+  test("the shell's URL, and the secret in a file's line, never the shell's "
+      'environment, a fresh secret each connection', () {
     expect(direct.environment(34567), {
       'LC_SSHBOX_NOTIFY_URL': 'http://127.0.0.1:34567/v1/send',
-      'LC_SSHBOX_NOTIFY_SECRET': direct.secret,
     });
+    expect(direct.credentialLine(34567), '34567 ${direct.secret}');
     // 32 bytes, base64url with no padding.
     expect(direct.secret, matches(RegExp(r'^[A-Za-z0-9_-]{43}$')));
     expect(DirectNotify((_, _) async {}).secret, isNot(direct.secret));

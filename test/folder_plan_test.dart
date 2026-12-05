@@ -210,6 +210,14 @@ void main() {
       expect(p.skipped, hasLength(12));
     });
 
+    test('on Windows, the console devices and a device with an extension are '
+        'skipped too', () {
+      final p = plan(['CONIN\$', 'conout\$.log', 'com1.txt', 'COM¹', 'conic']);
+      fitLocalNames(p, foldCase: true, windows: true);
+      expect(p.files.map((f) => f.rel), ['conic']);
+      expect(p.skipped, hasLength(4));
+    });
+
     test('where names keep their case, nothing changes', () {
       final p = plan(['README', 'readme', 'notes:v2'], ['e|']);
       fitLocalNames(p, foldCase: false, windows: false);

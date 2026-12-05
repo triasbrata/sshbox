@@ -37,7 +37,14 @@ env:
     when:
       true: ${STEP == 'notify'}
     commands:
+      # The URL is in the shell's environment, the secret is not: it is a
+      # private file on the host, a line a port: one line for this connection's
+      # port, older connections' lines beside it.
       - inputText: "env | grep -c -e ^LC_SSHBOX_NOTIFY_SECRET= -e ^LC_SSHBOX_NOTIFY_URL= >~/jn.has"
+      - pressKey: Enter
+      - inputText: "env | grep -c ^LC_SSHBOX_NOTIFY_SECRET= >~/jn.envsecret"
+      - pressKey: Enter
+      - inputText: "stat -c %a ~/.config/jeansh/notify-secret >~/jn.mode 2>&1; grep -c \"^$(echo $LC_SSHBOX_NOTIFY_URL | sed 's|^http://127.0.0.1:\\([0-9]*\\).*|\\1|') \" ~/.config/jeansh/notify-secret >~/jn.lines"
       - pressKey: Enter
       # Positive: down the connection, the secret not among curl's arguments.
       - inputText: "jeansh notify E2E-direct from-the-e2e 2>~/jn1.err; echo $? >~/jn1.rc"
@@ -45,8 +52,9 @@ env:
       - tapOn:
           text: "never-shown-pause"
           optional: true
-      # Negative: a secret that is not base64url is not sent down it.
-      - inputText: "LC_SSHBOX_NOTIFY_SECRET=not.base64url jeansh notify E2E-bad x 2>~/jn2.err; echo $? >~/jn2.rc"
+      # Negative: a port with no line in the file, and a secret that is not
+      # base64url in the environment, is not sent down it.
+      - inputText: "LC_SSHBOX_NOTIFY_URL=http://127.0.0.1:1/x LC_SSHBOX_NOTIFY_SECRET=not.base64url jeansh notify E2E-bad x 2>~/jn2.err; echo $? >~/jn2.rc"
       - pressKey: Enter
       - tapOn:
           text: "never-shown-pause"

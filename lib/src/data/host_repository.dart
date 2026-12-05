@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../chat/outbox.dart';
 import '../models/host_profile.dart';
 import '../models/os_info.dart';
+import 'draft_store.dart';
 import 'secret_store.dart';
 
 /// Persists the non-secret half of a host profile. The matching secrets live
@@ -72,6 +73,7 @@ class HostRepository {
     hosts.removeWhere((host) => host.id == hostId);
     await _persist(hosts);
     await _secrets.purgeHost(hostId);
+    await DraftStore.purgeLegacy(hostId);
     // What was kept unsent for the host's chats goes with it.
     await OutboxStore.shared.deleteHost(hostId);
     return hosts;
