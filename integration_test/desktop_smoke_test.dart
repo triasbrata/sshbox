@@ -820,25 +820,41 @@ final _winSshSkip = !Platform.isWindows
     : null;
 
 /// A tab on the job's own sshd, connected and showing a prompt.
-Future<TerminalView> _winSshTab(WidgetTester tester) async {
+Future<TerminalView> _winSshTab(WidgetTester tester) => _sshTab(
+  tester,
+  id: 'e2e-ssh-win',
+  label: 'e2e sshd',
+);
+
+/// [_winSshTab] under any id and label, on any platform whose job has the sshd
+/// (SSH_USER and SSH_PASSWORD): the host saved with its password, its card
+/// tapped, the host key trusted.
+Future<TerminalView> _sshTab(
+  WidgetTester tester, {
+  required String id,
+  required String label,
+  bool password = true,
+}) async {
   final user = Platform.environment['SSH_USER']!;
-  final password = Platform.environment['SSH_PASSWORD']!;
+  final secret = Platform.environment['SSH_PASSWORD']!;
   final secrets = KeystoreSecretStore();
   final hosts = HostRepository(secrets);
-  const id = 'e2e-ssh-win';
-  await secrets
-      .write(SecretKeys.password(id), password)
-      .timeout(
-        const Duration(seconds: 30),
-        onTimeout: () => fail('the credential store never took the password'),
-      );
+  if (password) {
+    await secrets
+        .write(SecretKeys.password(id), secret)
+        .timeout(
+          const Duration(seconds: 30),
+          onTimeout: () =>
+              fail('the credential store never took the password'),
+        );
+  }
   await hosts.upsert(
-    HostProfile(id: id, label: 'e2e sshd', host: '127.0.0.1', username: user),
+    HostProfile(id: id, label: label, host: '127.0.0.1', username: user),
   );
   addTearDown(() => hosts.delete(id));
   await _launch(tester);
   await _closeTabs(tester);
-  await tester.tap(_homeCard('e2e sshd'));
+  await tester.tap(_homeCard(label));
   TerminalView? view() => find
       .byType(TerminalView)
       .evaluate()
@@ -3604,6 +3620,200 @@ touch '${done.path}'
         withOne,
         reason: 'a host saved with no password made an entry',
       );
+    },
+  );
+
+  // #434, Linux: Set up a key on a connected SSH tab, as a person does it.
+  // Right-click the tab, Edit session…, Set up a key instead, Generate: the
+  // panel shows the ssh-ed25519 line and its SHA256 fingerprint; Install on this
+  // host puts the line in the host's ~/.ssh/authorized_keys (the job's own sshd,
+  // StrictModes on, the directory and file made loose beforehand so sshd would
+  // refuse them as they are): ~/.ssh comes out 0700 and the file 0600, Test
+  // signs in with the key alone, Save keeps it, and with the password gone the
+  // host still connects. The negatives: installing again says the host already
+  // trusts the key and the file is as it was; two passphrases that differ make
+  // no key; the Home card's Edit has no Set up a key instead and its key panel
+  // no Install. Mutations: the dedupe off gives a second line; no chmod leaves
+  // sshd refusing the key at Test.
+  _test(
+    'a key made in Edit session is installed on the host, tested, saved and '
+    'signs in alone',
+    skip: !Platform.isLinux
+        ? 'the private sshd and its authorized_keys are the Linux job\'s'
+        : Platform.environment['CI'] != 'true' ||
+              (Platform.environment['SSH_USER'] ?? '').isEmpty ||
+              (Platform.environment['SSH_PASSWORD'] ?? '').isEmpty
+        ? 'needs the job\'s own sshd and its throwaway user'
+        : null,
+    (tester) async {
+      final user = Platform.environment['SSH_USER']!;
+      Future<String> asUser(String script) async {
+        final r = await Process.run('sudo', ['-H', '-u', user, 'sh', '-c', script]);
+        expect(r.exitCode, 0, reason: '$script: ${r.stderr}');
+        return '${r.stdout}'.trim();
+      }
+
+      // Loose, as a careless setup leaves them: sshd's StrictModes refuses a
+      // world-writable authorized_keys and directory.
+      await asUser(
+        r'rm -rf "$HOME/.ssh"; mkdir -m 777 "$HOME/.ssh"; '
+        r': > "$HOME/.ssh/authorized_keys"; chmod 666 "$HOME/.ssh/authorized_keys"',
+      );
+      addTearDown(() => asUser(r'rm -rf "$HOME/.ssh"'));
+      const id = 'e2e-keygen';
+      final secrets = KeystoreSecretStore();
+      final view = await _sshTab(tester, id: id, label: 'e2e keygen');
+      expect(view.terminal.buffer.lines.length, greaterThan(0));
+
+      Future<void> editSession() async {
+        // Edit session… is in the terminal pane's own menu, a right-click in it.
+        await tester.tapAt(
+          tester.getCenter(find.byType(TerminalView).first),
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        await _pick(tester, 'Edit session…');
+        await _until(
+          tester,
+          () => _label('Sign-in').evaluate().isNotEmpty,
+          "the session's editor",
+        );
+      }
+
+      Future<void> toast(String text) => _until(
+        tester,
+        () => find.textContaining(text).evaluate().isNotEmpty,
+        'a toast saying "$text"',
+        timeout: const Duration(seconds: 30),
+      );
+
+      await editSession();
+      // The connected tab offers the key; nothing is made yet.
+      expect(_label('Install on this host'), findsNothing);
+      await tester.ensureVisible(_label('Set up a key instead'));
+      await tester.tap(_label('Set up a key instead'));
+      await _until(
+        tester,
+        () => _label('Generate').evaluate().isNotEmpty,
+        'the key generator',
+      );
+
+      // Negative: two passphrases that differ make no key.
+      final fields = find.byWidgetPredicate((w) => w is EditableText && w.obscureText);
+      await _until(tester, () => fields.evaluate().length >= 2, 'the passphrase fields');
+      await tester.enterText(fields.at(0), 'one');
+      await tester.enterText(fields.at(1), 'two');
+      await tester.tap(_label('Generate'));
+      await _until(
+        tester,
+        () => find.textContaining('The two passphrases differ').evaluate().isNotEmpty,
+        'the passphrase mismatch to be said',
+      );
+      expect(find.byKey(const ValueKey('public-key-line')), findsNothing);
+      await tester.enterText(fields.at(0), '');
+      await tester.enterText(fields.at(1), '');
+
+      // Positive: Ed25519 is the default.
+      await tester.tap(_label('Generate'));
+      final lineFinder = find.byKey(const ValueKey('public-key-line'));
+      await _until(tester, () => lineFinder.evaluate().isNotEmpty, 'the public key panel',
+          timeout: const Duration(seconds: 60));
+      String panelLine() =>
+          (lineFinder.evaluate().first.widget as dynamic).data as String;
+      final line = panelLine();
+      expect(line, startsWith('ssh-ed25519 '));
+      final fingerprint =
+          (find.byKey(const ValueKey('public-key-fingerprint')).evaluate().first.widget
+                  as dynamic)
+              .data as String;
+      expect(fingerprint, startsWith('SHA256:'));
+
+      await tester.ensureVisible(_label('Install on this host'));
+      await tester.tap(_label('Install on this host'));
+      await toast('Key added');
+      expect(
+        await asUser(r'stat -c "%a" "$HOME/.ssh" "$HOME/.ssh/authorized_keys"'),
+        '700\n600',
+        reason: '~/.ssh and authorized_keys were not put right',
+      );
+      final keys = await asUser(r'cat "$HOME/.ssh/authorized_keys"');
+      expect(keys.split('\n').where((l) => l == line), hasLength(1));
+
+      // The offer to prove it: Test signs in with the key alone.
+      await _until(
+        tester,
+        () => _label('Test').evaluate().isNotEmpty,
+        'the offer to test the key',
+        timeout: const Duration(seconds: 30),
+      );
+      await tester.tap(_label('Test'));
+      await toast('Signed in with the key');
+
+      // Negative: installing again changes nothing.
+      final before = await asUser(r'sha256sum "$HOME/.ssh/authorized_keys"');
+      await tester.ensureVisible(_label('Install on this host'));
+      await tester.tap(_label('Install on this host'));
+      await toast('already trusts that key');
+      expect(await asUser(r'sha256sum "$HOME/.ssh/authorized_keys"'), before);
+      // The second offer to test is not wanted.
+      await _until(tester, () => _label('Cancel').evaluate().isNotEmpty, 'the second offer');
+      await tester.tap(_label('Cancel'));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(panelLine(), line, reason: 'a key was made anew');
+
+      // Save keeps the key, and with the password gone the host still opens.
+      await tester.ensureVisible(_label('Save'));
+      await tester.tap(_label('Save'));
+      await _until(
+        tester,
+        () => _label('Save').evaluate().isEmpty,
+        'the editor to close',
+      );
+      await secrets.write(SecretKeys.password(id), null);
+      await _closeTabs(tester);
+      await tester.tap(_homeCard('e2e keygen'));
+      TerminalView? shown() => find
+          .byType(TerminalView)
+          .evaluate()
+          .map((e) => e.widget as TerminalView)
+          .where((v) => v.focusNode?.hasFocus ?? false)
+          .firstOrNull;
+      await _until(
+        tester,
+        () {
+          if (_label('Trust').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust'));
+            return false;
+          }
+          final v = shown();
+          return v != null && _text(v).isNotEmpty;
+        },
+        'the host to connect with the key alone',
+        timeout: const Duration(seconds: 70),
+      );
+
+      // Negative: from Home's own Edit there is no connection to install on.
+      await _closeTabs(tester);
+      await tester.tapAt(
+        tester.getCenter(_homeCard('e2e keygen')),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await _pick(tester, 'Edit');
+      await _until(
+        tester,
+        () => _label('Generate key').evaluate().isNotEmpty,
+        "Home's editor",
+      );
+      expect(_label('Set up a key instead'), findsNothing);
+      await tester.ensureVisible(_label('Generate key'));
+      await tester.tap(_label('Generate key'));
+      await _until(tester, () => _label('Generate').evaluate().isNotEmpty, 'the generator');
+      await tester.tap(_label('Generate'));
+      await _until(tester, () => lineFinder.evaluate().isNotEmpty, "Home's key panel",
+          timeout: const Duration(seconds: 60));
+      expect(_label('Copy public key'), findsOneWidget);
+      expect(_label('Install on this host'), findsNothing);
     },
   );
 
