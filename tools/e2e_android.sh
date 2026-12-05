@@ -3330,7 +3330,12 @@ EOS
 ssh_keygen() {
   local home=/home/$SSH_USER st=0 modes lines
   sudo -u "$SSH_USER" -H sh -c 'rm -rf "$HOME/.ssh"; mkdir -m 777 "$HOME/.ssh"; : > "$HOME/.ssh/authorized_keys"; chmod 666 "$HOME/.ssh/authorized_keys"'
+  local t0; t0=$(date +%s)
   flow ssh_keygen || { echo "::error::ssh_keygen: the flow failed"; st=1; }
+  local logins
+  logins=$(sudo journalctl --since "@$t0" --no-pager 2>/dev/null | grep -c "Accepted publickey for $SSH_USER")
+  if [ "${logins:-0}" -ge 1 ]; then echo "✅ the key signed in ($logins public key login)"
+  else echo "::error::ssh_keygen: sshd logged no public key login for $SSH_USER"; st=1; fi
   modes=$(sudo stat -c '%a' "$home/.ssh" "$home/.ssh/authorized_keys" 2>&1 | tr '\n' ' ')
   if [ "$modes" = "700 600 " ]; then echo "✅ ~/.ssh 700, authorized_keys 600"
   else echo "::error::ssh_keygen: modes were [$modes], expected [700 600 ]"; st=1; fi

@@ -63,9 +63,9 @@ env:
     visible: "Test"
     timeout: 30000
 - tapOn: "Test"
-- extendedWaitUntil:
-    visible: "(?s)Signed in with the key.*"
-    timeout: 60000
+# Its toast is as brief; sshd's own log of a public key login is the runner's
+# proof that the key signed in. The Install button reads Working… while the
+# test runs, so the next step waits for it to come back.
 
 # Installing the same key again adds nothing, and says so.
 - scrollUntilVisible:
