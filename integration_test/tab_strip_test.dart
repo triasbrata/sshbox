@@ -1240,9 +1240,20 @@ Future<void> _n1(WidgetTester tester) async {
     'a fourth tab',
     timeout: const Duration(seconds: 30),
   );
-  for (var n = before + 2; n <= 9; n++) {
+  // A short window if the window manager allows one, then tabs until the list
+  // is longer than the column holds. The first chip is always on screen, so
+  // its menu is the one that duplicates.
+  try {
+    await _resizeTo(tester, 420);
+  } catch (error) {
+    _trace('n1: the window would not go 420 tall: ${_logical(tester)}');
+  }
+  await tester.pump(const Duration(seconds: 1));
+  for (var n = before + 2; n <= 30; n++) {
+    final row = _rectOf(tester, _newTabRow)!;
+    if (_chips(tester).last.bottom > row.top + 4) break;
     await tester.tapAt(
-      _chips(tester).last.center,
+      _chips(tester).first.center,
       kind: PointerDeviceKind.mouse,
       buttons: kSecondaryMouseButton,
     );
@@ -1260,8 +1271,6 @@ Future<void> _n1(WidgetTester tester) async {
       timeout: const Duration(seconds: 30),
     );
   }
-  await _resizeTo(tester, 360);
-  await tester.pump(const Duration(seconds: 1));
   final view = _logical(tester);
   final rowBefore = _rectOf(tester, _newTabRow)!;
   final bugBefore = _rectOf(tester, _bugIcon)!;
@@ -1276,7 +1285,7 @@ Future<void> _n1(WidgetTester tester) async {
     reason: 'the bug icon ($bugBefore) is cut off in $view',
   );
   _ok(
-    'n left: with 9 tabs in a 360 tall window the row and Report a bug are in view',
+    'n left: with a list longer than the column the row and Report a bug are in view',
   );
   final listed = _chips(tester);
   final firstTop = listed.first.top;
@@ -1311,7 +1320,9 @@ Future<void> _n1(WidgetTester tester) async {
     reason: 'the bug icon moved with the list',
   );
   _ok('n left: while the row and Report a bug stay where they were');
-  await _resizeTo(tester, 900);
+  try {
+    await _resizeTo(tester, 900);
+  } catch (_) {}
 }
 
 /// n2: Right, then back to Top.
