@@ -977,7 +977,7 @@ void main() {
       // The same port again replaces its line, another port adds one.
       install('-', '-', '4001 second');
       install('-', '-', '4002 other');
-      expect(secrets().readAsStringSync(), '4001 second\n4002 other\n'.split('\n').reversed.skip(1).toList().reversed.join('\n') + '\n');
+      expect(secrets().readAsStringSync(), '4001 second\n4002 other\n');
       for (var p = 5000; p < 5010; p++) {
         install('-', '-', '$p s$p');
       }
