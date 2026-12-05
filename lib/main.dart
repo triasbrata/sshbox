@@ -43,6 +43,8 @@ Future<void> main() async {
   await copyOnSelect.load();
   await clipboardWrite.load();
   await askBeforeClosing.load();
+  await closeKeepsTmux.load();
+  await tmuxSessionLimit.load();
   await localOpenCommand.load();
   await linkModifier.load();
   // Before the first frame, so a lock that is on starts locked.

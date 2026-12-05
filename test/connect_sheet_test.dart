@@ -12,6 +12,8 @@ import 'package:sshbox/src/session/isolate_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/connect_sheet.dart';
+import 'package:sshbox/src/ui/settings_page.dart';
+import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/terminal_page.dart';
 import 'package:sshbox/src/ui/web_page.dart';
@@ -133,15 +135,37 @@ class _TmuxHost extends _Host implements CommandCapable, ChannelCapable {
   final List<String> sessions;
   final opened = <String>[];
 
+  /// Every command asked of the host over the connection.
+  final ran = <String>[];
+
   @override
-  Stream<String> run(String command, {bool pty = false}) =>
-      Stream.fromIterable(command.contains('list-sessions') ? sessions : []);
+  Stream<String> run(String command, {bool pty = false}) {
+    ran.add(command);
+    if (command.contains('kill-session')) {
+      sessions.removeWhere(
+        (row) => command.endsWith("sh '${row.split(' ').skip(4).join(' ')}'"),
+      );
+      return const Stream.empty();
+    }
+    return Stream.fromIterable(
+      command.contains('list-sessions') ? List.of(sessions) : [],
+    );
+  }
 
   @override
   Future<CommandChannel> open(String command) async {
     opened.add(command);
     throw const SshSessionException('not in this test');
   }
+}
+
+/// A tmux host whose session listing fails.
+class _ThrowingList extends _TmuxHost {
+  _ThrowingList() : super([]);
+
+  @override
+  Stream<String> run(String command, {bool pty = false}) =>
+      Stream.error(const SshSessionException('boom'));
 }
 
 const _box = HostProfile(
@@ -529,48 +553,49 @@ void main() {
     );
   });
 
-  testWidgets('Resume on a host with tmux off joins the session for that tab '
-      'alone: no new session, the saved host unchanged, a new tab still plain', (
-    tester,
-  ) async {
-    expect(_box.useTmux, isFalse);
-    final host = _TmuxHost(['0 1 1789000000 1789000100 work']);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: TabsShell(
-          repository: HostRepository(_NoSecrets()),
-          secrets: _NoSecrets(),
-          sessions: manager,
-          onOpenHost: (_) async {},
+  testWidgets(
+    'Resume on a host with tmux off joins the session for that tab '
+    'alone: no new session, the saved host unchanged, a new tab still plain',
+    (tester) async {
+      expect(_box.useTmux, isFalse);
+      final host = _TmuxHost(['0 1 1789000000 1789000100 work']);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TabsShell(
+            repository: HostRepository(_NoSecrets()),
+            secrets: _NoSecrets(),
+            sessions: manager,
+            onOpenHost: (_) async {},
+          ),
         ),
-      ),
-    );
-    final resuming = openInSheet(
-      tester.element(find.byType(TabsShell)),
-      manager,
-      _box,
-      secrets: _NoSecrets(),
-      transport: (_, _) => host,
-      pickTmux: true,
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('Resume a tmux session'), findsOneWidget);
-    await tester.tap(find.text('work'));
-    await tester.pumpAndSettle();
-    final session = (await resuming)!;
-    expect(session.tmuxName, 'work');
-    expect(
-      host.opened.single,
-      allOf(
-        isNot(contains('new-session')),
-        contains('attach-session -t "=\$n"'),
-      ),
-    );
-    expect(_box.useTmux, isFalse);
-    // A new tab on the same saved host is a plain shell, as before.
-    final plain = manager.create(_box, transport: (_, _) => _Host());
-    expect(plain.host.useTmux, isFalse);
-  });
+      );
+      final resuming = openInSheet(
+        tester.element(find.byType(TabsShell)),
+        manager,
+        _box,
+        secrets: _NoSecrets(),
+        transport: (_, _) => host,
+        pickTmux: true,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Resume a tmux session'), findsOneWidget);
+      await tester.tap(find.text('work'));
+      await tester.pumpAndSettle();
+      final session = (await resuming)!;
+      expect(session.tmuxName, 'work');
+      expect(
+        host.opened.single,
+        allOf(
+          isNot(contains('new-session')),
+          contains('attach-session -t "=\$n"'),
+        ),
+      );
+      expect(_box.useTmux, isFalse);
+      // A new tab on the same saved host is a plain shell, as before.
+      final plain = manager.create(_box, transport: (_, _) => _Host());
+      expect(plain.host.useTmux, isFalse);
+    },
+  );
 
   testWidgets('Resume on a host with no tmux session says so and offers a '
       'New session, which makes one in the same tab', (tester) async {
@@ -613,6 +638,201 @@ void main() {
     final session = await opening;
     expect(manager.sessions, [session]);
     expect(LiveSession.tmuxNamePattern.hasMatch(session!.tmuxName), isTrue);
+  });
+
+  testWidgets('a session is ended from the Resume list after a confirm: it '
+      'asks the host to kill that one by exact name, and the list shrinks', (
+    tester,
+  ) async {
+    const tmuxBox = HostProfile(
+      id: 'host-1',
+      label: 'box',
+      host: '10.0.2.2',
+      username: 'me',
+      useTmux: true,
+    );
+    final host = _TmuxHost([
+      '0 1 1789000000 1789000100 sshbox-abc',
+      '0 1 1789000000 1789000200 work',
+    ]);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TabsShell(
+          repository: HostRepository(_NoSecrets()),
+          secrets: _NoSecrets(),
+          sessions: manager,
+          onOpenHost: (_) async {},
+        ),
+      ),
+    );
+    final resuming = openInSheet(
+      tester.element(find.byType(TabsShell)),
+      manager,
+      tmuxBox,
+      secrets: _NoSecrets(),
+      transport: (_, _) => host,
+      pickTmux: true,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('End session'), findsNWidgets(2));
+
+    // Kept: nothing is sent.
+    await tester.tap(find.byTooltip('End session').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('End the tmux session'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Keep it'));
+    await tester.pumpAndSettle();
+    expect(host.ran.where((c) => c.contains('kill-session')), isEmpty);
+    expect(find.text('work'), findsOneWidget);
+
+    // Ended: that name alone, quoted as one argument, and the list is read
+    // again.
+    final ending = find.byTooltip('End session');
+    final workRow = find.ancestor(
+      of: find.text('work'),
+      matching: find.byType(ListTile),
+    );
+    await tester.tap(find.descendant(of: workRow, matching: ending));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(TuiDialog),
+        matching: find.bySemanticsLabel('End session'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final kills = host.ran.where((c) => c.contains('kill-session')).toList();
+    expect(kills, hasLength(1));
+    expect(
+      kills.single,
+      allOf(contains('kill-session -t "=\$1"'), endsWith("sh 'work'")),
+    );
+    expect(find.text('work'), findsNothing);
+    expect(find.text('sshbox-abc'), findsOneWidget);
+
+    // The last one ended leaves nothing to resume: the sheet closes.
+    await tester.tap(find.byTooltip('End session'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(TuiDialog),
+        matching: find.bySemanticsLabel('End session'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(await resuming, isNull);
+    expect(manager.sessions, isEmpty);
+  });
+
+  group('the reminder for many tmux sessions', () {
+    const tmuxBox = HostProfile(
+      id: 'host-1',
+      label: 'box',
+      host: '10.0.2.2',
+      username: 'me',
+      useTmux: true,
+    );
+    final told = <(String, int)>[];
+
+    setUp(() {
+      told.clear();
+      LiveSession.resetReminders();
+      LiveSession.onManyTmuxSessions = (s, n) => told.add((s.host.id, n));
+    });
+    tearDown(() {
+      LiveSession.onManyTmuxSessions = null;
+      LiveSession.tmuxSessionLimit = () => 0;
+    });
+
+    Future<void> connect(
+      _TmuxHost host, {
+      HostProfile profile = tmuxBox,
+    }) async {
+      final session = manager.create(profile, transport: (_, _) => host);
+      await session.connect(secrets: _NoSecrets());
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    _TmuxHost sessions(int n) => _TmuxHost([
+      for (var i = 0; i < n; i++) '0 1 1789000000 1789000100 s$i',
+    ]);
+
+    test(
+      'more than the limit is told once per host, attached or not',
+      () async {
+        LiveSession.tmuxSessionLimit = () => 2;
+        await connect(sessions(3));
+        expect(told, [('host-1', 3)]);
+        // A second connect to the same host is not told again.
+        await connect(sessions(4));
+        expect(told, hasLength(1));
+        // Another host is.
+        await connect(
+          sessions(3),
+          profile: tmuxBox.copyWith(id: 'host-2', label: 'other'),
+        );
+        expect(told.map((t) => t.$1), ['host-1', 'host-2']);
+      },
+    );
+
+    test('at the limit, or under it, or with 0, says nothing', () async {
+      LiveSession.tmuxSessionLimit = () => 3;
+      await connect(sessions(3));
+      expect(told, isEmpty);
+      LiveSession.tmuxSessionLimit = () => 0;
+      await connect(sessions(30));
+      expect(told, isEmpty);
+    });
+
+    test('a host that is not using tmux is not counted', () async {
+      LiveSession.tmuxSessionLimit = () => 1;
+      final host = sessions(5);
+      await connect(host, profile: tmuxBox.copyWith(useTmux: false));
+      expect(told, isEmpty);
+      expect(host.ran.where((c) => c.contains('list-sessions')), isEmpty);
+    });
+
+    test(
+      'a failed count says nothing and is tried again next connect',
+      () async {
+        LiveSession.tmuxSessionLimit = () => 1;
+        await connect(_ThrowingList());
+        expect(told, isEmpty);
+        await connect(sessions(2));
+        expect(told, [('host-1', 2)]);
+      },
+    );
+  });
+
+  test('closing ends the session unless Settings keeps it running, and '
+      'never ends one the app did not start', () {
+    final own = manager.create(
+      _box.copyWith(useTmux: true),
+      transport: (_, _) => _Host(),
+    );
+    expect(own.ownTmux, isTrue);
+    addTearDown(() => LiveSession.keepTmuxOnClose = () => false);
+    expect(own.killsTmuxOnClose, isTrue);
+    LiveSession.keepTmuxOnClose = () => true;
+    expect(own.killsTmuxOnClose, isFalse);
+  });
+
+  test('the two tmux settings are saved and read back', () async {
+    SharedPreferences.setMockInitialValues({});
+    expect(closeKeepsTmux.value, isFalse);
+    expect(tmuxSessionLimit.value, 5);
+    await closeKeepsTmux.choose(true);
+    await tmuxSessionLimit.choose(9);
+    closeKeepsTmux.value = false;
+    tmuxSessionLimit.value = 5;
+    await closeKeepsTmux.load();
+    await tmuxSessionLimit.load();
+    expect(closeKeepsTmux.value, isTrue);
+    expect(tmuxSessionLimit.value, 9);
+    await tmuxSessionLimit.choose(-3);
+    expect(tmuxSessionLimit.value, 0);
+    await closeKeepsTmux.choose(false);
+    await tmuxSessionLimit.choose(5);
   });
 
   testWidgets('a failure says why in the sheet, with Try again and Close; '
@@ -714,8 +934,9 @@ void main() {
   });
 
   testWidgets('a server\'s keyboard-interactive questions open a sheet in the '
-      'tab shell, and its answers go back; the shell lets go on dispose',
-      (tester) async {
+      'tab shell, and its answers go back; the shell lets go on dispose', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       MaterialApp(
         home: TabsShell(
@@ -728,11 +949,13 @@ void main() {
     );
     final prompt = IsolateTransport.onPrompt;
     expect(prompt, isNotNull);
-    final answers = prompt!(const AuthPromptRequest(
-      name: 'Two-factor',
-      instruction: '',
-      prompts: [AuthPromptField('Code: ', echo: true)],
-    ));
+    final answers = prompt!(
+      const AuthPromptRequest(
+        name: 'Two-factor',
+        instruction: '',
+        prompts: [AuthPromptField('Code: ', echo: true)],
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.byType(AuthPromptForm), findsOneWidget);
     expect(find.text('Two-factor'), findsOneWidget);
@@ -743,11 +966,13 @@ void main() {
     expect(find.byType(AuthPromptForm), findsNothing);
 
     // A second round, given up on: Cancel is null, and the sheet is gone.
-    final second = prompt(const AuthPromptRequest(
-      name: '',
-      instruction: '',
-      prompts: [AuthPromptField('Code: ', echo: true)],
-    ));
+    final second = prompt(
+      const AuthPromptRequest(
+        name: '',
+        instruction: '',
+        prompts: [AuthPromptField('Code: ', echo: true)],
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('Cancel'));
     await tester.pumpAndSettle();
