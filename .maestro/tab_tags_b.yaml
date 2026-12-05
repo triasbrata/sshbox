@@ -1,0 +1,11 @@
+# #449, last part: both tabs closed, as every flow leaves the device, on the
+# host list. A tag emptied by closing its last tab goes by itself.
+appId: cloud.brata.terminal
+env:
+  HOST_LABEL: "WSL via"
+---
+- tapOn: "(?s)Close .*"
+- tapOn: "(?s)Close .*"
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 10000
