@@ -226,7 +226,7 @@ void main() {
     tester,
   ) async {
     // Tall enough that the whole page is built: the row sits below the fonts.
-    await tester.binding.setSurfaceSize(const Size(800, 2400));
+    await tester.binding.setSurfaceSize(const Size(800, 3200));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
     expect(find.bySemanticsLabel('Open the git panel as'), findsOneWidget);
