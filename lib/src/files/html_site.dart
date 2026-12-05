@@ -155,7 +155,7 @@ class HtmlSite {
       // not the type's.
       ..set(
         'Content-Security-Policy',
-        "connect-src 'self' data: blob:; form-action 'self'",
+        "connect-src 'self' https: wss: data: blob:; form-action 'self' https:",
       );
     Future<void> refuse(int status, String text, [String? why]) async {
       if (why != null) _problem(request.uri.path, why);
