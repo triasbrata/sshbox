@@ -34,7 +34,14 @@ void main() {
   late String bootstrapKey;
 
   setUp(() async {
-    dir = Directory.systemTemp.createTempSync('jeansh-keygen');
+    // Under the user's own home where there is one: with StrictModes on, sshd
+    // refuses an authorized_keys whose path runs through a directory anyone can
+    // write, and Linux's /tmp is one (macOS's per-user temp folder is not).
+    // The check stops at the user's home, so a folder inside it passes.
+    final base = Platform.environment['HOME'];
+    dir = base != null && Directory(base).existsSync()
+        ? Directory(base).createTempSync('.jeansh-keygen')
+        : Directory.systemTemp.createTempSync('jeansh-keygen');
     final holder = await ServerSocket.bind('127.0.0.1', 0);
     port = holder.port;
     await holder.close();
