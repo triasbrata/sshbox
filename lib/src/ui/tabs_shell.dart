@@ -461,6 +461,12 @@ class _TabsShellState extends State<TabsShell> {
           secrets: widget.secrets,
           existing: existing,
           notifyKeys: widget.sessions.notifyKeys,
+          // Only where there is a connection to put a key on the host over:
+          // Home's editor has none.
+          installKey: session.isConnected && !isLocalHostId(existing.id)
+              ? session.authorizeKey
+              : null,
+          testKey: session.testKeySignIn,
         ),
       ),
     );
@@ -1603,6 +1609,10 @@ class _TabStripState extends State<TabStrip> {
     final tmux = session.isConnected ? session.tmux : null;
     return [
       ('Duplicate session', () => widget.onDuplicate(session.host.id)),
+      // The pane's right-click has it on a desktop; this is the way in on
+      // touch, where the host's editor is the only place to set up a key.
+      if (widget.onEditHost != null && !isLocalHostId(session.host.id))
+        ('Edit session…', () => widget.onEditHost!(session)),
       if (tmux != null && widget.onAttach != null)
         ('Attach to a session…', () => unawaited(widget.onAttach!(session))),
       // Only where there is a tmux session to leave behind: a plain shell
