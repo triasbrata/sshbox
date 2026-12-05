@@ -13241,7 +13241,22 @@ sequenceDiagram
         shown('Add to tag…') && shown('Rename tab…'),
         'the pane menu offers Add to tag… and Rename tab…',
       );
-      check('5', !shown('Remove from tag'), 'and no Remove from tag yet');
+      // The pane menu lists every entry and greys what does not apply: a tap
+      // on Remove from tag with no tag does nothing, the menu staying open.
+      await tester.tap(_label('Remove from tag'));
+      await settle();
+      check(
+        '5',
+        shown('Add to tag…') && !shown('crew'),
+        'Remove from tag does nothing for a tab with no tag',
+      );
+      if (!shown('Add to tag…')) {
+        await _realRightClick(
+          tester,
+          tester.getCenter(find.byType(TerminalView).first),
+        );
+        await settle();
+      }
       await _pick(tester, 'Add to tag…');
       await _until(
         tester,
@@ -13258,13 +13273,14 @@ sequenceDiagram
         tester.getCenter(find.byType(TerminalView).first),
       );
       await settle();
+      check('5', shown('crew'), 'Add to tag… put the label crew on the strip');
+      await _pick(tester, 'Remove from tag');
+      await settle();
       check(
         '5',
-        shown('Remove from tag'),
-        'once tagged the pane menu has Remove from tag',
+        !shown('crew'),
+        'once tagged, Remove from tag takes the tab out and the label goes',
       );
-      await _escape(tester);
-      await settle();
 
       expect(failures, isEmpty, reason: failures.join('; '));
       await _closeTabs(tester);
