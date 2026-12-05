@@ -120,7 +120,7 @@ Future<T?> showTuiMenu<T>(
     );
   }
 
-  closeOpenMenus();
+  // mutation: closeOpenMenus();
   final navigator = Navigator.of(context);
   final future = showMenu<T>(
     context: context,
