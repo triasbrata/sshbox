@@ -19,6 +19,8 @@
 #   svgcsp     an svg of the folder, opened as a document, sends nothing to the
 #              device's own plain-http services, and still loads its own files
 #   swap       a file made a link after the page first read it is refused
+#   httpscsp   a page may read its own site, and its fetch or form post to an
+#              https address is blocked by the policy
 appId: cloud.brata.terminal
 env:
   HOST_LABEL: "WSL via"
@@ -382,6 +384,61 @@ env:
       - waitForAnimationToEnd:
           timeout: 3000
       - takeScreenshot: html-site-svgcsp
+      - tapOn:
+          text: "(?s)Close .*"
+          optional: true
+      - tapOn:
+          text: "Close ${HOST_LABEL}.*"
+          optional: true
+
+# httpscsp (#431 L3): https.html fetches its own page, then fetches and posts
+# a form to an https address. The page's policy lets it read its own site and
+# nothing else, so it says "same-site read ok", and the cross-site fetch and
+# form post are each reported by the browser as blocked (a
+# securitypolicyviolation event naming connect-src and form-action); with
+# https: allowed in either directive the page would say "not blocked".
+- runFlow:
+    when:
+      true: ${STEP == 'httpscsp'}
+    commands:
+      - stopApp
+      - launchApp:
+          clearState: false
+      - extendedWaitUntil:
+          visible: '(?s).*${HOST_LABEL}.*\n.*'
+          timeout: 15000
+      - tapOn: '(?s).*${HOST_LABEL}.*\n.*'
+      - tapOn:
+          text: "Trust"
+          optional: true
+      - extendedWaitUntil:
+          visible: "Browse files"
+          timeout: 30000
+      - tapOn: "Browse files"
+      - extendedWaitUntil:
+          visible: "Filter by name"
+          timeout: 30000
+      - tapOn: "(?s)\\W*jeansh-e2e-site.*"
+      - extendedWaitUntil:
+          visible: "(?s)\\W*https\\.html"
+          timeout: 20000
+      - longPressOn: "(?s)\\W*https\\.html"
+      - waitForAnimationToEnd:
+          timeout: 2000
+      - pressKey: Back
+      - waitForAnimationToEnd:
+          timeout: 2000
+      - tapOn: "Open in browser tab"
+      - extendedWaitUntil:
+          visible: "(?s).*same-site read ok.*"
+          timeout: 30000
+      - extendedWaitUntil:
+          visible: "(?s).*https fetch blocked by csp.*"
+          timeout: 15000
+      - extendedWaitUntil:
+          visible: "(?s).*form post blocked by csp.*"
+          timeout: 15000
+      - takeScreenshot: html-site-httpscsp
       - tapOn:
           text: "(?s)Close .*"
           optional: true
