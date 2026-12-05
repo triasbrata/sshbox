@@ -1691,6 +1691,27 @@ jobs:
             --dart-define=JEANSH_VERSION=1.0.0+1
 
 
+  # Windows folder download (#431 L8): the names a Windows disk cannot hold,
+  # skipped with a reason each, on the runner's real NTFS. Report-only;
+  # dispatch only=windows-folder.
+  desktop-windows-folder:
+    if: ${{ inputs.only == 'windows-folder' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+      - name: Folder download on Windows
+        timeout-minutes: 12
+        run: flutter test test/folder_download_test.dart test/folder_plan_test.dart --reporter expanded
+
   # Windows, the UAT steps no test reached (#401 2.3, #377 1.7, #120, #101,
   # #155, #417 1.x): the window buttons along the top and down the side, hover
   # and hit tests, resizing from every edge, Alt and F10 in a terminal, a
