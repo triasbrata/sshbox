@@ -21,6 +21,7 @@ import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -74,6 +75,10 @@ void main() {
           await _g3(tester);
         case 'g4':
           await _g4(tester);
+        case 'n1':
+          await _n1(tester);
+        case 'n2':
+          await _n2(tester);
         default:
           fail('No phase $_phase');
       }
@@ -702,7 +707,6 @@ Future<void> _s3(WidgetTester tester) async {
   _trace('s3: and Left again in a wide window');
 }
 
-
 // ---- Tab tags (#449).
 
 Finder get _tagChips =>
@@ -727,14 +731,17 @@ List<Rect> _lined(WidgetTester tester, Color color) {
     }
     final b = d.border;
     if (b is! Border) continue;
-    final has = [b.top, b.left, b.right].any(
-      (side) => side.width == 2 && side.color == color,
-    );
+    final has = [
+      b.top,
+      b.left,
+      b.right,
+    ].any((side) => side.width == 2 && side.color == color);
     if (!has) continue;
     out.add(tester.getRect(find.byWidget(w)));
   }
   out.sort(
-    (a, b) => a.left != b.left ? a.left.compareTo(b.left) : a.top.compareTo(b.top),
+    (a, b) =>
+        a.left != b.left ? a.left.compareTo(b.left) : a.top.compareTo(b.top),
   );
   return out;
 }
@@ -876,11 +883,7 @@ Future<void> _g1(WidgetTester tester) async {
   // Negative: a member dropped before the label has no line.
   chips = _chips(tester);
   final label = _labelRect(tester);
-  await _drag(
-    tester,
-    chips[1].center,
-    Offset(label.left + 4, label.center.dy),
-  );
+  await _drag(tester, chips[1].center, Offset(label.left + 4, label.center.dy));
   await tester.pump(const Duration(seconds: 1));
   expect(await _order(tester), ['TAB2', 'TAB1', 'TAB3', 'TAB4']);
   expect(
@@ -1037,4 +1040,298 @@ Future<void> _g4(WidgetTester tester) async {
     reason: 'the untagged tab has a line',
   );
   _ok('g4: the untagged tab stays plain');
+}
+
+// ---- Side tabs (#452): New tab under the last tab, Report a bug in the foot.
+
+Rect? _rectOf(WidgetTester tester, Finder f) =>
+    f.evaluate().isEmpty ? null : tester.getRect(f.first);
+
+Size _logical(WidgetTester tester) =>
+    tester.view.physicalSize / tester.view.devicePixelRatio;
+
+/// The New tab row beside a column: its words, which the top strip's + has not.
+Finder get _newTabRow => find.text('New tab');
+Finder get _plusButton => find.text('+');
+Finder get _bugIcon => find.byIcon(Icons.bug_report_outlined);
+
+Future<void> _resizeTo(WidgetTester tester, double height) async {
+  final id = await _window();
+  final ratio = tester.view.devicePixelRatio;
+  await _xdo([
+    'windowsize',
+    id,
+    '${(1280 * ratio).round()}',
+    '${(height * ratio).round()}',
+  ]);
+  await tester.pump(const Duration(seconds: 1));
+  await _until(
+    tester,
+    () => (_logical(tester).height - height).abs() < 8,
+    'the window to be $height tall',
+  );
+}
+
+/// What a column holds, as the feature draws it: New tab right after the last
+/// tab, no + at the foot, Report a bug in the foot, whatever the list's length.
+Future<void> _sideColumn(WidgetTester tester, String side) async {
+  final view = _logical(tester);
+  final chips = _chips(tester);
+  final row = _rectOf(tester, _newTabRow);
+  expect(row, isNotNull, reason: '$side: no New tab row');
+  _ok('n $side: a New tab row is drawn');
+  expect(
+    _plusButton.evaluate(),
+    isEmpty,
+    reason: '$side: a square + is still drawn',
+  );
+  _ok("n $side: and no square + at the column's foot");
+  expect(
+    find.byTooltip('New tab').evaluate().length,
+    1,
+    reason: '$side: more than one New tab control',
+  );
+  _ok('n $side: with one New tab control');
+  final lastBottom = chips.map((c) => c.bottom).reduce((a, b) => a > b ? a : b);
+  expect(
+    (row!.top - lastBottom).abs(),
+    lessThan(6),
+    reason:
+        '$side: the row ($row) is not right after the last tab ($lastBottom)',
+  );
+  _ok('n $side: the row sits right after the last tab');
+  final bug = _rectOf(tester, _bugIcon);
+  expect(bug, isNotNull, reason: '$side: no bug icon');
+  expect(
+    bug!.bottom,
+    lessThanOrEqualTo(view.height + 1),
+    reason: '$side: the bug icon ($bug) is below the window ($view)',
+  );
+  expect(
+    bug.top,
+    greaterThan(row.bottom - 1),
+    reason: '$side: the bug icon is not under the row',
+  );
+  _ok('n $side: Report a bug is under the row, in the window');
+  if (side == 'right') {
+    expect(
+      bug.right,
+      greaterThan(view.width - 60),
+      reason: 'the bug icon is not at the right edge: $bug',
+    );
+  } else {
+    expect(
+      bug.left,
+      lessThan(60),
+      reason: 'the bug icon is not at the left edge: $bug',
+    );
+  }
+  _ok("n $side: at the column's own edge");
+}
+
+/// The bug button's three states: one click slides the label out, which never
+/// covers a tab; a second opens the report; a click elsewhere folds it.
+Future<void> _bugFlow(WidgetTester tester, String side) async {
+  final icon = _rectOf(tester, _bugIcon)!;
+  await _click(tester, icon.center);
+  await _until(
+    tester,
+    () => find.text('Report a bug').evaluate().isNotEmpty,
+    '$side: the first click to slide Report a bug out',
+  );
+  _ok('n $side bug: the first click slides "Report a bug" out');
+  expect(
+    find.byType(TuiDialog).evaluate(),
+    isEmpty,
+    reason: 'the first click opened the report',
+  );
+  _ok('n $side bug: and opens no report yet');
+  final label = _rectOf(tester, find.text('Report a bug'))!;
+  for (final chip in _chips(tester)) {
+    expect(
+      label.overlaps(chip),
+      isFalse,
+      reason: '$side: the label $label covers a tab $chip',
+    );
+  }
+  _ok('n $side bug: the label covers no tab');
+  // A click on the page folds it.
+  final view = _logical(tester);
+  await _click(tester, Offset(view.width / 2, view.height / 2));
+  await tester.pump(const Duration(milliseconds: 600));
+  expect(
+    find.text('Report a bug').evaluate(),
+    isEmpty,
+    reason: '$side: a click elsewhere did not fold it',
+  );
+  _ok('n $side bug: a click elsewhere folds it');
+  expect(
+    find.byType(TuiDialog).evaluate(),
+    isEmpty,
+    reason: 'folding opened the report',
+  );
+  _ok('n $side bug: and opens no report');
+  // Two clicks open the report.
+  await _click(tester, _rectOf(tester, _bugIcon)!.center);
+  await _until(
+    tester,
+    () => find.text('Report a bug').evaluate().isNotEmpty,
+    '$side: the label out again',
+  );
+  await _click(tester, _rectOf(tester, _bugIcon)!.center);
+  await _until(
+    tester,
+    () => find.byType(TuiDialog).evaluate().isNotEmpty,
+    '$side: the second click to open the report',
+  );
+  _ok('n $side bug: the second click opens the report');
+  await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+  await tester.pump(const Duration(milliseconds: 600));
+}
+
+/// n1: Left. The row and foot, then a window too short for the list: the row
+/// and the bug icon stay in view while the list scrolls under them.
+Future<void> _n1(WidgetTester tester) async {
+  await _threeShells(tester, 3);
+  // The top strip first: its + and no New tab row, as before.
+  expect(
+    _plusButton.evaluate(),
+    isNotEmpty,
+    reason: 'top: no + in the top strip',
+  );
+  expect(
+    _newTabRow.evaluate(),
+    isEmpty,
+    reason: 'top: a New tab row in the top strip',
+  );
+  _ok('n top: the top strip keeps its + and has no New tab row');
+  await _choose(tester, 'Left');
+  await _until(
+    tester,
+    () => _isVertical(tester),
+    'the strip to move to the left',
+  );
+  await _sideColumn(tester, 'left');
+  await _bugFlow(tester, 'left');
+
+  // Tapping the row opens a new tab (Home's list): a chip was not tapped.
+  final before = _chips(tester).length;
+  await _click(tester, _rectOf(tester, _newTabRow)!.center);
+  await _until(
+    tester,
+    () => _homeCard('Local shell').evaluate().isNotEmpty,
+    'New tab to show Home',
+  );
+  _ok('n left: a tap on the row opens a new tab (Home)');
+  expect(_chips(tester).length, before, reason: 'the row added a tab at once');
+  _ok('n left: and makes no tab by itself');
+
+  // More tabs than a short window holds.
+  await tester.tap(_homeCard('Local shell'));
+  await _until(
+    tester,
+    () => _chips(tester).length == before + 1,
+    'a fourth tab',
+    timeout: const Duration(seconds: 30),
+  );
+  for (var n = before + 2; n <= 9; n++) {
+    await tester.tapAt(
+      _chips(tester).last.center,
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await _until(
+      tester,
+      () => _label('Duplicate session').evaluate().isNotEmpty,
+      'the tab menu',
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.tap(_label('Duplicate session'));
+    await _until(
+      tester,
+      () => _chips(tester).length == n,
+      '$n tabs',
+      timeout: const Duration(seconds: 30),
+    );
+  }
+  await _resizeTo(tester, 360);
+  await tester.pump(const Duration(seconds: 1));
+  final view = _logical(tester);
+  final rowBefore = _rectOf(tester, _newTabRow)!;
+  final bugBefore = _rectOf(tester, _bugIcon)!;
+  expect(
+    rowBefore.bottom,
+    lessThanOrEqualTo(view.height),
+    reason: 'the row ($rowBefore) is cut off in $view',
+  );
+  expect(
+    bugBefore.bottom,
+    lessThanOrEqualTo(view.height + 1),
+    reason: 'the bug icon ($bugBefore) is cut off in $view',
+  );
+  _ok(
+    'n left: with 9 tabs in a 360 tall window the row and Report a bug are in view',
+  );
+  final listed = _chips(tester);
+  final firstTop = listed.first.top;
+  // The list scrolled with the real wheel.
+  final id = await _window();
+  await _focusWindow();
+  await _xdo([
+    'mousemove',
+    '--window',
+    id,
+    ..._px(tester, const Offset(80, 150)),
+  ]);
+  for (var i = 0; i < 6; i++) {
+    await _xdo(['click', '5']);
+    await tester.pump(const Duration(milliseconds: 120));
+  }
+  await tester.pump(const Duration(milliseconds: 600));
+  expect(
+    _chips(tester).first.top,
+    lessThan(firstTop),
+    reason: 'the list did not scroll',
+  );
+  _ok('n left: the list scrolls');
+  expect(
+    _rectOf(tester, _newTabRow),
+    rowBefore,
+    reason: 'the row moved with the list',
+  );
+  expect(
+    _rectOf(tester, _bugIcon),
+    bugBefore,
+    reason: 'the bug icon moved with the list',
+  );
+  _ok('n left: while the row and Report a bug stay where they were');
+  await _resizeTo(tester, 900);
+}
+
+/// n2: Right, then back to Top.
+Future<void> _n2(WidgetTester tester) async {
+  await _threeShells(tester, 3);
+  await _choose(tester, 'Right');
+  await _until(
+    tester,
+    () => _isVertical(tester),
+    'the strip to move to the right',
+  );
+  expect(
+    _chips(tester).first.right,
+    greaterThan(_logical(tester).width - 2),
+    reason: 'the list is not at the right edge',
+  );
+  await _sideColumn(tester, 'right');
+  await _bugFlow(tester, 'right');
+  await _choose(tester, 'Top');
+  await _until(
+    tester,
+    () => !_isVertical(tester),
+    'the strip to go back to the top',
+  );
+  expect(_plusButton.evaluate(), isNotEmpty, reason: 'top again: no +');
+  expect(_newTabRow.evaluate(), isEmpty, reason: 'top again: a New tab row');
+  expect(_bugIcon.evaluate(), isNotEmpty, reason: 'top again: no bug icon');
+  _ok('n top again: the + and the bug icon are back, with no New tab row');
 }

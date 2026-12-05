@@ -534,7 +534,7 @@ if [ "$target" = strip-phases ]; then
   data=$(mktemp -d)
   home=
   set +e
-  for phase in ${E2E_STRIP_PHASES:-r1 r2 s1 s2 s3 g1 g2 g3 g4}; do
+  for phase in ${E2E_STRIP_PHASES:-r1 r2 s1 s2 s3 g1 g2 g3 g4 n1 n2}; do
     echo "experiment: strip phase: $phase"
     case "$phase" in r2 | s2 | g4) ;; *) rm -rf "$home"; home=$(mktemp -d) ;; esac
     rm -f "$data/strip-$phase.result"

@@ -1241,7 +1241,7 @@ jobs:
         timeout-minutes: 25
         env:
           E2E_STRIP_ONLY: "1"
-          E2E_STRIP_PHASES: "g1 g2 g3 g4"
+          E2E_STRIP_PHASES: "n1 n2"
         run: tools/e2e_desktop.sh linux
 
   # Linux, Move to window… (#411): two windows under openbox, the live shell
