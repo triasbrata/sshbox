@@ -2132,7 +2132,6 @@ class _TabStripState extends State<TabStrip> {
   Widget _sideList(
     TermulPalette p,
     List<Widget> strip,
-    Widget addTab,
     bool single,
     String? active,
   ) {
@@ -2164,29 +2163,58 @@ class _TabStripState extends State<TabStrip> {
                     selected: widget.activeIndex == 0,
                     onTap: () => widget.onSelect(null),
                   ),
+                  // The tabs, then New tab right after the last one, as a
+                  // browser's vertical tabs have it. A list longer than the
+                  // column scrolls under it, and the row stays at the foot
+                  // of the list.
                   Expanded(
-                    child: SingleChildScrollView(
-                      key: _scrollKey,
-                      controller: _scroll,
+                    child: Align(
+                      alignment: Alignment.topCenter,
                       child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: strip,
+                        children: [
+                          Flexible(
+                            child: SingleChildScrollView(
+                              key: _scrollKey,
+                              controller: _scroll,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: strip,
+                              ),
+                            ),
+                          ),
+                          _NewTabRow(
+                            iconsOnly: icons,
+                            onTap: () => widget.onSelect(null),
+                          ),
+                        ],
                       ),
                     ),
                   ),
+                  // Report a bug has the foot of the column to itself.
                   Container(
+                    height: _TabChip._height + 1,
+                    alignment: right
+                        ? Alignment.centerRight
+                        : Alignment.centerLeft,
                     decoration: BoxDecoration(
                       border: Border(top: BorderSide(color: p.border)),
                     ),
-                    child: ClipRect(
-                      child: icons
-                          ? Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                _AddTab(onTap: () => widget.onSelect(null)),
-                              ],
-                            )
-                          : addTab,
+                    // Its label slides out over the page beside a column too
+                    // narrow for it, so the icon keeps its place.
+                    child: OverflowBox(
+                      alignment: right
+                          ? Alignment.centerRight
+                          : Alignment.centerLeft,
+                      minWidth: 0,
+                      maxWidth: 200,
+                      child: UnconstrainedBox(
+                        alignment: right
+                            ? Alignment.centerRight
+                            : Alignment.centerLeft,
+                        child: _BugButton(reverse: right),
+                      ),
                     ),
                   ),
                 ],
@@ -2399,7 +2427,7 @@ class _TabStripState extends State<TabStrip> {
               ),
     ];
 
-    if (_vertical) return _sideList(p, strip, addTab, single, active);
+    if (_vertical) return _sideList(p, strip, single, active);
 
     // On a Mac the strip is the window's title bar, its buttons at the left,
     // and a little shorter than elsewhere: AppKit keeps them in the middle of
@@ -2948,6 +2976,56 @@ class _AddTab extends StatelessWidget {
   }
 }
 
+/// New tab in a list down the side: a row of its own after the last tab,
+/// with a + and its name.
+class _NewTabRow extends StatelessWidget {
+  const _NewTabRow({required this.iconsOnly, required this.onTap});
+
+  final bool iconsOnly;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return TuiTooltip(
+      message: 'New tab',
+      child: Semantics(
+        container: true,
+        button: true,
+        label: 'New tab',
+        onTap: onTap,
+        excludeSemantics: true,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            height: 36,
+            child: Row(
+              mainAxisAlignment: iconsOnly
+                  ? MainAxisAlignment.center
+                  : MainAxisAlignment.start,
+              children: [
+                if (!iconsOnly) const SizedBox(width: _TabChip._inset),
+                Icon(Icons.add, size: _TabChip._iconSize, color: p.accent),
+                if (!iconsOnly) ...[
+                  const SizedBox(width: 6),
+                  Text(
+                    'New tab',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodySmall!.copyWith(color: p.muted),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Report a bug, tucked after +: an icon alone, which on its first press only
 /// slides its label out, and which opens the report on the next. It folds
 /// back after a few seconds or on a press anywhere else, so it takes no room
@@ -2956,7 +3034,11 @@ class _AddTab extends StatelessWidget {
 /// Reachable from the keyboard through Tab, Enter and Space, but never
 /// focused by itself, so a terminal keeps every key it is typed.
 class _BugButton extends StatefulWidget {
-  const _BugButton();
+  const _BugButton({this.reverse = false});
+
+  /// The label slides out to the left of the icon, for a column at the right
+  /// edge, where the icon must stay put.
+  final bool reverse;
 
   @override
   State<_BugButton> createState() => _BugButtonState();
@@ -3016,7 +3098,9 @@ class _BugButtonState extends State<_BugButton> {
             behavior: HitTestBehavior.opaque,
             child: AnimatedSize(
               duration: const Duration(milliseconds: 180),
-              alignment: Alignment.centerLeft,
+              alignment: widget.reverse
+                  ? Alignment.centerRight
+                  : Alignment.centerLeft,
               child: Container(
                 height: _TabChip._height,
                 constraints: const BoxConstraints(minWidth: _TabChip._height),
@@ -3027,6 +3111,9 @@ class _BugButtonState extends State<_BugButton> {
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
+                  textDirection: widget.reverse
+                      ? TextDirection.rtl
+                      : TextDirection.ltr,
                   children: [
                     Icon(Icons.bug_report_outlined, size: 16, color: p.accent),
                     if (_open) ...[
@@ -3035,6 +3122,7 @@ class _BugButtonState extends State<_BugButton> {
                         _label,
                         maxLines: 1,
                         softWrap: false,
+                        textDirection: TextDirection.ltr,
                         style: TextStyle(color: p.text, fontSize: 12),
                       ),
                     ],
