@@ -2346,7 +2346,7 @@ Future<void> _tmuxMake(List<String> names) async {
         [
           '-c',
           'exec tmux -vv -f /dev/null new-session -d -s "\$1" -x 80 -y 24 '
-              '"exec sleep 3600" </dev/null',
+              '</dev/null; true',
           'sh',
           name,
         ],
@@ -2367,7 +2367,7 @@ Future<void> _tmuxMake(List<String> names) async {
         'tmux new-session $name try $i: ${made.exitCode} ${made.stderr}; '
         'TERM=${Platform.environment['TERM']} '
         'TMUX_TMPDIR=${Platform.environment['TMUX_TMPDIR']} '
-        'sockets: ${Process.runSync('sh', ['-c', 'ls -la \$TMUX_TMPDIR/tmux-*/ 2>&1; tmux -V; ps -eo pid,args | grep "[t]mux" | cut -c1-120']).stdout}',
+        'sockets: ${Process.runSync('sh', ['-c', 'ls -la \$TMUX_TMPDIR/tmux-*/ 2>&1; tmux -V; tail -n 12 /tmux-server-*.log 2>&1 | cut -c1-160; ps -eo pid,args | grep "[t]mux" | cut -c1-120']).stdout}',
       );
       await Future<void>.delayed(const Duration(milliseconds: 750));
     }
