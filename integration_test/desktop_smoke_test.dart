@@ -11631,6 +11631,204 @@ touch '${done.path}'
     binding.shouldPropagateDevicePointerEvents = false;
   });
 
+  // #448. One menu at a time: the tab chip's menu, the ⋯ menu and a tab
+  // group's menu used to be open together on Windows, the ⋯ and the strip
+  // sitting above the navigator, whose barrier never saw the press. Every
+  // press here is the OS's own (xdotool, Win32 mouse_event), as a hand's.
+  // Each step prints a ✅ or ❌ line and the test fails at the end on any ❌,
+  // so one log shows every step. A Mac's Help is the native menu bar, outside
+  // Flutter, so it does not run there.
+  _test(
+    'one menu is open at a time: the tab, the ⋯ and a tab group menu',
+    skip: Platform.isMacOS
+        ? "a Mac's Help is the native menu bar, not a menu Flutter draws"
+        : Platform.isLinux &&
+              Process.runSync('sh', ['-c', 'command -v openbox']).exitCode != 0
+        ? 'maximizing wants a window manager, and openbox is not installed'
+        : null,
+    (tester) async {
+      final binding = IntegrationTestWidgetsFlutterBinding.instance;
+      binding.shouldPropagateDevicePointerEvents = true;
+      addTearDown(() => binding.shouldPropagateDevicePointerEvents = false);
+      await _launch(tester);
+      if (Platform.isLinux) {
+        await _window();
+        final wm = await Process.start('openbox', []);
+        addTearDown(wm.kill);
+        await _windowManagerReady(tester);
+      }
+      await _localShell(tester);
+      final failures = <String>[];
+      void check(String step, bool ok, String what) {
+        debugPrint('${ok ? '✅' : '❌'} one-menu $step: $what');
+        if (!ok) failures.add('$step: $what');
+      }
+
+      final close = find.byWidgetPredicate(
+        (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
+      );
+      Offset chip() => tester.getCenter(close.first) - const Offset(40, 0);
+      Future<void> leftClick(Offset local) async {
+        await _osMouse(tester, [
+          'move ${local.dx} ${local.dy}',
+          'down',
+          'sleep 60',
+          'up',
+        ]);
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      Future<void> settle() async {
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 250));
+        }
+      }
+
+      bool shown(String item) => _label(item).evaluate().isNotEmpty;
+      const tabMenu = 'Duplicate session';
+      const helpMenu = 'Zoom in';
+      Future<void> help() async {
+        await leftClick(tester.getCenter(_named('Help')));
+        await settle();
+      }
+
+      Future<void> chipMenu() async {
+        await _realRightClick(tester, chip());
+        await settle();
+      }
+
+      Future<void> groupMenu() async {
+        await _realRightClick(
+          tester,
+          tester.getCenter(find.byTooltip('Tab group')),
+        );
+        await settle();
+      }
+
+      Future<void> none() async {
+        await _escape(tester);
+        await settle();
+      }
+
+      // 0. Help on its own opens only its menu; Escape closes it.
+      await help();
+      check('0', shown(helpMenu) && !shown(tabMenu), 'Help alone opens only its menu');
+      await none();
+      check('0', !shown(helpMenu), 'Escape closes it');
+
+      // 1. The tab's menu, then ⋯: one menu, the ⋯ one.
+      await chipMenu();
+      check('1', shown(tabMenu), 'a right-click on the tab chip opens its menu');
+      await help();
+      check('1', shown(helpMenu), 'then ⋯ shows Zoom in');
+      check('1', !shown(tabMenu), 'and the tab menu is gone');
+      await none();
+
+      // 2. ⋯, then the tab's menu: only the tab's.
+      await help();
+      check('2', shown(helpMenu), '⋯ opens its menu first');
+      // The chip sits under the ⋯ menu's barrier, which takes a right-click
+      // as any press and closes the menu: one menu at most, then a second
+      // right-click opens the tab's.
+      await chipMenu();
+      check('2', !shown(helpMenu), 'a right-click on the chip leaves no Zoom in');
+      check('2', !(shown(tabMenu) && shown(helpMenu)), 'never both menus');
+      if (!shown(tabMenu)) {
+        debugPrint('one-menu 2: the first right-click only closed ⋯, as a barrier does');
+        await chipMenu();
+      }
+      check('2', shown(tabMenu), 'a right-click on the chip then shows the tab menu');
+      check('2', !shown(helpMenu), 'and no Zoom in with it');
+      await none();
+      check('2', !shown(tabMenu) && !shown(helpMenu), 'Escape leaves no menu at all');
+
+      // 3. An outside click, and Maximize with a menu open.
+      await help();
+      final body = tester.getCenter(find.byType(TerminalView).first);
+      await leftClick(body);
+      await settle();
+      check('3a', !shown(helpMenu), 'a click outside closes the ⋯ menu');
+      await chipMenu();
+      await leftClick(body);
+      await settle();
+      check('3a', !shown(tabMenu), 'a click outside closes the tab menu');
+      await help();
+      final restored = tester.view.physicalSize;
+      await leftClick(tester.getCenter(_named('Maximize')));
+      await _until(
+        tester,
+        () => _named('Restore').evaluate().isNotEmpty,
+        'the Maximize press to maximize the window',
+      );
+      await settle();
+      check('3b', tester.view.physicalSize != restored, 'Maximize maximized the window');
+      check('3b', !shown(helpMenu), 'with the ⋯ menu open, Maximize leaves no menu');
+      await help();
+      check('3b', shown(helpMenu), 'the ⋯ menu opens again while maximized');
+      await leftClick(tester.getCenter(_named('Restore')));
+      await _until(
+        tester,
+        () => _named('Maximize').evaluate().isNotEmpty,
+        'Restore to put the window back',
+      );
+      await settle();
+      check('3b', !shown(helpMenu) && !shown(tabMenu), 'with a menu open, Restore leaves none');
+      await leftClick(tester.getCenter(_named('Maximize')));
+      await _until(
+        tester,
+        () => _named('Restore').evaluate().isNotEmpty,
+        'Maximize again, with no menu open',
+      );
+      await settle();
+      check('3b', !shown(helpMenu) && !shown(tabMenu), 'Maximize with no menu open opens none');
+      await leftClick(tester.getCenter(_named('Restore')));
+      await _until(
+        tester,
+        () => _named('Maximize').evaluate().isNotEmpty,
+        'Restore after the empty Maximize',
+      );
+      await settle();
+
+      // 4. A tab group's menu, then ⋯: one menu. Two shells in one group.
+      await chipMenu();
+      await _pick(tester, 'Duplicate session');
+      await _until(tester, () => close.evaluate().length == 2, 'a second Local shell');
+      await settle();
+      await chipMenu();
+      await _pick(tester, 'Group with…');
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(_kind('SimpleDialogOption', 'TuiSheetOption').last);
+      await _until(
+        tester,
+        () => find.byTooltip('Tab group').evaluate().isNotEmpty,
+        'the two shells in one group',
+      );
+      await settle();
+      await groupMenu();
+      check('4', shown('Ungroup'), "a right-click on the group button opens the group's menu");
+      await help();
+      check('4', shown(helpMenu), 'then ⋯ shows Zoom in');
+      check('4', !shown('Ungroup') && !shown('Focus group'), 'and the group menu is gone');
+      await none();
+      await help();
+      await groupMenu();
+      check('4', !shown(helpMenu), 'a right-click on the group button leaves no Zoom in');
+      if (!shown('Ungroup')) await groupMenu();
+      check('4', shown('Ungroup') && !shown(helpMenu), 'a group menu after ⋯ is the only one');
+      await none();
+      await groupMenu();
+      await chipMenu();
+      check('4', !(shown(tabMenu) && shown('Ungroup')), 'never the tab and group menus together');
+      if (!shown(tabMenu)) await chipMenu();
+      check('4', shown(tabMenu) && !shown('Ungroup'), 'the tab menu replaces the group menu');
+      await none();
+
+      binding.shouldPropagateDevicePointerEvents = false;
+      await _closeTabs(tester);
+      expect(failures, isEmpty, reason: 'one menu: ${failures.join('; ')}');
+    },
+  );
+
   // #143: the line chat shows while a watched turn runs, as .maestro's
   // chat_progress checks it on Android, over a Local shell: Working… with its
   // seconds ticking, the tokens and the tool, gone at the turn's end; what a
