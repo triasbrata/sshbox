@@ -3528,7 +3528,7 @@ tab_strip() {
 # a title on the chip; the app saved the tag and the title and not the emptied
 # one; and a long press with a move on the label opens no menu.
 tab_tags() {
-  local status=0 chips x y saved lx ly closes
+  local status=0 chips x y saved lx ly
   tag_chip_menu() {
     chips=$(strip_chips)
     read -r x y <<<"$(printf '%s\n' "$chips" | sed -n 1p)"
@@ -3611,21 +3611,27 @@ for node in re.findall(r"<node [^>]*>", x):
   sleep 1
 
   # A tap on the label folds its tab away and a second tap brings it back.
-  closes=$(tag_closes)
-  adb shell input tap "$lx" "$ly"
-  sleep 1
-  if [ "$(tag_closes)" = "$((closes - 1))" ]; then
-    echo "✅ tab tags: a tap on the label folded its tab ($closes ✕ to $((closes - 1)))"
+  chips=$(strip_chips | grep -c .)
+  if tag_has 'Tag crew, open'; then
+    echo "✅ tab tags: the label starts open"
   else
-    echo "::error::tab tags: a tap on the label left $(tag_closes) ✕, wanted $((closes - 1))"
+    echo "::error::tab tags: the label does not start open"
     status=1
   fi
   adb shell input tap "$lx" "$ly"
   sleep 1
-  if [ "$(tag_closes)" = "$closes" ]; then
-    echo "✅ tab tags: a second tap unfolded it ($closes ✕)"
+  if tag_has 'Tag crew, folded' && [ "$(strip_chips | grep -c .)" -lt "$chips" ]; then
+    echo "✅ tab tags: a tap on the label folded it and its tab left the strip ($chips chips to $(strip_chips | grep -c .))"
   else
-    echo "::error::tab tags: a second tap left $(tag_closes) ✕, wanted $closes"
+    echo "::error::tab tags: a tap on the label did not fold it ($chips chips, now $(strip_chips | grep -c .))"
+    status=1
+  fi
+  adb shell input tap "$lx" "$ly"
+  sleep 1
+  if tag_has 'Tag crew, open' && [ "$(strip_chips | grep -c .)" = "$chips" ]; then
+    echo "✅ tab tags: a second tap unfolded it ($chips chips)"
+  else
+    echo "::error::tab tags: a second tap did not unfold it"
     status=1
   fi
 
