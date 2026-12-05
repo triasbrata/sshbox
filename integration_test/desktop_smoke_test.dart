@@ -2340,10 +2340,21 @@ Future<void> _tmuxMake(List<String> names) async {
     // A server just killed by the test before can still be going down.
     ProcessResult? made;
     for (var i = 0; i < 8; i++) {
-      made = await Process.run('tmux', [
-        'new-session', '-d', '-s', name, '-x', '80', '-y', '24', 'sleep 3600',
-      ]);
+      made = await Process.run(
+        'tmux',
+        [
+          '-f', '/dev/null', 'new-session', '-d', '-s', name,
+          '-x', '80', '-y', '24', 'exec sleep 3600',
+        ],
+        environment: {'TERM': 'xterm-256color'},
+      );
       if (made.exitCode == 0) break;
+      debugPrint(
+        'tmux new-session $name try $i: ${made.exitCode} ${made.stderr}; '
+        'TERM=${Platform.environment['TERM']} '
+        'TMUX_TMPDIR=${Platform.environment['TMUX_TMPDIR']} '
+        'sockets: ${Process.runSync('sh', ['-c', 'ls -la \$TMUX_TMPDIR/tmux-*/ 2>&1; tmux -V; ps -eo pid,args | grep "[t]mux" | cut -c1-120']).stdout}',
+      );
       await Future<void>.delayed(const Duration(milliseconds: 750));
     }
     expect(made!.exitCode, 0, reason: 'tmux new-session $name: ${made.stderr}');
