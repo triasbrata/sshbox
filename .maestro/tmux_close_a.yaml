@@ -30,7 +30,9 @@ env:
     timeout: 30000
 - assertVisible: "(?i)remind me when a computer has more than"
 - takeScreenshot: tmux-close-settings
-- tapOn: "sessions, 0 is never"
+- tapOn:
+    text: "[0-9]+"
+    below: "(?i)remind me when a computer has more than"
 - eraseText
 - inputText: "1"
 - pressKey: Enter

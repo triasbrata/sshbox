@@ -24,7 +24,9 @@ env:
     element: "(?i)remind me when a computer has more than"
     direction: DOWN
     timeout: 30000
-- tapOn: "sessions, 0 is never"
+- tapOn:
+    text: "[0-9]+"
+    below: "(?i)remind me when a computer has more than"
 - eraseText
 - inputText: "0"
 - pressKey: Enter
@@ -57,7 +59,9 @@ env:
     element: "(?i)remind me when a computer has more than"
     direction: DOWN
     timeout: 30000
-- tapOn: "sessions, 0 is never"
+- tapOn:
+    text: "[0-9]+"
+    below: "(?i)remind me when a computer has more than"
 - eraseText
 - inputText: "5"
 - pressKey: Enter
