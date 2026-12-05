@@ -44,16 +44,15 @@ env:
     visible: "Generate"
     timeout: 10000
 - tapOn: "Generate"
-- extendedWaitUntil:
-    visible: "(?s)ssh-ed25519 .*"
-    timeout: 60000
-- assertVisible: "(?s)SHA256:.*"
-
+# The panel is below the fold, and the key takes a moment to make.
 - scrollUntilVisible:
     element:
       text: "Install on this host"
     direction: DOWN
     centerElement: true
+    timeout: 90000
+- assertVisible: "(?s)ssh-ed25519 .*"
+- assertVisible: "(?s)SHA256:.*"
 - tapOn: "Install on this host"
 - extendedWaitUntil:
     visible: "(?s)Key added.*"
