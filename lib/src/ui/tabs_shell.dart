@@ -1586,7 +1586,7 @@ class _TabStripState extends State<TabStrip> {
 
   void _tapChip(String id, VoidCallback select, String auto) {
     if (!isDesktop || widget.tagging == null) return select();
-    if (_tappedId == id) {
+    if (false && _tappedId == id) {
       _tappedTimer?.cancel();
       _tappedId = null;
       appLog.add('action tab double click');
