@@ -28,7 +28,7 @@ cd "$ROOT"
 UNITS=(smoke connect_and_keybar
   tabs file_browser logs duplicate_session dotfiles card_tap_reconnect
   port_forward_no_host terminal_selection
-  single_instance jeansh_open2 jeansh_open open_notify_hardening share_text share_chat chat_continue_cwd
+  single_instance ssh_keygen jeansh_open2 jeansh_open open_notify_hardening share_text share_chat chat_continue_cwd
   chat_version chat_code_copy chat_scroll chat_tool_rows chat_mermaid chat_two_way
   html_tab html_site tab_close_narrow chat_session_status chat_progress
   chat_working_backstop
@@ -3334,6 +3334,30 @@ EOS
   return "$JO2_STATUS"
 }
 
+# #434: a key made in Edit session is installed on the host, tried, and
+# installing it again changes nothing. ~/.ssh is left loose beforehand, as a
+# careless setup leaves it: sshd's StrictModes refuses a world-writable
+# authorized_keys, so the install has to put the modes right. The flow
+# (.maestro/ssh_keygen.yaml) drives the app; what is on the host is read here.
+ssh_keygen() {
+  local home=/home/$SSH_USER st=0 modes lines
+  sudo -u "$SSH_USER" -H sh -c 'rm -rf "$HOME/.ssh"; mkdir -m 777 "$HOME/.ssh"; : > "$HOME/.ssh/authorized_keys"; chmod 666 "$HOME/.ssh/authorized_keys"'
+  local t0; t0=$(date +%s)
+  flow ssh_keygen || { echo "::error::ssh_keygen: the flow failed"; st=1; }
+  local logins
+  logins=$(sudo journalctl --since "@$t0" --no-pager 2>/dev/null | grep -c "Accepted publickey for $SSH_USER")
+  if [ "${logins:-0}" -ge 1 ]; then echo "✅ the key signed in ($logins public key login)"
+  else echo "::error::ssh_keygen: sshd logged no public key login for $SSH_USER"; st=1; fi
+  modes=$(sudo stat -c '%a' "$home/.ssh" "$home/.ssh/authorized_keys" 2>&1 | tr '\n' ' ')
+  if [ "$modes" = "700 600 " ]; then echo "✅ ~/.ssh 700, authorized_keys 600"
+  else echo "::error::ssh_keygen: modes were [$modes], expected [700 600 ]"; st=1; fi
+  lines=$(sudo grep -c '^ssh-ed25519 ' "$home/.ssh/authorized_keys" 2>/dev/null)
+  if [ "$lines" = 1 ]; then echo "✅ one key line, installed twice"
+  else echo "::error::ssh_keygen: $lines key lines, expected 1"; st=1; fi
+  sudo -u "$SSH_USER" -H sh -c 'rm -rf "$HOME/.ssh"'
+  return "$st"
+}
+
 # #261: a tmux tab keeps its program's mouse modes across a reattach. The host
 # runs its tabs in tmux for this block (the flows switch it on and off); a
 # stand-in program (tools/e2e_mouse_tui.py) logs what it is typed, which is
@@ -4718,6 +4742,7 @@ for name in tabs file_browser logs duplicate_session dotfiles card_tap_reconnect
   eval "u_$name() { report $name flow $name; }"
 done
 u_single_instance() { report single_instance single_instance; }
+u_ssh_keygen() { report ssh_keygen ssh_keygen; }
 u_jeansh_open2() { report_bare jeansh_open2 jeansh_open2; }
 u_jeansh_open() { report jeansh_open jeansh_open; }
 u_open_notify_hardening() { report_bare open_notify_hardening open_notify_hardening; }

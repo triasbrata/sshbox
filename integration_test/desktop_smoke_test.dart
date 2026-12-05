@@ -822,25 +822,41 @@ final _winSshSkip = !Platform.isWindows
     : null;
 
 /// A tab on the job's own sshd, connected and showing a prompt.
-Future<TerminalView> _winSshTab(WidgetTester tester) async {
+Future<TerminalView> _winSshTab(WidgetTester tester) => _sshTab(
+  tester,
+  id: 'e2e-ssh-win',
+  label: 'e2e sshd',
+);
+
+/// [_winSshTab] under any id and label, on any platform whose job has the sshd
+/// (SSH_USER and SSH_PASSWORD): the host saved with its password, its card
+/// tapped, the host key trusted.
+Future<TerminalView> _sshTab(
+  WidgetTester tester, {
+  required String id,
+  required String label,
+  bool password = true,
+}) async {
   final user = Platform.environment['SSH_USER']!;
-  final password = Platform.environment['SSH_PASSWORD']!;
+  final secret = Platform.environment['SSH_PASSWORD']!;
   final secrets = KeystoreSecretStore();
   final hosts = HostRepository(secrets);
-  const id = 'e2e-ssh-win';
-  await secrets
-      .write(SecretKeys.password(id), password)
-      .timeout(
-        const Duration(seconds: 30),
-        onTimeout: () => fail('the credential store never took the password'),
-      );
+  if (password) {
+    await secrets
+        .write(SecretKeys.password(id), secret)
+        .timeout(
+          const Duration(seconds: 30),
+          onTimeout: () =>
+              fail('the credential store never took the password'),
+        );
+  }
   await hosts.upsert(
-    HostProfile(id: id, label: 'e2e sshd', host: '127.0.0.1', username: user),
+    HostProfile(id: id, label: label, host: '127.0.0.1', username: user),
   );
   addTearDown(() => hosts.delete(id));
   await _launch(tester);
   await _closeTabs(tester);
-  await tester.tap(_homeCard('e2e sshd'));
+  await tester.tap(_homeCard(label));
   TerminalView? view() => find
       .byType(TerminalView)
       .evaluate()
@@ -3606,6 +3622,200 @@ touch '${done.path}'
         withOne,
         reason: 'a host saved with no password made an entry',
       );
+    },
+  );
+
+  // #434, Linux: Set up a key on a connected SSH tab, as a person does it.
+  // Right-click the tab, Edit session…, Set up a key instead, Generate: the
+  // panel shows the ssh-ed25519 line and its SHA256 fingerprint; Install on this
+  // host puts the line in the host's ~/.ssh/authorized_keys (the job's own sshd,
+  // StrictModes on, the directory and file made loose beforehand so sshd would
+  // refuse them as they are): ~/.ssh comes out 0700 and the file 0600, Test
+  // signs in with the key alone, Save keeps it, and with the password gone the
+  // host still connects. The negatives: installing again says the host already
+  // trusts the key and the file is as it was; two passphrases that differ make
+  // no key; the Home card's Edit has no Set up a key instead and its key panel
+  // no Install. Mutations: the dedupe off gives a second line; no chmod leaves
+  // sshd refusing the key at Test.
+  _test(
+    'a key made in Edit session is installed on the host, tested, saved and '
+    'signs in alone',
+    skip: !Platform.isLinux
+        ? 'the private sshd and its authorized_keys are the Linux job\'s'
+        : Platform.environment['CI'] != 'true' ||
+              (Platform.environment['SSH_USER'] ?? '').isEmpty ||
+              (Platform.environment['SSH_PASSWORD'] ?? '').isEmpty
+        ? 'needs the job\'s own sshd and its throwaway user'
+        : null,
+    (tester) async {
+      final user = Platform.environment['SSH_USER']!;
+      Future<String> asUser(String script) async {
+        final r = await Process.run('sudo', ['-H', '-u', user, 'sh', '-c', script]);
+        expect(r.exitCode, 0, reason: '$script: ${r.stderr}');
+        return '${r.stdout}'.trim();
+      }
+
+      // Loose, as a careless setup leaves them: sshd's StrictModes refuses a
+      // world-writable authorized_keys and directory.
+      await asUser(
+        r'rm -rf "$HOME/.ssh"; mkdir -m 777 "$HOME/.ssh"; '
+        r': > "$HOME/.ssh/authorized_keys"; chmod 666 "$HOME/.ssh/authorized_keys"',
+      );
+      addTearDown(() => asUser(r'rm -rf "$HOME/.ssh"'));
+      const id = 'e2e-keygen';
+      final secrets = KeystoreSecretStore();
+      final view = await _sshTab(tester, id: id, label: 'e2e keygen');
+      expect(view.terminal.buffer.lines.length, greaterThan(0));
+
+      Future<void> editSession() async {
+        // Edit session… is in the terminal pane's own menu, a right-click in it.
+        await tester.tapAt(
+          tester.getCenter(find.byType(TerminalView).first),
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        await _pick(tester, 'Edit session…');
+        await _until(
+          tester,
+          () => _label('Sign-in').evaluate().isNotEmpty,
+          "the session's editor",
+        );
+      }
+
+      Future<void> toast(String text) => _until(
+        tester,
+        () => find.textContaining(text).evaluate().isNotEmpty,
+        'a toast saying "$text"',
+        timeout: const Duration(seconds: 30),
+      );
+
+      await editSession();
+      // The connected tab offers the key; nothing is made yet.
+      expect(_label('Install on this host'), findsNothing);
+      await tester.ensureVisible(_label('Set up a key instead'));
+      await tester.tap(_label('Set up a key instead'));
+      await _until(
+        tester,
+        () => _label('Generate').evaluate().isNotEmpty,
+        'the key generator',
+      );
+
+      // Negative: two passphrases that differ make no key.
+      final fields = find.byWidgetPredicate((w) => w is EditableText && w.obscureText);
+      await _until(tester, () => fields.evaluate().length >= 2, 'the passphrase fields');
+      await tester.enterText(fields.at(0), 'one');
+      await tester.enterText(fields.at(1), 'two');
+      await tester.tap(_label('Generate'));
+      await _until(
+        tester,
+        () => find.textContaining('The two passphrases differ').evaluate().isNotEmpty,
+        'the passphrase mismatch to be said',
+      );
+      expect(find.byKey(const ValueKey('public-key-line')), findsNothing);
+      await tester.enterText(fields.at(0), '');
+      await tester.enterText(fields.at(1), '');
+
+      // Positive: Ed25519 is the default.
+      await tester.tap(_label('Generate'));
+      final lineFinder = find.byKey(const ValueKey('public-key-line'));
+      await _until(tester, () => lineFinder.evaluate().isNotEmpty, 'the public key panel',
+          timeout: const Duration(seconds: 60));
+      String panelLine() =>
+          (lineFinder.evaluate().first.widget as dynamic).data as String;
+      final line = panelLine();
+      expect(line, startsWith('ssh-ed25519 '));
+      final fingerprint =
+          (find.byKey(const ValueKey('public-key-fingerprint')).evaluate().first.widget
+                  as dynamic)
+              .data as String;
+      expect(fingerprint, startsWith('SHA256:'));
+
+      await tester.ensureVisible(_label('Install on this host'));
+      await tester.tap(_label('Install on this host'));
+      await toast('Key added');
+      expect(
+        await asUser(r'stat -c "%a" "$HOME/.ssh" "$HOME/.ssh/authorized_keys"'),
+        '700\n600',
+        reason: '~/.ssh and authorized_keys were not put right',
+      );
+      final keys = await asUser(r'cat "$HOME/.ssh/authorized_keys"');
+      expect(keys.split('\n').where((l) => l == line), hasLength(1));
+
+      // The offer to prove it: Test signs in with the key alone.
+      await _until(
+        tester,
+        () => _label('Test').evaluate().isNotEmpty,
+        'the offer to test the key',
+        timeout: const Duration(seconds: 30),
+      );
+      await tester.tap(_label('Test'));
+      await toast('Signed in with the key');
+
+      // Negative: installing again changes nothing.
+      final before = await asUser(r'sha256sum "$HOME/.ssh/authorized_keys"');
+      await tester.ensureVisible(_label('Install on this host'));
+      await tester.tap(_label('Install on this host'));
+      await toast('already trusts that key');
+      expect(await asUser(r'sha256sum "$HOME/.ssh/authorized_keys"'), before);
+      // The second offer to test is not wanted.
+      await _until(tester, () => _label('Cancel').evaluate().isNotEmpty, 'the second offer');
+      await tester.tap(_label('Cancel'));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(panelLine(), line, reason: 'a key was made anew');
+
+      // Save keeps the key, and with the password gone the host still opens.
+      await tester.ensureVisible(_label('Save'));
+      await tester.tap(_label('Save'));
+      await _until(
+        tester,
+        () => _label('Save').evaluate().isEmpty,
+        'the editor to close',
+      );
+      await secrets.write(SecretKeys.password(id), null);
+      await _closeTabs(tester);
+      await tester.tap(_homeCard('e2e keygen'));
+      TerminalView? shown() => find
+          .byType(TerminalView)
+          .evaluate()
+          .map((e) => e.widget as TerminalView)
+          .where((v) => v.focusNode?.hasFocus ?? false)
+          .firstOrNull;
+      await _until(
+        tester,
+        () {
+          if (_label('Trust').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust'));
+            return false;
+          }
+          final v = shown();
+          return v != null && _text(v).isNotEmpty;
+        },
+        'the host to connect with the key alone',
+        timeout: const Duration(seconds: 70),
+      );
+
+      // Negative: from Home's own Edit there is no connection to install on.
+      await _closeTabs(tester);
+      await tester.tapAt(
+        tester.getCenter(_homeCard('e2e keygen')),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await _pick(tester, 'Edit');
+      await _until(
+        tester,
+        () => _label('Generate key').evaluate().isNotEmpty,
+        "Home's editor",
+      );
+      expect(_label('Set up a key instead'), findsNothing);
+      await tester.ensureVisible(_label('Generate key'));
+      await tester.tap(_label('Generate key'));
+      await _until(tester, () => _label('Generate').evaluate().isNotEmpty, 'the generator');
+      await tester.tap(_label('Generate'));
+      await _until(tester, () => lineFinder.evaluate().isNotEmpty, "Home's key panel",
+          timeout: const Duration(seconds: 60));
+      expect(_label('Copy public key'), findsOneWidget);
+      expect(_label('Install on this host'), findsNothing);
     },
   );
 
@@ -11365,6 +11575,204 @@ touch '${done.path}'
     // In the body: the binding checks it is back before any tear-down runs.
     binding.shouldPropagateDevicePointerEvents = false;
   });
+
+  // #448. One menu at a time: the tab chip's menu, the ⋯ menu and a tab
+  // group's menu used to be open together on Windows, the ⋯ and the strip
+  // sitting above the navigator, whose barrier never saw the press. Every
+  // press here is the OS's own (xdotool, Win32 mouse_event), as a hand's.
+  // Each step prints a ✅ or ❌ line and the test fails at the end on any ❌,
+  // so one log shows every step. A Mac's Help is the native menu bar, outside
+  // Flutter, so it does not run there.
+  _test(
+    'one menu is open at a time: the tab, the ⋯ and a tab group menu',
+    skip: Platform.isMacOS
+        ? "a Mac's Help is the native menu bar, not a menu Flutter draws"
+        : Platform.isLinux &&
+              Process.runSync('sh', ['-c', 'command -v openbox']).exitCode != 0
+        ? 'maximizing wants a window manager, and openbox is not installed'
+        : null,
+    (tester) async {
+      final binding = IntegrationTestWidgetsFlutterBinding.instance;
+      binding.shouldPropagateDevicePointerEvents = true;
+      addTearDown(() => binding.shouldPropagateDevicePointerEvents = false);
+      await _launch(tester);
+      if (Platform.isLinux) {
+        await _window();
+        final wm = await Process.start('openbox', []);
+        addTearDown(wm.kill);
+        await _windowManagerReady(tester);
+      }
+      await _localShell(tester);
+      final failures = <String>[];
+      void check(String step, bool ok, String what) {
+        debugPrint('${ok ? '✅' : '❌'} one-menu $step: $what');
+        if (!ok) failures.add('$step: $what');
+      }
+
+      final close = find.byWidgetPredicate(
+        (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
+      );
+      Offset chip() => tester.getCenter(close.first) - const Offset(40, 0);
+      Future<void> leftClick(Offset local) async {
+        await _osMouse(tester, [
+          'move ${local.dx} ${local.dy}',
+          'down',
+          'sleep 60',
+          'up',
+        ]);
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      Future<void> settle() async {
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 250));
+        }
+      }
+
+      bool shown(String item) => _label(item).evaluate().isNotEmpty;
+      const tabMenu = 'Duplicate session';
+      const helpMenu = 'Zoom in';
+      Future<void> help() async {
+        await leftClick(tester.getCenter(_named('Help')));
+        await settle();
+      }
+
+      Future<void> chipMenu() async {
+        await _realRightClick(tester, chip());
+        await settle();
+      }
+
+      Future<void> groupMenu() async {
+        await _realRightClick(
+          tester,
+          tester.getCenter(find.byTooltip('Tab group')),
+        );
+        await settle();
+      }
+
+      Future<void> none() async {
+        await _escape(tester);
+        await settle();
+      }
+
+      // 0. Help on its own opens only its menu; Escape closes it.
+      await help();
+      check('0', shown(helpMenu) && !shown(tabMenu), 'Help alone opens only its menu');
+      await none();
+      check('0', !shown(helpMenu), 'Escape closes it');
+
+      // 1. The tab's menu, then ⋯: one menu, the ⋯ one.
+      await chipMenu();
+      check('1', shown(tabMenu), 'a right-click on the tab chip opens its menu');
+      await help();
+      check('1', shown(helpMenu), 'then ⋯ shows Zoom in');
+      check('1', !shown(tabMenu), 'and the tab menu is gone');
+      await none();
+
+      // 2. ⋯, then the tab's menu: only the tab's.
+      await help();
+      check('2', shown(helpMenu), '⋯ opens its menu first');
+      // The chip sits under the ⋯ menu's barrier, which takes a right-click
+      // as any press and closes the menu: one menu at most, then a second
+      // right-click opens the tab's.
+      await chipMenu();
+      check('2', !shown(helpMenu), 'a right-click on the chip leaves no Zoom in');
+      check('2', !(shown(tabMenu) && shown(helpMenu)), 'never both menus');
+      if (!shown(tabMenu)) {
+        debugPrint('one-menu 2: the first right-click only closed ⋯, as a barrier does');
+        await chipMenu();
+      }
+      check('2', shown(tabMenu), 'a right-click on the chip then shows the tab menu');
+      check('2', !shown(helpMenu), 'and no Zoom in with it');
+      await none();
+      check('2', !shown(tabMenu) && !shown(helpMenu), 'Escape leaves no menu at all');
+
+      // 3. An outside click, and Maximize with a menu open.
+      await help();
+      final body = tester.getCenter(find.byType(TerminalView).first);
+      await leftClick(body);
+      await settle();
+      check('3a', !shown(helpMenu), 'a click outside closes the ⋯ menu');
+      await chipMenu();
+      await leftClick(body);
+      await settle();
+      check('3a', !shown(tabMenu), 'a click outside closes the tab menu');
+      await help();
+      final restored = tester.view.physicalSize;
+      await leftClick(tester.getCenter(_named('Maximize')));
+      await _until(
+        tester,
+        () => _named('Restore').evaluate().isNotEmpty,
+        'the Maximize press to maximize the window',
+      );
+      await settle();
+      check('3b', tester.view.physicalSize != restored, 'Maximize maximized the window');
+      check('3b', !shown(helpMenu), 'with the ⋯ menu open, Maximize leaves no menu');
+      await help();
+      check('3b', shown(helpMenu), 'the ⋯ menu opens again while maximized');
+      await leftClick(tester.getCenter(_named('Restore')));
+      await _until(
+        tester,
+        () => _named('Maximize').evaluate().isNotEmpty,
+        'Restore to put the window back',
+      );
+      await settle();
+      check('3b', !shown(helpMenu) && !shown(tabMenu), 'with a menu open, Restore leaves none');
+      await leftClick(tester.getCenter(_named('Maximize')));
+      await _until(
+        tester,
+        () => _named('Restore').evaluate().isNotEmpty,
+        'Maximize again, with no menu open',
+      );
+      await settle();
+      check('3b', !shown(helpMenu) && !shown(tabMenu), 'Maximize with no menu open opens none');
+      await leftClick(tester.getCenter(_named('Restore')));
+      await _until(
+        tester,
+        () => _named('Maximize').evaluate().isNotEmpty,
+        'Restore after the empty Maximize',
+      );
+      await settle();
+
+      // 4. A tab group's menu, then ⋯: one menu. Two shells in one group.
+      await chipMenu();
+      await _pick(tester, 'Duplicate session');
+      await _until(tester, () => close.evaluate().length == 2, 'a second Local shell');
+      await settle();
+      await chipMenu();
+      await _pick(tester, 'Group with…');
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(_kind('SimpleDialogOption', 'TuiSheetOption').last);
+      await _until(
+        tester,
+        () => find.byTooltip('Tab group').evaluate().isNotEmpty,
+        'the two shells in one group',
+      );
+      await settle();
+      await groupMenu();
+      check('4', shown('Ungroup'), "a right-click on the group button opens the group's menu");
+      await help();
+      check('4', shown(helpMenu), 'then ⋯ shows Zoom in');
+      check('4', !shown('Ungroup') && !shown('Focus group'), 'and the group menu is gone');
+      await none();
+      await help();
+      await groupMenu();
+      check('4', !shown(helpMenu), 'a right-click on the group button leaves no Zoom in');
+      if (!shown('Ungroup')) await groupMenu();
+      check('4', shown('Ungroup') && !shown(helpMenu), 'a group menu after ⋯ is the only one');
+      await none();
+      await groupMenu();
+      await chipMenu();
+      check('4', !(shown(tabMenu) && shown('Ungroup')), 'never the tab and group menus together');
+      if (!shown(tabMenu)) await chipMenu();
+      check('4', shown(tabMenu) && !shown('Ungroup'), 'the tab menu replaces the group menu');
+      await none();
+
+      binding.shouldPropagateDevicePointerEvents = false;
+      await _closeTabs(tester);
+      expect(failures, isEmpty, reason: 'one menu: ${failures.join('; ')}');
+    },
+  );
 
   // #143: the line chat shows while a watched turn runs, as .maestro's
   // chat_progress checks it on Android, over a Local shell: Working… with its

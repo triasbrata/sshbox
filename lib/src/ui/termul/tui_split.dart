@@ -12,6 +12,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'termul_theme.dart';
+import 'tui_menu.dart';
 import 'tui_text.dart';
 
 /// Side-by-side vs stacked pane layout.
@@ -437,8 +438,6 @@ class _GroupLead extends StatefulWidget {
 }
 
 class _GroupLeadState extends State<_GroupLead> {
-  final _menu = GlobalKey<PopupMenuButtonState<String>>();
-
   bool get stacked => widget.stacked;
   VoidCallback? get onActivate => widget.onActivate;
   VoidCallback? get onFlip => widget.onFlip;
@@ -447,46 +446,46 @@ class _GroupLeadState extends State<_GroupLead> {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    return PopupMenuButton<String>(
-      key: _menu,
-      tooltip: 'Tab group',
-      padding: EdgeInsets.zero,
-      onSelected: (v) {
-        switch (v) {
-          case 'activate':
-            onActivate?.call();
-          case 'flip':
-            onFlip?.call();
-          case 'ungroup':
-            onUngroup?.call();
-        }
-      },
-      itemBuilder: (_) => [
-        PopupMenuItem(
-          value: 'activate',
-          enabled: onActivate != null,
-          child: const Text('Focus group'),
-        ),
-        PopupMenuItem(
-          value: 'flip',
-          enabled: onFlip != null,
-          child: Text(stacked ? 'Side by side' : 'Stacked'),
-        ),
-        PopupMenuItem(
-          value: 'ungroup',
-          enabled: onUngroup != null,
-          child: const Text('Ungroup'),
-        ),
-      ],
+    // One menu at a time: showTuiMenu closes any other that is open.
+    Future<void> open() async {
+      final v = await showTuiMenu<String>(
+        context,
+        anchor: context,
+        entries: [
+          TuiMenuItem(
+            value: 'activate',
+            enabled: onActivate != null,
+            label: 'Focus group',
+          ),
+          TuiMenuItem(
+            value: 'flip',
+            enabled: onFlip != null,
+            label: stacked ? 'Side by side' : 'Stacked',
+          ),
+          TuiMenuItem(
+            value: 'ungroup',
+            enabled: onUngroup != null,
+            label: 'Ungroup',
+          ),
+        ],
+      );
+      switch (v) {
+        case 'activate':
+          onActivate?.call();
+        case 'flip':
+          onFlip?.call();
+        case 'ungroup':
+          onUngroup?.call();
+      }
+    }
+
+    return Tooltip(
+      message: 'Tab group',
       child: InkWell(
-        onTap: onActivate,
+        onTap: onActivate ?? open,
         // With no tap of its own, the tap opens the menu, as upstream.
-        onLongPress: onActivate == null
-            ? null
-            : () => _menu.currentState?.showButtonMenu(),
-        onSecondaryTap: onActivate == null
-            ? null
-            : () => _menu.currentState?.showButtonMenu(),
+        onLongPress: onActivate == null ? null : open,
+        onSecondaryTap: onActivate == null ? null : open,
         child: SizedBox(
           width: 32,
           height: 28,

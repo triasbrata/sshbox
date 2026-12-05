@@ -57,7 +57,33 @@ class TuiMenuDivider<T> extends TuiMenuEntry<T> {
   const TuiMenuDivider();
 }
 
-/// Opens a Termul popup / context menu.
+/// The menus open right now, each as the route it was pushed as and the
+/// navigator holding it. Only one may be open: opening a menu closes the
+/// others first, and so does [closeOpenMenus] for a control that sits outside
+/// every navigator, whose barrier cannot take its press. App-wide, so a menu
+/// opened in one window closes the one open in another.
+final List<(NavigatorState, Route<dynamic>)> _openMenus = [];
+
+/// Closes every menu opened through [showTuiMenu], settling each one's
+/// future with null.
+void closeOpenMenus() {
+  for (final (navigator, route) in List.of(_openMenus)) {
+    if (!navigator.mounted || !route.isActive) continue;
+    if (route.isCurrent) {
+      navigator.pop();
+    } else {
+      navigator.removeRoute(route);
+    }
+  }
+  _openMenus.clear();
+}
+
+/// How many menus are open, for tests.
+@visibleForTesting
+int get openMenuCount => _openMenus.length;
+
+/// Opens a Termul popup / context menu. Any other menu already open closes
+/// first, so there is never more than one.
 ///
 /// Pass [at] (global coordinates) for pointer/long-press placement, or
 /// [anchor] to open below a widget (overflow menu). Prefer one of the two.
@@ -94,7 +120,9 @@ Future<T?> showTuiMenu<T>(
     );
   }
 
-  return showMenu<T>(
+  closeOpenMenus();
+  final navigator = Navigator.of(context);
+  final future = showMenu<T>(
     context: context,
     position: rect,
     elevation: 0,
@@ -105,6 +133,16 @@ Future<T?> showTuiMenu<T>(
     constraints: BoxConstraints(minWidth: minWidth, maxWidth: maxWidth),
     items: [for (final entry in entries) _toPopupEntry(entry, p, context)],
   );
+  // showMenu pushes its route at once, so it is the top one now; popUntil
+  // stops on the first route it is given and pops nothing.
+  Route<dynamic>? pushed;
+  navigator.popUntil((route) {
+    pushed = route;
+    return true;
+  });
+  final open = (navigator, pushed!);
+  _openMenus.add(open);
+  return future.whenComplete(() => _openMenus.remove(open));
 }
 
 PopupMenuEntry<T> _toPopupEntry<T>(
