@@ -36,7 +36,7 @@ UNITS=(smoke connect_and_keybar
   chat_effort chat_cwd
   folder_zip chat_outbox chat_outbox_reconnect chat_fixes
   chat_edit_previous chat_ask_watched chat_slash chat_ask chat_follow_jump
-  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip close_ask host_resume text_size_home soft_backspace
+  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip tab_tags close_ask host_resume text_size_home soft_backspace
   # Near the end, since they leave their session's tab open; text_size last.
   md_rich_text md_rich_caret md_rich_speed md_touch_scroll md_mermaid md_chrome editor_save file_editor text_size)
 if [ "${E2E_UNITS:-}" = list ]; then
@@ -3518,6 +3518,83 @@ tab_strip() {
   return "$status"
 }
 
+# #449, tab tags and renaming on a touch screen: tab_tags_a makes a tag from a
+# tab's long-press menu, takes the tab out again, tags it as crew, opens the
+# label's menu, folds and unfolds the tag with taps and renames a tab to prod;
+# this block then reads what the app saved (crew and prod, not the emptied
+# work), and tries a long press with a move on the label, which opens no menu.
+tab_tags() {
+  local status=0 saved x y
+  flow tab_tags_a || status=1
+  sleep 2
+  saved=$(adb shell "run-as $APP_PKG cat shared_prefs/FlutterSharedPreferences.xml" 2>/dev/null)
+  if printf '%s' "$saved" | grep -q '&quot;crew&quot;'; then
+    echo "✅ tab tags: the tag crew is saved"
+  else
+    echo "::error::tab tags: the tag crew was not saved"
+    status=1
+  fi
+  if printf '%s' "$saved" | grep -q '&quot;prod&quot;'; then
+    echo "✅ tab tags: the title prod is saved"
+  else
+    echo "::error::tab tags: the title prod was not saved"
+    status=1
+  fi
+  if printf '%s' "$saved" | grep -q '&quot;work&quot;'; then
+    echo "::error::tab tags: the emptied tag work is still saved"
+    status=1
+  else
+    echo "✅ tab tags: the emptied tag work is not saved"
+  fi
+
+  # A long press on the label that moves is a drag: no menu opens.
+  read -r x y <<<"$(strip_dump | python3 -c '
+import re, sys
+x = sys.stdin.read()
+for node in re.findall(r"<node [^>]*>", x):
+    if re.search(r"(?:text|content-desc)=\"crew\"", node):
+        b = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", node)
+        l, t, r, bt = map(int, b.groups())
+        print((l + r) // 2, (t + bt) // 2)
+        break
+')"
+  if [ -z "$x" ]; then
+    echo "::error::tab tags: the crew label was not found on the strip"
+    status=1
+  else
+    adb shell input motionevent DOWN "$x" "$y"
+    sleep 1
+    adb shell input motionevent MOVE "$((x + 40))" "$y"
+    sleep 0.2
+    adb shell input motionevent MOVE "$((x + 120))" "$y"
+    sleep 0.2
+    adb shell input motionevent UP "$((x + 120))" "$y"
+    sleep 2
+    if strip_dump | grep -q 'Rename tag'; then
+      echo "::error::tab tags: a long press and a move on the label opened its menu"
+      status=1
+    else
+      echo "✅ tab tags: a long press and a move on the label opened no menu"
+    fi
+    # Negative: a long press that does not move opens the label's menu.
+    adb shell input swipe "$x" "$y" "$x" "$y" 1000
+    sleep 1
+    if strip_dump | grep -q 'Rename tag'; then
+      echo "✅ tab tags: a long press with no move opened the label's menu"
+    else
+      echo "::error::tab tags: a long press with no move opened no label menu"
+      status=1
+    fi
+    adb shell input keyevent 4
+    sleep 1
+  fi
+
+  flow tab_tags_b || status=1
+  find "$ROOT" "$HOME/.maestro" -maxdepth 6 -name 'tab-tags-*.png' \
+    -exec mv -f {} "$EVIDENCE/" \; 2>/dev/null
+  return "$status"
+}
+
 # The view tree, as uiautomator dumps it.
 strip_dump() {
   adb shell uiautomator dump /sdcard/strip.xml >/dev/null 2>&1
@@ -4771,7 +4848,7 @@ u_chat_fixes() { report_bare chat_fixes chat_fixes; }
 u_chat_edit_previous() { gate chat_edit_previous chat_edit_previous; }
 u_chat_follow_jump() { gate chat_follow_jump chat_follow_jump; }
 for name in chat_ask_watched chat_slash chat_ask \
-  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip close_ask host_resume text_size_home soft_backspace; do
+  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip tab_tags close_ask host_resume text_size_home soft_backspace; do
   eval "u_$name() { report $name $name; }"
 done
 # Not swipe_cursor, which reads the shell's working directory off the tab's
