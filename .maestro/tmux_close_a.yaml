@@ -78,9 +78,12 @@ env:
 - back
 - assertNotVisible: "Resume a tmux session"
 
-# ✕ on a tab with Keep it running: the session stays, and the tab says so.
+# ✕ on a tab with Keep it running: the session stays (the host is asked after
+# this flow). The toast lives a second, too short for Maestro to catch reliably,
+# so it is optional here; the desktop test asserts it.
 - tapOn: "Close ${HOST_LABEL}.*"
 - extendedWaitUntil:
     visible: "(?s).*Left sshbox-.*running on.*"
     timeout: 5000
+    optional: true
 - takeScreenshot: tmux-close-left-running
