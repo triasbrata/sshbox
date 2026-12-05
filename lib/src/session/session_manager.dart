@@ -2657,7 +2657,7 @@ class SessionManager extends ChangeNotifier {
       if (_tabOrder.isNotEmpty) 'order': _tabOrder,
       if (_tags.isNotEmpty) ...{
         'tags': [for (final tag in _tags) tag.toJson()],
-        'tagOf': _tabTags,
+        'tagOf': const <String, String>{},
       },
       if (_tabTitles.isNotEmpty) 'titles': _tabTitles,
       if (_sideWidth != 200) 'sideWidth': _sideWidth,
