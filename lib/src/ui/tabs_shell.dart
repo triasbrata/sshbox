@@ -40,6 +40,8 @@ import 'settings_page.dart' show askBeforeClosing;
 import 'right_click.dart';
 import 'tab_groups.dart';
 import 'tab_order.dart';
+import 'tab_tag_ui.dart';
+import 'tab_tags.dart';
 import 'terminal_page.dart';
 import 'title_bar.dart';
 import 'toast.dart';
@@ -333,7 +335,36 @@ class _TabsShellState extends State<TabsShell> {
       }
     }
     final chosen = byId[id];
+    // What the tabs that move take along: their titles, and a tag only when
+    // every tab of it goes; a tab whose tag stays behind leaves it.
+    final sessions = widget.sessions;
+    final keyOf = _keyMap(tabs, databases, sessions.transfersTab);
+    final moving = {for (final i in ids) ?keyOf[i]};
+    final live = keyOf.values.toSet();
+    final whole = {
+      for (final tag in sessions.tags)
+        if (() {
+          final members = [
+            for (final e in sessions.tabTags.entries)
+              if (e.value == tag.id && live.contains(e.key)) e.key,
+          ];
+          return members.isNotEmpty && members.every(moving.contains);
+        }())
+          tag.id,
+    };
     return TabMove(
+      keys: moving.toList(),
+      titles: {
+        for (final key in moving) key: ?sessions.tabTitles[key],
+      },
+      tags: [
+        for (final tag in sessions.tags)
+          if (whole.contains(tag.id)) tag.copy(),
+      ],
+      tagged: {
+        for (final e in sessions.tabTags.entries)
+          if (moving.contains(e.key) && whole.contains(e.value)) e.key: e.value,
+      },
       sessionIds: [
         for (final session in widget.sessions.sessions)
           if (ids.contains(
@@ -475,6 +506,83 @@ class _TabsShellState extends State<TabsShell> {
 
   final _stripKey = GlobalKey<_TabStripState>();
   final _contentKey = GlobalKey();
+
+  /// Every tab's stable key, by its id: what its order, tag and title are
+  /// kept under.
+  Map<String, String> _keyMap(
+    List<TabRef> tabs,
+    List<DbTab> databases,
+    bool showTransfers,
+  ) => uniqueKeys({
+    for (final tab in tabs) _idOf(tab): _stableKey(tab),
+    for (final tab in databases) _dbIdOf(tab): 'db:${tab.db.id}',
+    if (showTransfers) _transfersId: 'transfers',
+  });
+
+  /// What the strip is given to show and change tags and titles with, over
+  /// the tabs [keys] names.
+  TabTagging _tagging(Map<String, String> keys) {
+    final sessions = widget.sessions;
+    List<String> keysOf(List<String> ids) => [for (final id in ids) ?keys[id]];
+    return TabTagging(
+      tags: sessions.tags,
+      tagOf: {
+        for (final e in keys.entries) e.key: ?sessions.tabTags[e.value],
+      },
+      titles: {
+        for (final e in keys.entries) e.key: ?sessions.tabTitles[e.value],
+      },
+      onNewTag: (ids, name, color) =>
+          sessions.newTag(keysOf(ids), name, color),
+      onSetTag: (ids, tag) => sessions.setTag(keysOf(ids), tag),
+      onToggle: sessions.toggleTag,
+      onRenameTag: sessions.renameTag,
+      onColorTag: sessions.colorTag,
+      onUngroup: sessions.ungroupTag,
+      onCloseAll: (tagId, ids) => _closeTag(ids, keysOf(ids)),
+      onRenameTab: (id, title) {
+        final key = keys[id];
+        if (key != null) sessions.setTabTitle(key, title);
+      },
+    );
+  }
+
+  /// Close all tabs in a tag: one question for the lot where Settings asks
+  /// before closing or a shell in it runs something, then each tab goes the
+  /// way its own ✕ sends it.
+  Future<void> _closeTag(List<String> ids, List<String> keys) async {
+    var running = false;
+    for (final id in ids) {
+      final tab = _tabs().where((tab) => _idOf(tab) == id).firstOrNull;
+      if (tab != null &&
+          tab.kind == TabKind.terminal &&
+          tab.session.isConnected) {
+        final now = await tab.session.foreground();
+        if (!mounted) return;
+        if (now != null && !now.shellInForeground) running = true;
+      }
+    }
+    if (askBeforeClosing.value || running) {
+      final ok = await showTuiConfirmDialog(
+        context,
+        title: 'close tabs',
+        message: ids.length == 1
+            ? 'Close this tab?'
+            : 'Close ${ids.length} tabs?',
+        detail: running ? 'The program running in a shell will end.' : null,
+        confirmLabel: 'Close tabs',
+        cancelLabel: 'Keep them',
+      );
+      if (!ok) return;
+    }
+    if (!mounted) return;
+    appLog.add('action tab tag close all');
+    for (final id in ids) {
+      await _closeById(id);
+      if (!mounted) return;
+    }
+    widget.sessions.forgetTabs(keys);
+  }
 
   /// A tab's name that survives a restart, for the order it was dragged to:
   /// its shell's tmux name, which is saved with it, and what it shows.
@@ -901,11 +1009,7 @@ class _TabsShellState extends State<TabsShell> {
 
     // The tabs as the user dragged them, each named by what survives a
     // restart; two tabs with one name still keep an order apiece.
-    final keys = uniqueKeys({
-      for (final tab in tabs) _idOf(tab): _stableKey(tab),
-      for (final tab in databases) _dbIdOf(tab): 'db:${tab.db.id}',
-      if (showTransfers) _transfersId: 'transfers',
-    });
+    final keys = _keyMap(tabs, databases, showTransfers);
     final order = applyTabOrder(
       ids,
       (id) => keys[id]!,
@@ -1008,6 +1112,7 @@ class _TabsShellState extends State<TabsShell> {
       side: side,
       onReorder: (ids) =>
           widget.sessions.setTabOrder([for (final id in ids) keys[id]!]),
+      tagging: _tagging(keys),
     );
     final content = KeyedSubtree(
       key: _contentKey,
@@ -1142,7 +1247,11 @@ class TabStrip extends StatefulWidget {
     this.order,
     this.onReorder,
     this.side,
+    this.tagging,
   });
+
+  /// The tab tags and titles, and how to change them. Null offers neither.
+  final TabTagging? tagging;
 
   /// What a tab's Move to window says, or null where tabs cannot move.
   final String? moveLabel;
@@ -1232,19 +1341,22 @@ String _nameOf(TabRef tab) => switch (tab.kind) {
 /// list of windows a tab can move to.
 String activeTabName(SessionManager sessions) {
   final db = sessions.activeDb;
-  if (db != null) return db.title;
-  if (sessions.transfersActive) return 'Transfers';
+  if (db != null) return sessions.tabTitles['db:${db.db.id}'] ?? db.title;
+  if (sessions.transfersActive) {
+    return sessions.tabTitles['transfers'] ?? 'Transfers';
+  }
   final id = sessions.activeId;
   final session = id == null
       ? null
       : sessions.sessions.where((s) => s.id == id).firstOrNull;
   if (session == null) return 'Home';
-  return _nameOf((
+  final tab = (
     session: session,
     kind: sessions.activeKind,
     path: sessions.activePath,
     web: sessions.activeWeb,
-  ));
+  );
+  return sessions.tabTitles[_TabsShellState._stableKey(tab)] ?? _nameOf(tab);
 }
 
 /// The same, for a database's tab.
@@ -1275,6 +1387,10 @@ class _TabStripState extends State<TabStrip> {
   final _scroll = ScrollController();
   final _scrollKey = GlobalKey();
   List<Object> _slotList = const [];
+
+  /// Every slot in the order they sit in, tags' labels in and what a folded
+  /// tag hides too; [_slotList] is what of it is drawn.
+  List<Object> _fullList = const [];
   Object? _dragging;
   int? _dropAt;
   int? _pointer;
@@ -1300,6 +1416,7 @@ class _TabStripState extends State<TabStrip> {
   @override
   void dispose() {
     _armTimer?.cancel();
+    _tappedTimer?.cancel();
     _scroll.dispose();
     titleBar.removeListener(_onTitleBar);
     FocusManager.instance.removeEarlyKeyEventHandler(_onPaneKey);
@@ -1415,7 +1532,166 @@ class _TabStripState extends State<TabStrip> {
     if (event is PointerCancelEvent || from < 0 || at == null) return;
     if (at == from || at == from + 1) return;
     appLog.add('action tab reorder');
-    widget.onReorder?.call(moveSlot(_slotList, from, at));
+    final tagging = widget.tagging;
+    if (tagging == null) {
+      widget.onReorder?.call(moveSlot(_slotList, from, at));
+      return;
+    }
+    // Dropped among tags: where it lands says which tag a tab is in, and a
+    // tag's label takes its tabs along.
+    final full = _fullList;
+    final drop = moveWithTags(
+      full,
+      full.indexOf(slot),
+      at >= _slotList.length ? null : full.indexOf(_slotList[at]),
+      _tagOfSlot,
+    );
+    if (slot is! TagLabel && drop.changed) {
+      tagging.onSetTag(_idsOf(slot), drop.tag);
+    }
+    widget.onReorder?.call([
+      for (final s in drop.full)
+        if (s is TabGroup) ...s.ids else if (s is String) s,
+    ]);
+  }
+
+  /// The tag the slot's tab, or its group's, is in.
+  String? _tagOfSlot(Object slot) {
+    final tagging = widget.tagging;
+    if (tagging == null || slot is TagLabel) return null;
+    if (slot is TabGroup) {
+      for (final id in slot.ids) {
+        final tag = tagging.tagOf[id];
+        if (tag != null) return tag;
+      }
+      return null;
+    }
+    return tagging.tagOf[slot as String];
+  }
+
+  /// The tab ids a slot holds: a group's tabs, or the tab itself.
+  List<String> _idsOf(Object slot) =>
+      slot is TabGroup ? [...slot.ids] : [slot as String];
+
+  /// [id] and the tabs grouped with it, which go in a tag together.
+  List<String> _withGroup(String id) => [
+    ...widget.groups?.of(id)?.ids ?? [id],
+  ];
+
+  /// What a tab is called on the strip: the title the user gave it, else its
+  /// own name.
+  String _nameFor(TabRef tab) =>
+      widget.tagging?.titles[_idOf(tab)] ?? _nameOf(tab);
+
+  /// The tab whose chip was tapped a moment ago, so a second tap on it is a
+  /// double-click, which on a desktop asks for Rename tab…. Tracked here and
+  /// not left to a double-tap recogniser, which would hold every single tap
+  /// back to see whether another follows.
+  String? _tappedId;
+  Timer? _tappedTimer;
+
+  void _tapChip(String id, VoidCallback select, String auto) {
+    if (!isDesktop || widget.tagging == null) return select();
+    if (_tappedId == id) {
+      _tappedTimer?.cancel();
+      _tappedId = null;
+      appLog.add('action tab double click');
+      unawaited(_renameTab(id, auto));
+      return;
+    }
+    select();
+    _tappedId = id;
+    _tappedTimer?.cancel();
+    _tappedTimer = Timer(kDoubleTapTimeout, () => _tappedId = null);
+  }
+
+  Future<void> _addToTag(String id) async {
+    final tagging = widget.tagging;
+    if (tagging == null) return;
+    final ids = _withGroup(id);
+    final pick = await showPickTagDialog(
+      context,
+      tagging.tags,
+      except: tagging.tagOf[id],
+    );
+    if (pick == null || !mounted) return;
+    if (pick.isNotEmpty) {
+      widget.tagging?.onSetTag(ids, pick);
+      return;
+    }
+    final made = await showTagDialog(
+      context,
+      title: 'New tag',
+      confirm: 'Create',
+      name: '',
+      color: tagColors.first,
+    );
+    if (made == null || !mounted) return;
+    widget.tagging?.onNewTag(ids, made.name, made.color);
+  }
+
+  Future<void> _renameTab(String id, String auto) async {
+    final title = await showRenameTabDialog(
+      context,
+      widget.tagging?.titles[id] ?? '',
+      auto,
+    );
+    if (title == null || !mounted) return;
+    widget.tagging?.onRenameTab(id, title);
+  }
+
+  /// What a tab's menu offers towards tags and its title.
+  List<(String, VoidCallback)> _tagMenu(String id, String auto) {
+    final tagging = widget.tagging;
+    if (tagging == null) return const [];
+    return [
+      ('Add to tag…', () => unawaited(_addToTag(id))),
+      if (tagging.tagOf[id] != null)
+        ('Remove from tag', () => tagging.onSetTag(_withGroup(id), null)),
+      ('Rename tab…', () => unawaited(_renameTab(id, auto))),
+    ];
+  }
+
+  /// A tag label's menu.
+  List<(String, VoidCallback)> _tagLabelMenu(TabTag tag) {
+    final tagging = widget.tagging!;
+    return [
+      (
+        'Rename tag…',
+        () async {
+          final r = await showTagDialog(
+            context,
+            title: 'Rename tag',
+            confirm: 'Rename',
+            name: tag.name,
+          );
+          if (r != null && mounted) tagging.onRenameTag(tag.id, r.name);
+        },
+      ),
+      (
+        'Colour…',
+        () async {
+          final r = await showTagDialog(
+            context,
+            title: 'Tag colour',
+            confirm: 'Colour',
+            color: tag.color,
+          );
+          if (r != null && mounted) tagging.onColorTag(tag.id, r.color);
+        },
+      ),
+      ('Ungroup', () => tagging.onUngroup(tag.id)),
+      (
+        'Close all tabs in tag',
+        () => unawaited(
+          tagging.onCloseAll(tag.id, [
+            for (final slot in _fullList)
+              if (slot is! TagLabel && _tagOfSlot(slot) == tag.id)
+                ..._idsOf(slot),
+          ]),
+        ),
+      ),
+    ];
   }
 
   /// [child], the slot's chip or group, taking a drag and drawing where it
@@ -1457,9 +1733,11 @@ class _TabStripState extends State<TabStrip> {
       if (widget.showTransfers) _transfersId,
     ];
     final names = [
-      ...widget.tabs.map(_nameOf),
-      ...widget.databases.map((tab) => tab.title),
-      if (widget.showTransfers) 'Transfers',
+      ...widget.tabs.map(_nameFor),
+      ...widget.databases.map(
+        (tab) => widget.tagging?.titles[_dbIdOf(tab)] ?? tab.title,
+      ),
+      if (widget.showTransfers) widget.tagging?.titles[_transfersId] ?? 'Transfers',
     ];
     final index = widget.activeIndex - 1;
     if (index < 0 || index >= ids.length) {
@@ -1665,6 +1943,15 @@ class _TabStripState extends State<TabStrip> {
       swap: grouped ? () => groups!.swap(id) : null,
       closePane: ops.close,
       move: ops.move,
+      addToTag: widget.tagging == null
+          ? null
+          : () => unawaited(_addToTag(id)),
+      removeFromTag: widget.tagging?.tagOf[id] == null
+          ? null
+          : () => widget.tagging!.onSetTag(_withGroup(id), null),
+      renameTab: widget.tagging == null
+          ? null
+          : () => unawaited(_renameTab(id, _nameOf(tab))),
       editSession: widget.onEditHost == null || isLocalHostId(session.host.id)
           ? null
           : () => widget.onEditHost!(session),
@@ -1788,6 +2075,43 @@ class _TabStripState extends State<TabStrip> {
     selects[id]?.call();
   }
 
+  /// A tag's label on the strip: its name in its colour, a tap folding and
+  /// unfolding its tabs.
+  Widget _tagLabel(TagLabel label) {
+    final tagging = widget.tagging!;
+    final tag = tagging.tags.firstWhere((t) => t.id == label.tagId);
+    return _TagChip(
+      tag: tag,
+      onTap: () => tagging.onToggle(tag.id),
+      menu: _tagLabelMenu(tag),
+    );
+  }
+
+  /// [chip], a tab's or a group's, with a line of its tag's colour along the
+  /// edge that is clear of the one marking the tab in front.
+  Widget _tagged(Object slot, Widget chip) {
+    final tagId = _tagOfSlot(slot);
+    final tagging = widget.tagging;
+    if (tagId == null || tagging == null) return chip;
+    final tag = tagging.tags.where((t) => t.id == tagId).firstOrNull;
+    if (tag == null) return chip;
+    final color = tagColor(TermulThemeData.of(context).palette, tag.color);
+    final line = BorderSide(color: color, width: 2);
+    final right = widget.side == TabPosition.right;
+    return DecoratedBox(
+      position: DecorationPosition.foreground,
+      decoration: BoxDecoration(
+        border: _vertical
+            ? Border(
+                left: right ? line : BorderSide.none,
+                right: right ? BorderSide.none : line,
+              )
+            : Border(top: line),
+      ),
+      child: chip,
+    );
+  }
+
   /// A group on the strip: its button, then its tabs' own chips in pane
   /// order, in one outline, lit while the group is showing.
   Widget _groupChip(
@@ -1818,7 +2142,6 @@ class _TabStripState extends State<TabStrip> {
   Widget _sideList(
     TermulPalette p,
     List<Widget> strip,
-    Widget addTab,
     bool single,
     String? active,
   ) {
@@ -1850,29 +2173,58 @@ class _TabStripState extends State<TabStrip> {
                     selected: widget.activeIndex == 0,
                     onTap: () => widget.onSelect(null),
                   ),
+                  // The tabs, then New tab right after the last one, as a
+                  // browser's vertical tabs have it. A list longer than the
+                  // column scrolls under it, and the row stays at the foot
+                  // of the list.
                   Expanded(
-                    child: SingleChildScrollView(
-                      key: _scrollKey,
-                      controller: _scroll,
+                    child: Align(
+                      alignment: Alignment.topCenter,
                       child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: strip,
+                        children: [
+                          Flexible(
+                            child: SingleChildScrollView(
+                              key: _scrollKey,
+                              controller: _scroll,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: strip,
+                              ),
+                            ),
+                          ),
+                          _NewTabRow(
+                            iconsOnly: icons,
+                            onTap: () => widget.onSelect(null),
+                          ),
+                        ],
                       ),
                     ),
                   ),
+                  // Report a bug has the foot of the column to itself.
                   Container(
+                    height: _TabChip._height + 1,
+                    alignment: right
+                        ? Alignment.centerRight
+                        : Alignment.centerLeft,
                     decoration: BoxDecoration(
                       border: Border(top: BorderSide(color: p.border)),
                     ),
-                    child: ClipRect(
-                      child: icons
-                          ? Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                _AddTab(onTap: () => widget.onSelect(null)),
-                              ],
-                            )
-                          : addTab,
+                    // Its label slides out over the page beside a column too
+                    // narrow for it, so the icon keeps its place.
+                    child: OverflowBox(
+                      alignment: right
+                          ? Alignment.centerRight
+                          : Alignment.centerLeft,
+                      minWidth: 0,
+                      maxWidth: 200,
+                      child: UnconstrainedBox(
+                        alignment: right
+                            ? Alignment.centerRight
+                            : Alignment.centerLeft,
+                        child: _BugButton(reverse: right),
+                      ),
                     ),
                   ),
                 ],
@@ -1903,14 +2255,34 @@ class _TabStripState extends State<TabStrip> {
         ? ids[widget.activeIndex - 1]
         : null;
     final shown = widget.order ?? ids;
-    final slots = widget.groups?.slots(shown) ?? shown;
-    _slotList = slots;
-    _slotKeys.removeWhere((slot, _) => !slots.contains(slot));
+    final List<Object> slots = widget.groups?.slots(shown) ?? shown;
+    // Tags gather their tabs behind a label, and a folded one shows nothing
+    // but the label and the tab in front.
+    final tagging = widget.tagging;
+    final activeSlot = slots
+        .where(
+          (slot) => slot == active || slot is TabGroup && slot.ids.contains(active),
+        )
+        .firstOrNull;
+    final full = tagging == null ? slots : clusterByTag(slots, _tagOfSlot);
+    final visible = tagging == null
+        ? slots
+        : visibleSlots(
+            full,
+            collapsed: (tag) =>
+                tagging.tags.any((t) => t.id == tag && t.collapsed),
+            tagOfSlot: _tagOfSlot,
+            shown: activeSlot,
+          );
+    _fullList = full;
+    _slotList = visible;
+    _slotKeys.removeWhere((slot, _) => !visible.contains(slot));
 
     // A lone tab takes the whole strip, the way Terminus lays it out: there
     // is nothing to scroll to or to make room for, so capping it would only
     // cut short the one name on the strip.
-    final single = ids.length == 1;
+    final single =
+        ids.length == 1 && (tagging == null || tagging.tagOf.isEmpty);
 
     // + and then the bug button, both at the strip's left, as one unit.
     final addTab = Row(
@@ -1936,7 +2308,8 @@ class _TabStripState extends State<TabStrip> {
       final id = _idOf(tab);
       final ops = _paneOps(id, tab: tab);
       if (id == active) _activeOps = () => _paneOps(id, tab: tab);
-      final name = names[id] = _nameOf(tab);
+      final auto = _nameOf(tab);
+      final name = names[id] = _nameFor(tab);
       final select = selects[id] = () => widget.onSelect(
         tab.session.id,
         kind: tab.kind,
@@ -1958,15 +2331,16 @@ class _TabStripState extends State<TabStrip> {
         },
         label: name,
         cutFirst:
-            tab.kind == TabKind.file ||
-                tab.kind == TabKind.chat ||
-                tab.kind == TabKind.diff
+            (tab.kind == TabKind.file ||
+                    tab.kind == TabKind.chat ||
+                    tab.kind == TabKind.diff) &&
+                tagging?.titles[id] == null
             ? tab.session.fileTabHost
             : null,
         selected: id == active,
         connected: tab.kind == TabKind.terminal && tab.session.isConnected,
         expand: single,
-        onTap: select,
+        onTap: () => _tapChip(id, select, auto),
         onClose: () => widget.onClose(tab),
         // A chat tab too: its messages wait for the connection, and with only
         // the chat showing there would be no way to bring it back.
@@ -1983,6 +2357,7 @@ class _TabStripState extends State<TabStrip> {
             ('Close tab', () => widget.onClose(tab)),
           ..._paneMenu(ops),
           ...grouping(id),
+          ..._tagMenu(id, auto),
           ..._moveMenu(id),
         ],
       );
@@ -1994,31 +2369,34 @@ class _TabStripState extends State<TabStrip> {
       final id = _dbIdOf(tab);
       final dbOps = _paneOps(id);
       if (id == active) _activeOps = () => _paneOps(id);
-      names[id] = tab.title;
+      final dbName = names[id] = tagging?.titles[id] ?? tab.title;
       final select = selects[id] = () => widget.onSelectDatabase?.call(tab);
       chips[id] = _TabChip(
         key: _keys.putIfAbsent(id, GlobalKey.new),
         icon: Icons.storage,
         mark: DbBadge(tab.db.kind, size: _TabChip._iconSize),
-        label: tab.title,
+        label: dbName,
         selected: id == active,
         expand: single,
-        onTap: select,
+        onTap: () => _tapChip(id, select, tab.title),
         onClose: () => widget.onCloseDatabase?.call(tab),
         menu: menus[id] = [
           ..._paneMenu(dbOps),
           ...grouping(id),
+          ..._tagMenu(id, tab.title),
           ..._moveMenu(id),
         ],
       );
     }
     if (widget.showTransfers) {
-      names[_transfersId] = 'Transfers';
+      final transfersName = names[_transfersId] =
+          tagging?.titles[_transfersId] ?? 'Transfers';
       final transfersOps = _paneOps(_transfersId);
       if (_transfersId == active) _activeOps = () => _paneOps(_transfersId);
       final menu = menus[_transfersId] = [
         ..._paneMenu(transfersOps),
         ...grouping(_transfersId),
+        ..._tagMenu(_transfersId, 'Transfers'),
       ];
       final select = selects[_transfersId] = () =>
           widget.onSelectTransfers?.call();
@@ -2029,11 +2407,11 @@ class _TabStripState extends State<TabStrip> {
         listenable: transfers,
         builder: (context, _) => _TabChip(
           icon: Icons.swap_vert,
-          label: 'Transfers',
+          label: transfersName,
           selected: _transfersId == active,
           connected: transfers.anyRunning,
           expand: single,
-          onTap: select,
+          onTap: () => _tapChip(_transfersId, select, 'Transfers'),
           onClose: () => widget.onCloseTransfers?.call(),
           menu: menu,
         ),
@@ -2041,20 +2419,25 @@ class _TabStripState extends State<TabStrip> {
     }
 
     final strip = [
-      for (final (i, slot) in slots.indexed)
+      for (final (i, slot) in visible.indexed)
         single
             ? chips[slot]!
             : _draggable(
                 slot,
                 i,
-                slot is TabGroup
-                    ? _groupChip(slot, chips, selects, active)
-                    : chips[slot]!,
-                slots.length,
+                slot is TagLabel
+                    ? _tagLabel(slot)
+                    : _tagged(
+                        slot,
+                        slot is TabGroup
+                            ? _groupChip(slot, chips, selects, active)
+                            : chips[slot]!,
+                      ),
+                visible.length,
               ),
     ];
 
-    if (_vertical) return _sideList(p, strip, addTab, single, active);
+    if (_vertical) return _sideList(p, strip, single, active);
 
     // On a Mac the strip is the window's title bar, its buttons at the left,
     // and a little shorter than elsewhere: AppKit keeps them in the middle of
@@ -2461,6 +2844,108 @@ class _TabChip extends StatelessWidget {
   }
 }
 
+/// A tag's label: its name on its colour, a tap folding the tab chips behind
+/// it, and its own menu on a right-click or a long press.
+class _TagChip extends StatelessWidget {
+  const _TagChip({required this.tag, required this.onTap, required this.menu});
+
+  final TabTag tag;
+  final VoidCallback onTap;
+  final List<(String, VoidCallback)> menu;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final theme = Theme.of(context);
+    final side = _StripAxis.of(context);
+    final vertical = side?.vertical ?? false;
+    final icons = side?.iconsOnly ?? false;
+    final color = tagColor(p, tag.color);
+    final ink = ThemeData.estimateBrightnessForColor(color) == Brightness.dark
+        ? Colors.white
+        : Colors.black;
+    final state = tag.collapsed ? 'folded' : 'open';
+    final chip = Material(
+      color: color,
+      child: InkWell(
+        onTap: onTap,
+        onSecondaryTapUp: rightClick((at) => _show(context, at)),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Row(
+            mainAxisSize: vertical ? MainAxisSize.max : MainAxisSize.min,
+            mainAxisAlignment: icons
+                ? MainAxisAlignment.center
+                : MainAxisAlignment.start,
+            children: [
+              Icon(
+                tag.collapsed ? Icons.chevron_right : Icons.expand_more,
+                size: 14,
+                color: ink,
+              ),
+              if (!icons) ...[
+                const SizedBox(width: 2),
+                Flexible(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 140),
+                    child: Text(
+                      tag.name,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall!.copyWith(
+                        color: ink,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+    Offset? pressed;
+    final pressable = GestureDetector(
+      onLongPressStart: (d) => pressed = d.globalPosition,
+      onLongPressEnd: (d) {
+        final start = pressed;
+        if (start == null || (d.globalPosition - start).distance > 18) return;
+        _show(context, null);
+      },
+      child: Semantics(
+        button: true,
+        label: 'Tag ${tag.name}, $state',
+        onLongPress: () => _show(context, null),
+        excludeSemantics: true,
+        onTap: onTap,
+        child: chip,
+      ),
+    );
+    return Padding(
+      padding: vertical
+          ? const EdgeInsets.symmetric(vertical: 2)
+          : const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+      child: SizedBox(
+        height: vertical ? 32 : _TabChip._height - 12,
+        child: icons
+            ? TuiTooltip(message: tag.name, child: pressable)
+            : pressable,
+      ),
+    );
+  }
+
+  void _show(BuildContext context, Offset? at) {
+    final chip = context.findRenderObject()! as RenderBox;
+    showActionsAt(
+      context,
+      at ?? chip.localToGlobal(chip.size.bottomLeft(Offset.zero)),
+      tabMenuEntries(menu),
+    );
+  }
+}
+
 /// termul's new-tab button: a + in a square the bar's height, a hairline on
 /// its left.
 class _AddTab extends StatelessWidget {
@@ -2501,6 +2986,56 @@ class _AddTab extends StatelessWidget {
   }
 }
 
+/// New tab in a list down the side: a row of its own after the last tab,
+/// with a + and its name.
+class _NewTabRow extends StatelessWidget {
+  const _NewTabRow({required this.iconsOnly, required this.onTap});
+
+  final bool iconsOnly;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return TuiTooltip(
+      message: 'New tab',
+      child: Semantics(
+        container: true,
+        button: true,
+        label: 'New tab',
+        onTap: onTap,
+        excludeSemantics: true,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            height: 36,
+            child: Row(
+              mainAxisAlignment: iconsOnly
+                  ? MainAxisAlignment.center
+                  : MainAxisAlignment.start,
+              children: [
+                if (!iconsOnly) const SizedBox(width: _TabChip._inset),
+                Icon(Icons.add, size: _TabChip._iconSize, color: p.accent),
+                if (!iconsOnly) ...[
+                  const SizedBox(width: 6),
+                  Text(
+                    'New tab',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodySmall!.copyWith(color: p.muted),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Report a bug, tucked after +: an icon alone, which on its first press only
 /// slides its label out, and which opens the report on the next. It folds
 /// back after a few seconds or on a press anywhere else, so it takes no room
@@ -2509,7 +3044,11 @@ class _AddTab extends StatelessWidget {
 /// Reachable from the keyboard through Tab, Enter and Space, but never
 /// focused by itself, so a terminal keeps every key it is typed.
 class _BugButton extends StatefulWidget {
-  const _BugButton();
+  const _BugButton({this.reverse = false});
+
+  /// The label slides out to the left of the icon, for a column at the right
+  /// edge, where the icon must stay put.
+  final bool reverse;
 
   @override
   State<_BugButton> createState() => _BugButtonState();
@@ -2569,7 +3108,9 @@ class _BugButtonState extends State<_BugButton> {
             behavior: HitTestBehavior.opaque,
             child: AnimatedSize(
               duration: const Duration(milliseconds: 180),
-              alignment: Alignment.centerLeft,
+              alignment: widget.reverse
+                  ? Alignment.centerRight
+                  : Alignment.centerLeft,
               child: Container(
                 height: _TabChip._height,
                 constraints: const BoxConstraints(minWidth: _TabChip._height),
@@ -2580,6 +3121,9 @@ class _BugButtonState extends State<_BugButton> {
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
+                  textDirection: widget.reverse
+                      ? TextDirection.rtl
+                      : TextDirection.ltr,
                   children: [
                     Icon(Icons.bug_report_outlined, size: 16, color: p.accent),
                     if (_open) ...[
@@ -2588,6 +3132,7 @@ class _BugButtonState extends State<_BugButton> {
                         _label,
                         maxLines: 1,
                         softWrap: false,
+                        textDirection: TextDirection.ltr,
                         style: TextStyle(color: p.text, fontSize: 12),
                       ),
                     ],

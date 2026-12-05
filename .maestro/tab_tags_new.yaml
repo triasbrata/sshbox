@@ -1,0 +1,14 @@
+# #449, one step of tools/e2e_android.sh's tab_tags: a tab's long-press menu is
+# already open (the block opened it with adb), and Add to tag… makes a new tag
+# named $TAG in $COLOR; the label is on the strip when the flow ends.
+appId: cloud.brata.terminal
+---
+- tapOn: "Add to tag…"
+- tapOn: "New tag…"
+- inputText: "${TAG}"
+- hideKeyboard
+- tapOn: "Colour ${COLOR}"
+- tapOn: "Create"
+- extendedWaitUntil:
+    visible: "Tag ${TAG}, .*"
+    timeout: 10000

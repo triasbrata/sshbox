@@ -1,0 +1,11 @@
+# #449, one step of tools/e2e_android.sh's tab_tags: a tab's long-press menu is
+# open, and Rename tab… gives the tab the title $TITLE, which is on the strip.
+appId: cloud.brata.terminal
+---
+- tapOn: "Rename tab…"
+- inputText: "${TITLE}"
+- hideKeyboard
+- tapOn: "Rename"
+- extendedWaitUntil:
+    visible: "${TITLE}"
+    timeout: 10000
