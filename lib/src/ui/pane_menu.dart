@@ -194,6 +194,7 @@ List<TuiMenuEntry<VoidCallback>> paneMenuEntries(
     const TuiMenuDivider(),
     item('Duplicate session', tab?.duplicate),
     item('Detach', tab?.detach),
+    item('Close and keep running', tab?.closeKeepRunning),
     item('Attach to a session…', tab?.attach),
     item('Pane record', tab?.record),
     const TuiMenuDivider(),

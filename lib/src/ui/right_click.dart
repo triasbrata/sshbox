@@ -172,6 +172,7 @@ class TabActions {
     this.restart,
     this.duplicate,
     this.detach,
+    this.closeKeepRunning,
     this.attach,
     this.record,
   });
@@ -202,6 +203,10 @@ class TabActions {
   final VoidCallback? restart;
   final VoidCallback? duplicate;
   final VoidCallback? detach;
+
+  /// Close the tab and leave its tmux session running: the same act as
+  /// [detach], named for what it does to the tab.
+  final VoidCallback? closeKeepRunning;
   final VoidCallback? attach;
   final VoidCallback? record;
 }

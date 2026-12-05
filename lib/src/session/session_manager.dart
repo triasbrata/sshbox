@@ -298,7 +298,66 @@ class LiveSession extends ChangeNotifier {
   /// Whether letting this tab go ends its tmux session: only the ✕, only on
   /// a session the app made. Detach never does, and neither does closing a
   /// tab on a session somebody made by hand: see [ownTmux].
-  bool get _killsTmux => !_detached && ownTmux;
+  bool get _killsTmux => !_detached && ownTmux && !keepTmuxOnClose();
+
+  /// [_killsTmux], for a test.
+  @visibleForTesting
+  bool get killsTmuxOnClose => _killsTmux;
+
+  /// Whether closing a tab leaves its tmux session running on the host
+  /// rather than ending it: Settings' "Closing a tmux tab". A getter the app
+  /// points at the setting, so this layer reads no UI.
+  static bool Function() keepTmuxOnClose = () => false;
+
+  /// How many tmux sessions a host may have before [onManyTmuxSessions] is
+  /// told; 0 is never. Pointed at Settings by the app.
+  static int Function() tmuxSessionLimit = () => 0;
+
+  /// Told once per host per run, after a connect, that the host has [count]
+  /// tmux sessions, more than the limit.
+  static void Function(LiveSession session, int count)? onManyTmuxSessions;
+
+  static final Set<String> _reminded = {};
+
+  /// Forgets which hosts have been told, for a test.
+  @visibleForTesting
+  static void resetReminders() => _reminded.clear();
+
+  /// Counts the host's tmux sessions, attached or not, over the connection
+  /// just made, and says so when there are more than the limit. Never
+  /// blocks the connect, and never says it twice for one host in a run: a
+  /// failed count is left for the next connect to try again.
+  Future<void> _remindIfMany(CommandCapable commands) async {
+    final limit = tmuxSessionLimit();
+    if (limit <= 0 || _reminded.contains(host.id)) return;
+    try {
+      final lines = await commands.run(TmuxSession.list).toList();
+      final count = TmuxSession.parseList(lines).length;
+      if (_disposed || count <= limit || !_reminded.add(host.id)) return;
+      onManyTmuxSessions?.call(this, count);
+    } catch (_) {
+      // Nothing to say about a count that could not be had.
+    }
+  }
+
+  /// The connection a Resume question is being asked over, while it is.
+  TerminalSession? _pickSession;
+
+  /// Ends the tmux session [name] from the Resume list and lists what is
+  /// left, or null when this tab is not asking or the host would not say.
+  Future<List<TmuxSessionInfo>?> endTmuxSession(String name) async {
+    final session = _pickSession;
+    if (session is! CommandCapable || !tmuxNameAllowed(name)) return null;
+    try {
+      await (session as CommandCapable).run(TmuxSession.end(name)).toList();
+      final lines = await (session as CommandCapable)
+          .run(TmuxSession.list)
+          .toList();
+      return TmuxSession.parseList(lines);
+    } catch (_) {
+      return null;
+    }
+  }
 
   bool _tmuxGone = false;
 
@@ -983,6 +1042,9 @@ class LiveSession extends ChangeNotifier {
         unawaited(_measureClock(session as CommandCapable));
       }
       appLog.add('connect: session $id connected');
+      if (host.useTmux && session is CommandCapable) {
+        unawaited(_remindIfMany(session as CommandCapable));
+      }
     } on SshSessionException catch (error) {
       appLog.warn('connect: session $id failed ${error.runtimeType}');
       if (current()) _error = error.message;
@@ -1109,6 +1171,7 @@ class LiveSession extends ChangeNotifier {
     bool Function() current,
   ) async {
     final List<String> lines;
+    _pickSession = session;
     try {
       lines = session is CommandCapable
           ? await (session as CommandCapable).run(TmuxSession.list).toList()
@@ -1130,8 +1193,12 @@ class LiveSession extends ChangeNotifier {
       );
       return null;
     }
-    final picked = await ask(found);
-    return current() ? picked : null;
+    try {
+      final picked = await ask(found);
+      return current() ? picked : null;
+    } finally {
+      _pickSession = null;
+    }
   }
 
   /// Lets go of this tab's tmux session and leaves it running on the host:

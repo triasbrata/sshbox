@@ -36,7 +36,7 @@ import 'html_outside.dart';
 import 'hosts_page.dart';
 import 'pane_ops.dart';
 import 'pane_record_page.dart';
-import 'settings_page.dart' show askBeforeClosing;
+import 'settings_page.dart' show askBeforeClosing, closeKeepsTmux;
 import 'right_click.dart';
 import 'tab_groups.dart';
 import 'tab_order.dart';
@@ -816,17 +816,25 @@ class _TabsShellState extends State<TabsShell> {
   }
 
   /// A shell tab's ✕. It ends the tab's tmux session, as it always has —
-  /// except one Jeansh did not start, which it leaves running and says so:
-  /// see [LiveSession.ownTmux].
+  /// except one Jeansh did not start, which it leaves running and says so
+  /// (see [LiveSession.ownTmux]), and any one while Settings says closing a
+  /// tmux tab keeps its session running.
   void _closeShell(LiveSession session) {
-    final left = session.tmux != null && !session.ownTmux;
+    final tmux = session.tmux != null;
+    final foreign = tmux && !session.ownTmux;
+    final kept = tmux && !foreign && closeKeepsTmux.value;
+    final name = session.tmuxName;
+    final host = session.host.displayName;
     widget.sessions.close(session.id);
-    if (!left) return;
-    showToast(
-      context,
-      'Left ${session.tmuxName} running on ${session.host.displayName}: '
-      'Jeansh did not start it, so closing its tab does not end it.',
-    );
+    if (foreign) {
+      showToast(
+        context,
+        'Left $name running on $host: Jeansh did not start it, so closing '
+        'its tab does not end it.',
+      );
+    } else if (kept) {
+      showToast(context, 'Left $name running on $host.');
+    }
   }
 
   /// Lets a tab go and leaves its tmux session running on the host.
@@ -1609,6 +1617,8 @@ class _TabStripState extends State<TabStrip> {
       // detached from is a shell killed.
       if (tmux != null && widget.onDetach != null)
         ('Detach', () => unawaited(widget.onDetach!(session))),
+      if (tmux != null && widget.onDetach != null)
+        ('Close and keep running', () => unawaited(widget.onDetach!(session))),
       if (session.ended) ('Close tab', () => widget.onClose(tab)),
       if (tmux != null) ...[
         ('Split right', () => _tmux(() => tmux.split(sideBySide: true))),
@@ -1662,6 +1672,9 @@ class _TabStripState extends State<TabStrip> {
       restart: session.ended ? () => widget.onReconnect(session) : null,
       duplicate: () => widget.onDuplicate(session.host.id),
       detach: tmux != null && widget.onDetach != null
+          ? () => unawaited(widget.onDetach!(session))
+          : null,
+      closeKeepRunning: tmux != null && widget.onDetach != null
           ? () => unawaited(widget.onDetach!(session))
           : null,
       attach: tmux != null && widget.onAttach != null

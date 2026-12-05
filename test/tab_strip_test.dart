@@ -327,6 +327,7 @@ void main() {
     expect(find.text('Duplicate session'), findsOneWidget);
     expect(find.text('Attach to a session…'), findsNothing);
     expect(find.text('Detach'), findsNothing);
+    expect(find.text('Close and keep running'), findsNothing);
   });
 
   testWidgets(
