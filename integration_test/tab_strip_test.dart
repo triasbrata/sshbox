@@ -1052,7 +1052,8 @@ Size _logical(WidgetTester tester) =>
 
 /// The New tab row beside a column: its words, which the top strip's + has not.
 Finder get _newTabRow => find.text('New tab');
-Finder get _plusButton => find.text('+');
+Finder get _plusButton =>
+    find.descendant(of: find.byTooltip('New tab'), matching: find.text('+'));
 Finder get _bugIcon => find.byIcon(Icons.bug_report_outlined);
 
 Future<void> _resizeTo(WidgetTester tester, double height) async {
