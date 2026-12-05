@@ -1605,7 +1605,7 @@ class _TabStripState extends State<TabStrip> {
       ('Duplicate session', () => widget.onDuplicate(session.host.id)),
       // The pane's right-click has it on a desktop; this is the way in on
       // touch, where the host's editor is the only place to set up a key.
-      if (widget.onEditHost != null && !isLocalHostId(session.host.id))
+      if (false && widget.onEditHost != null && !isLocalHostId(session.host.id))
         ('Edit session…', () => widget.onEditHost!(session)),
       if (tmux != null && widget.onAttach != null)
         ('Attach to a session…', () => unawaited(widget.onAttach!(session))),
