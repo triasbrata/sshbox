@@ -186,4 +186,56 @@ void main() {
     await tester.pumpAndSettle();
     expect(await b, isNull);
   });
+
+  testWidgets('a press on a menu trigger above the navigator, which no barrier '
+      'covers, still leaves one menu open', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: TermulTheme.of(TermulPalette.paper),
+        builder: (context, child) => Stack(
+          children: [
+            child!,
+            Positioned(
+              right: 0,
+              top: 0,
+              child: Builder(
+                builder: (inner) => GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  // The ⋯ button: a menu opened from outside the navigator.
+                  onTap: () => showTuiMenu<String>(
+                    host,
+                    at: const Offset(600, 50),
+                    entries: const [TuiMenuItem(value: 'z', label: 'Zoom in')],
+                  ),
+                  child: const SizedBox(
+                    width: 40,
+                    height: 40,
+                    key: Key('dots'),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        home: Builder(
+          builder: (context) {
+            host = context;
+            return const Scaffold(body: SizedBox.expand());
+          },
+        ),
+      ),
+    );
+    final tab = open('Duplicate', const Offset(40, 80));
+    await tester.pumpAndSettle();
+    expect(find.text('Duplicate'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('dots')));
+    await tester.pumpAndSettle();
+    expect(find.text('Zoom in'), findsOneWidget);
+    expect(find.text('Duplicate'), findsNothing);
+    expect(openMenuCount, 1);
+    expect(await tab, isNull);
+    closeOpenMenus();
+    await tester.pumpAndSettle();
+  });
 }
