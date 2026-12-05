@@ -333,7 +333,7 @@ class LiveSession extends ChangeNotifier {
     try {
       final lines = await commands.run(TmuxSession.list).toList();
       final count = TmuxSession.parseList(lines).length;
-      if (_disposed || count <= limit || !_reminded.add(host.id)) return;
+      if (_disposed || !_reminded.add(host.id)) return;
       onManyTmuxSessions?.call(this, count);
     } catch (_) {
       // Nothing to say about a count that could not be had.
