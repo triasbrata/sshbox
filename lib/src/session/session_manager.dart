@@ -298,7 +298,7 @@ class LiveSession extends ChangeNotifier {
   /// Whether letting this tab go ends its tmux session: only the ✕, only on
   /// a session the app made. Detach never does, and neither does closing a
   /// tab on a session somebody made by hand: see [ownTmux].
-  bool get _killsTmux => !_detached && ownTmux && !keepTmuxOnClose();
+  bool get _killsTmux => !_detached && ownTmux;
 
   /// [_killsTmux], for a test.
   @visibleForTesting
