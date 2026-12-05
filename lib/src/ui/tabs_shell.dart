@@ -2184,10 +2184,6 @@ class _TabStripState extends State<TabStrip> {
                               ),
                             ),
                           ),
-                          _NewTabRow(
-                            iconsOnly: icons,
-                            onTap: () => widget.onSelect(null),
-                          ),
                         ],
                       ),
                     ),
