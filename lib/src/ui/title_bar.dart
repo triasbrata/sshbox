@@ -77,7 +77,7 @@ Future<void> watchTitleBar() async {
     // left open: those presses never reach Flutter, so no barrier or button
     // closes it.
     if (call.method == 'titleBar' || call.method == 'maximized') {
-      closeOpenMenus();
+      // closeOpenMenus();
     }
     switch (call.method) {
       case 'titleBar':
