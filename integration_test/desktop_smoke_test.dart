@@ -2340,14 +2340,28 @@ Future<void> _tmuxMake(List<String> names) async {
     // A server just killed by the test before can still be going down.
     ProcessResult? made;
     for (var i = 0; i < 8; i++) {
+      final logs = Directory.systemTemp.createTempSync('tmuxlog');
       made = await Process.run(
-        'tmux',
+        'sh',
         [
-          '-f', '/dev/null', 'new-session', '-d', '-s', name,
-          '-x', '80', '-y', '24', 'exec sleep 3600',
+          '-c',
+          'exec tmux -vv -f /dev/null new-session -d -s "\$1" -x 80 -y 24 '
+              '"exec sleep 3600" </dev/null',
+          'sh',
+          name,
         ],
         environment: {'TERM': 'xterm-256color'},
+        workingDirectory: logs.path,
       );
+      if (made.exitCode != 0) {
+        for (final f in logs.listSync().whereType<File>()) {
+          final lines = f.readAsLinesSync();
+          debugPrint(
+            'tmux log ${f.uri.pathSegments.last}: '
+            '${lines.skip(lines.length > 25 ? lines.length - 25 : 0).join(" | ")}',
+          );
+        }
+      }
       if (made.exitCode == 0) break;
       debugPrint(
         'tmux new-session $name try $i: ${made.exitCode} ${made.stderr}; '
@@ -6774,109 +6788,159 @@ touch '${done.path}'
 
   // Settings carries both controls and saves them: the select to Keep it
   // running, the limit field to a number, a bad number refused.
-  _test('tmux close: Settings saves Closing a tmux tab and the limit', skip: tmuxOnly, (
-    tester,
-  ) async {
-    addTearDown(() => closeKeepsTmux.choose(false));
-    addTearDown(() => tmuxSessionLimit.choose(5));
-    await closeKeepsTmux.choose(false);
-    await tmuxSessionLimit.choose(5);
-    final failures = <String>[];
-    await _launch(tester);
-    await _settings(tester);
-    final scroll = find.byType(Scrollable).first;
-    await tester.scrollUntilVisible(
-      _label('Closing a tmux tab'),
-      300,
-      scrollable: scroll,
-    );
-    await tester.pump(const Duration(milliseconds: 300));
-    report(failures, '0', closeKeepsTmux.value == false, 'the default ends the session');
-    await tester.ensureVisible(_label('Keep it running'));
-    await tester.tap(_label('Keep it running'));
-    await tester.pump(const Duration(milliseconds: 500));
-    report(failures, '0', closeKeepsTmux.value == true, 'picking Keep it running sets it');
-    final prefs = await SharedPreferences.getInstance();
-    report(
-      failures,
-      '0',
-      prefs.getBool('sshbox.terminal.closeKeepsTmux') == true,
-      'and saves it',
-    );
-    final field = find.widgetWithText(TextField, '5');
-    await tester.scrollUntilVisible(field, 300, scrollable: scroll);
-    report(failures, '0', field.evaluate().isNotEmpty, 'the limit field reads the default, 5');
-    await tester.enterText(field, '2');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await tester.pump(const Duration(milliseconds: 500));
-    report(failures, '0', tmuxSessionLimit.value == 2, 'a 2 in the field sets the limit');
-    final saved = (await SharedPreferences.getInstance()).getInt(
-      'sshbox.terminal.tmuxSessionLimit',
-    );
-    report(failures, '0', saved == 2, 'and saves it');
-    await tester.enterText(find.widgetWithText(TextField, '2'), 'abc');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await tester.pump(const Duration(milliseconds: 500));
-    report(failures, '0', tmuxSessionLimit.value == 2, 'text that is no number leaves it at 2');
-    await _backHome(tester);
-    expect(failures, isEmpty, reason: 'tmux close: ${failures.join('; ')}');
-  });
+  _test(
+    'tmux close: Settings saves Closing a tmux tab and the limit',
+    skip: tmuxOnly,
+    (tester) async {
+      addTearDown(() => closeKeepsTmux.choose(false));
+      addTearDown(() => tmuxSessionLimit.choose(5));
+      await closeKeepsTmux.choose(false);
+      await tmuxSessionLimit.choose(5);
+      final failures = <String>[];
+      await _launch(tester);
+      await _settings(tester);
+      final scroll = find.byType(Scrollable).first;
+      await tester.scrollUntilVisible(
+        _label('Closing a tmux tab'),
+        300,
+        scrollable: scroll,
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      report(
+        failures,
+        '0',
+        closeKeepsTmux.value == false,
+        'the default ends the session',
+      );
+      await tester.ensureVisible(_label('Keep it running'));
+      await tester.tap(_label('Keep it running'));
+      await tester.pump(const Duration(milliseconds: 500));
+      report(
+        failures,
+        '0',
+        closeKeepsTmux.value == true,
+        'picking Keep it running sets it',
+      );
+      final prefs = await SharedPreferences.getInstance();
+      report(
+        failures,
+        '0',
+        prefs.getBool('sshbox.terminal.closeKeepsTmux') == true,
+        'and saves it',
+      );
+      final field = find.widgetWithText(TextField, '5');
+      await tester.scrollUntilVisible(field, 300, scrollable: scroll);
+      report(
+        failures,
+        '0',
+        field.evaluate().isNotEmpty,
+        'the limit field reads the default, 5',
+      );
+      await tester.enterText(field, '2');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump(const Duration(milliseconds: 500));
+      report(
+        failures,
+        '0',
+        tmuxSessionLimit.value == 2,
+        'a 2 in the field sets the limit',
+      );
+      final saved = (await SharedPreferences.getInstance()).getInt(
+        'sshbox.terminal.tmuxSessionLimit',
+      );
+      report(failures, '0', saved == 2, 'and saves it');
+      await tester.enterText(find.widgetWithText(TextField, '2'), 'abc');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump(const Duration(milliseconds: 500));
+      report(
+        failures,
+        '0',
+        tmuxSessionLimit.value == 2,
+        'text that is no number leaves it at 2',
+      );
+      await _backHome(tester);
+      expect(failures, isEmpty, reason: 'tmux close: ${failures.join('; ')}');
+    },
+  );
 
   // 1 and 2. ✕ with the setting on keeps the session and says so, Resume
   // lists it; ✕ with the default ends it and says nothing of the kind.
-  _test('tmux close: ✕ keeps the session on Keep it running and ends it by default', skip: tmuxOnly, (
-    tester,
-  ) async {
-    addTearDown(_tmuxEnd);
-    addTearDown(() => closeKeepsTmux.choose(false));
-    addTearDown(() => tmuxSessionLimit.choose(5));
-    await tmuxSessionLimit.choose(0);
-    final failures = <String>[];
-    await _launch(tester);
+  _test(
+    'tmux close: ✕ keeps the session on Keep it running and ends it by default',
+    skip: tmuxOnly,
+    (tester) async {
+      addTearDown(_tmuxEnd);
+      addTearDown(() => closeKeepsTmux.choose(false));
+      addTearDown(() => tmuxSessionLimit.choose(5));
+      await tmuxSessionLimit.choose(0);
+      final failures = <String>[];
+      await _launch(tester);
 
-    // 1. Keep it running.
-    await closeKeepsTmux.choose(true);
-    await _localShell(tester, tmux: true);
-    final kept = await theSshboxSession(tester);
-    await tester.tap(closeButtons().first);
-    report(
-      failures,
-      '1',
-      await _toastSeen(tester, 'Left $kept running on'),
-      'the toast says Left $kept running',
-    );
-    await Future<void>.delayed(const Duration(seconds: 2));
-    report(failures, '1', (await _tmuxNames()).contains(kept), 'the session is still on the host');
-    report(failures, '1', closeButtons().evaluate().isEmpty, 'and the tab is gone');
-    await openResume(tester);
-    report(failures, '1', _label(kept).evaluate().isNotEmpty, 'Resume session… lists it');
-    await _escape(tester);
+      // 1. Keep it running.
+      await closeKeepsTmux.choose(true);
+      await _localShell(tester, tmux: true);
+      final kept = await theSshboxSession(tester);
+      await tester.tap(closeButtons().first);
+      report(
+        failures,
+        '1',
+        await _toastSeen(tester, 'Left $kept running on'),
+        'the toast says Left $kept running',
+      );
+      await Future<void>.delayed(const Duration(seconds: 2));
+      report(
+        failures,
+        '1',
+        (await _tmuxNames()).contains(kept),
+        'the session is still on the host',
+      );
+      report(
+        failures,
+        '1',
+        closeButtons().evaluate().isEmpty,
+        'and the tab is gone',
+      );
+      await openResume(tester);
+      report(
+        failures,
+        '1',
+        _label(kept).evaluate().isNotEmpty,
+        'Resume session… lists it',
+      );
+      await _escape(tester);
 
-    // 2. The default.
-    await closeKeepsTmux.choose(false);
-    await _localShell(tester, tmux: true);
-    await _until(
-      tester,
-      () async => (await _sshboxNames()).length == 2,
-      'a second sshbox- session',
-    );
-    final second = (await _sshboxNames()).firstWhere((n) => n != kept);
-    await tester.tap(closeButtons().first);
-    report(
-      failures,
-      '2',
-      !await _toastSeen(tester, 'Left sshbox-'),
-      'no Left … running toast',
-    );
-    var gone = false;
-    for (var i = 0; i < 40 && !gone; i++) {
-      gone = !(await _tmuxNames()).contains(second);
-      if (!gone) await Future<void>.delayed(const Duration(milliseconds: 250));
-    }
-    report(failures, '2', gone, 'the session ended with the tab');
-    report(failures, '2', (await _tmuxNames()).contains(kept), 'the one kept before is untouched');
-    expect(failures, isEmpty, reason: 'tmux close: ${failures.join('; ')}');
-  });
+      // 2. The default.
+      await closeKeepsTmux.choose(false);
+      await _localShell(tester, tmux: true);
+      await _until(
+        tester,
+        () async => (await _sshboxNames()).length == 2,
+        'a second sshbox- session',
+      );
+      final second = (await _sshboxNames()).firstWhere((n) => n != kept);
+      await tester.tap(closeButtons().first);
+      report(
+        failures,
+        '2',
+        !await _toastSeen(tester, 'Left sshbox-'),
+        'no Left … running toast',
+      );
+      var gone = false;
+      for (var i = 0; i < 40 && !gone; i++) {
+        gone = !(await _tmuxNames()).contains(second);
+        if (!gone)
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+      report(failures, '2', gone, 'the session ended with the tab');
+      report(
+        failures,
+        '2',
+        (await _tmuxNames()).contains(kept),
+        'the one kept before is untouched',
+      );
+      expect(failures, isEmpty, reason: 'tmux close: ${failures.join('; ')}');
+    },
+  );
 
   // 3. The other ways to close: Ctrl+Shift+W and the pane menu's Close tab
   // keep it on Keep it running; Close and keep running keeps it on End the
@@ -6927,178 +6991,266 @@ touch '${done.path}'
     await _xdo(['windowfocus', '--sync', await _window()]);
     await _xdo(['key', 'ctrl+shift+w']);
     await waitTabGone();
-    report(failures, '3a', await stays(name), 'Ctrl+Shift+W leaves $name running on Keep it running');
+    report(
+      failures,
+      '3a',
+      await stays(name),
+      'Ctrl+Shift+W leaves $name running on Keep it running',
+    );
     name = await open();
     await paneMenu('Close tab');
     await waitTabGone();
-    report(failures, '3b', await stays(name), "the pane menu's Close tab leaves $name running on Keep it running");
+    report(
+      failures,
+      '3b',
+      await stays(name),
+      "the pane menu's Close tab leaves $name running on Keep it running",
+    );
 
     // End the session: Close and keep running keeps, Close tab ends.
     await closeKeepsTmux.choose(false);
     name = await open();
     await paneMenu('Close and keep running');
     await waitTabGone();
-    report(failures, '3c', await stays(name), 'Close and keep running keeps $name though the setting says End');
+    report(
+      failures,
+      '3c',
+      await stays(name),
+      'Close and keep running keeps $name though the setting says End',
+    );
     name = await open();
     await paneMenu('Close tab');
     await waitTabGone();
     await Future<void>.delayed(const Duration(seconds: 2));
-    report(failures, '3d', !(await _tmuxNames()).contains(name), 'Close tab ends $name on End the session');
+    report(
+      failures,
+      '3d',
+      !(await _tmuxNames()).contains(name),
+      'Close tab ends $name on End the session',
+    );
     await _xdo(['windowfocus', '--sync', await _window()]);
     name = await open();
     await _xdo(['key', 'ctrl+shift+w']);
     await waitTabGone();
     await Future<void>.delayed(const Duration(seconds: 2));
-    report(failures, '3d', !(await _tmuxNames()).contains(name), 'Ctrl+Shift+W ends $name on End the session');
+    report(
+      failures,
+      '3d',
+      !(await _tmuxNames()).contains(name),
+      'Ctrl+Shift+W ends $name on End the session',
+    );
     binding.shouldPropagateDevicePointerEvents = false;
     expect(failures, isEmpty, reason: 'tmux close: ${failures.join('; ')}');
   });
 
   // 4 and 5. The reminder: over the limit it says so once per host per run,
   // Show them opens the list; at the limit, under it, or off it says nothing.
-  _test('tmux close: the reminder names the count once, and only over the limit', skip: tmuxOnly, (
-    tester,
-  ) async {
-    addTearDown(_tmuxEnd);
-    addTearDown(() => closeKeepsTmux.choose(false));
-    addTearDown(() => tmuxSessionLimit.choose(5));
-    await closeKeepsTmux.choose(false);
-    final failures = <String>[];
-    await _launch(tester);
-    await _tmuxMake(['pre-a', 'pre-b']);
+  _test(
+    'tmux close: the reminder names the count once, and only over the limit',
+    skip: tmuxOnly,
+    (tester) async {
+      addTearDown(_tmuxEnd);
+      addTearDown(() => closeKeepsTmux.choose(false));
+      addTearDown(() => tmuxSessionLimit.choose(5));
+      await closeKeepsTmux.choose(false);
+      final failures = <String>[];
+      await _launch(tester);
+      await _tmuxMake(['pre-a', 'pre-b']);
 
-    // 5 first, so nothing has been said yet: off, then at the limit.
-    LiveSession.resetReminders();
-    await tmuxSessionLimit.choose(0);
-    await _localShell(tester, tmux: true);
-    await theSshboxSession(tester);
-    report(
-      failures,
-      '5',
-      !await _toastSeen(tester, 'tmux sessions running', within: const Duration(seconds: 4)),
-      'a limit of 0 says nothing with 3 sessions',
-    );
-    LiveSession.resetReminders();
-    await tmuxSessionLimit.choose(3);
-    await _localShell(tester, tmux: true);
-    await theSshboxSession(tester);
-    report(
-      failures,
-      '5',
-      !await _toastSeen(tester, 'tmux sessions running', within: const Duration(seconds: 4)),
-      'a limit of 3 says nothing with 3 sessions',
-    );
+      // 5 first, so nothing has been said yet: off, then at the limit.
+      LiveSession.resetReminders();
+      await tmuxSessionLimit.choose(0);
+      await _localShell(tester, tmux: true);
+      await theSshboxSession(tester);
+      report(
+        failures,
+        '5',
+        !await _toastSeen(
+          tester,
+          'tmux sessions running',
+          within: const Duration(seconds: 4),
+        ),
+        'a limit of 0 says nothing with 3 sessions',
+      );
+      LiveSession.resetReminders();
+      await tmuxSessionLimit.choose(3);
+      await _localShell(tester, tmux: true);
+      await theSshboxSession(tester);
+      report(
+        failures,
+        '5',
+        !await _toastSeen(
+          tester,
+          'tmux sessions running',
+          within: const Duration(seconds: 4),
+        ),
+        'a limit of 3 says nothing with 3 sessions',
+      );
 
-    // 4. Limit 2, 3 sessions: said, once.
-    LiveSession.resetReminders();
-    await tmuxSessionLimit.choose(2);
-    await _localShell(tester, tmux: true);
-    await theSshboxSession(tester);
-    report(
-      failures,
-      '4',
-      await _toastSeen(tester, 'has 3 tmux sessions running', within: const Duration(seconds: 6)),
-      'a limit of 2 says "has 3 tmux sessions running"',
-    );
-    report(failures, '4', _label('Show them').evaluate().isNotEmpty, 'with Show them');
-    await tester.tap(_label('Show them'));
-    await _until(
-      tester,
-      () => _label('Resume a tmux session').evaluate().isNotEmpty,
-      'Show them to open the Resume list',
-    );
-    await tester.pump(const Duration(milliseconds: 600));
-    report(failures, '4', find.byType(ListTile).evaluate().length == 3, 'the list has 3 rows (${find.byType(ListTile).evaluate().length})');
-    report(
-      failures,
-      '4',
-      _label('pre-a').evaluate().isNotEmpty && _label('pre-b').evaluate().isNotEmpty,
-      'naming pre-a and pre-b',
-    );
-    await _escape(tester);
-    // The same host again in this run: no second toast.
-    await _closeTabs(tester);
-    await tester.pump(const Duration(seconds: 1));
-    await tester.tap(_homeCard('Local shell'));
-    await _until(
-      tester,
-      () => find.byType(TerminalView).evaluate().isNotEmpty,
-      'the Local shell to open again',
-    );
-    report(
-      failures,
-      '4',
-      !await _toastSeen(tester, 'tmux sessions running', within: const Duration(seconds: 5)),
-      'reconnecting says nothing the second time',
-    );
-    await _closeTabs(tester);
-    expect(failures, isEmpty, reason: 'tmux close: ${failures.join('; ')}');
-  });
+      // 4. Limit 2, 3 sessions: said, once.
+      LiveSession.resetReminders();
+      await tmuxSessionLimit.choose(2);
+      await _localShell(tester, tmux: true);
+      await theSshboxSession(tester);
+      report(
+        failures,
+        '4',
+        await _toastSeen(
+          tester,
+          'has 3 tmux sessions running',
+          within: const Duration(seconds: 6),
+        ),
+        'a limit of 2 says "has 3 tmux sessions running"',
+      );
+      report(
+        failures,
+        '4',
+        _label('Show them').evaluate().isNotEmpty,
+        'with Show them',
+      );
+      await tester.tap(_label('Show them'));
+      await _until(
+        tester,
+        () => _label('Resume a tmux session').evaluate().isNotEmpty,
+        'Show them to open the Resume list',
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      report(
+        failures,
+        '4',
+        find.byType(ListTile).evaluate().length == 3,
+        'the list has 3 rows (${find.byType(ListTile).evaluate().length})',
+      );
+      report(
+        failures,
+        '4',
+        _label('pre-a').evaluate().isNotEmpty &&
+            _label('pre-b').evaluate().isNotEmpty,
+        'naming pre-a and pre-b',
+      );
+      await _escape(tester);
+      // The same host again in this run: no second toast.
+      await _closeTabs(tester);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(_homeCard('Local shell'));
+      await _until(
+        tester,
+        () => find.byType(TerminalView).evaluate().isNotEmpty,
+        'the Local shell to open again',
+      );
+      report(
+        failures,
+        '4',
+        !await _toastSeen(
+          tester,
+          'tmux sessions running',
+          within: const Duration(seconds: 5),
+        ),
+        'reconnecting says nothing the second time',
+      );
+      await _closeTabs(tester);
+      expect(failures, isEmpty, reason: 'tmux close: ${failures.join('; ')}');
+    },
+  );
 
   // 6. The Resume list's End session: Keep it leaves it, End session ends
   // that one only.
-  _test('tmux close: End session in the Resume list ends only the one picked', skip: tmuxOnly, (
-    tester,
-  ) async {
-    addTearDown(_tmuxEnd);
-    addTearDown(() => tmuxSessionLimit.choose(5));
-    await tmuxSessionLimit.choose(0);
-    final failures = <String>[];
-    await _launch(tester);
-    await localTmux.choose(on: true);
-    await _closeTabs(tester);
-    await _tmuxMake(['pre-a', 'pre-b', 'pre-c']);
-    await openResume(tester);
-    Finder endOf(String name) => find.descendant(
-      of: find.ancestor(of: _label(name), matching: find.byType(ListTile)),
-      matching: find.byTooltip('End session'),
-    );
-    final button = find.byWidgetPredicate(
-      (w) => w is TuiButton && w.label.toLowerCase() == 'end session',
-    );
-    report(failures, '6', find.byType(ListTile).evaluate().length == 3, 'three rows, each with ✕ (${endOf('pre-b').evaluate().length} on pre-b)');
+  _test(
+    'tmux close: End session in the Resume list ends only the one picked',
+    skip: tmuxOnly,
+    (tester) async {
+      addTearDown(_tmuxEnd);
+      addTearDown(() => tmuxSessionLimit.choose(5));
+      await tmuxSessionLimit.choose(0);
+      final failures = <String>[];
+      await _launch(tester);
+      await localTmux.choose(on: true);
+      await _closeTabs(tester);
+      await _tmuxMake(['pre-a', 'pre-b', 'pre-c']);
+      await openResume(tester);
+      Finder endOf(String name) => find.descendant(
+        of: find.ancestor(of: _label(name), matching: find.byType(ListTile)),
+        matching: find.byTooltip('End session'),
+      );
+      final button = find.byWidgetPredicate(
+        (w) => w is TuiButton && w.label.toLowerCase() == 'end session',
+      );
+      report(
+        failures,
+        '6',
+        find.byType(ListTile).evaluate().length == 3,
+        'three rows, each with ✕ (${endOf('pre-b').evaluate().length} on pre-b)',
+      );
 
-    // ✕ then Keep it.
-    await tester.tap(endOf('pre-b'));
-    await _until(
-      tester,
-      () => _label('Keep it').evaluate().isNotEmpty,
-      'the confirm dialog',
-    );
-    report(failures, '6', _textHas('End the tmux session pre-b?').evaluate().isNotEmpty, 'the dialog names pre-b');
-    await tester.tap(_label('Keep it'));
-    await tester.pump(const Duration(milliseconds: 600));
-    await Future<void>.delayed(const Duration(seconds: 2));
-    var names = await _tmuxNames();
-    report(failures, '6a', names.contains('pre-b') && names.length == 3, 'Keep it leaves all three: $names');
-    report(failures, '6a', _label('Keep it').evaluate().isEmpty, 'and the dialog is gone');
+      // ✕ then Keep it.
+      await tester.tap(endOf('pre-b'));
+      await _until(
+        tester,
+        () => _label('Keep it').evaluate().isNotEmpty,
+        'the confirm dialog',
+      );
+      report(
+        failures,
+        '6',
+        _textHas('End the tmux session pre-b?').evaluate().isNotEmpty,
+        'the dialog names pre-b',
+      );
+      await tester.tap(_label('Keep it'));
+      await tester.pump(const Duration(milliseconds: 600));
+      await Future<void>.delayed(const Duration(seconds: 2));
+      var names = await _tmuxNames();
+      report(
+        failures,
+        '6a',
+        names.contains('pre-b') && names.length == 3,
+        'Keep it leaves all three: $names',
+      );
+      report(
+        failures,
+        '6a',
+        _label('Keep it').evaluate().isEmpty,
+        'and the dialog is gone',
+      );
 
-    // ✕ then End session.
-    await tester.tap(endOf('pre-b'));
-    await _until(
-      tester,
-      () => button.evaluate().isNotEmpty,
-      'the End session button',
-    );
-    await tester.tap(button);
-    await tester.pump(const Duration(milliseconds: 600));
-    var ended = false;
-    for (var i = 0; i < 40 && !ended; i++) {
-      ended = !(await _tmuxNames()).contains('pre-b');
-      if (!ended) await Future<void>.delayed(const Duration(milliseconds: 250));
-    }
-    names = await _tmuxNames();
-    report(failures, '6b', ended, 'End session ended pre-b');
-    report(failures, '6b', names.contains('pre-a') && names.contains('pre-c'), 'pre-a and pre-c remain: $names');
-    await _until(
-      tester,
-      () => _label('pre-b').evaluate().isEmpty,
-      'pre-b to leave the list',
-    );
-    report(failures, '6b', _label('pre-a').evaluate().isNotEmpty && _label('pre-c').evaluate().isNotEmpty, 'the list shows the other two');
-    await _escape(tester);
-    expect(failures, isEmpty, reason: 'tmux close: ${failures.join('; ')}');
-  });
+      // ✕ then End session.
+      await tester.tap(endOf('pre-b'));
+      await _until(
+        tester,
+        () => button.evaluate().isNotEmpty,
+        'the End session button',
+      );
+      await tester.tap(button);
+      await tester.pump(const Duration(milliseconds: 600));
+      var ended = false;
+      for (var i = 0; i < 40 && !ended; i++) {
+        ended = !(await _tmuxNames()).contains('pre-b');
+        if (!ended)
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+      names = await _tmuxNames();
+      report(failures, '6b', ended, 'End session ended pre-b');
+      report(
+        failures,
+        '6b',
+        names.contains('pre-a') && names.contains('pre-c'),
+        'pre-a and pre-c remain: $names',
+      );
+      await _until(
+        tester,
+        () => _label('pre-b').evaluate().isEmpty,
+        'pre-b to leave the list',
+      );
+      report(
+        failures,
+        '6b',
+        _label('pre-a').evaluate().isNotEmpty &&
+            _label('pre-c').evaluate().isNotEmpty,
+        'the list shows the other two',
+      );
+      await _escape(tester);
+      expect(failures, isEmpty, reason: 'tmux close: ${failures.join('; ')}');
+    },
+  );
 
   // #15 and #19: a picture on the clipboard, pasted into a Local shell with
   // Ctrl+V, is copied on this machine and its path typed at the prompt, as an
