@@ -241,7 +241,7 @@ Future<void> _pumpSettings(WidgetTester tester) async {
   final fonts = systemFonts;
   systemFonts = () async => null;
   addTearDown(() => systemFonts = fonts);
-  await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+  await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'local')));
 }
 
 void main() {
@@ -451,7 +451,7 @@ void main() {
       await _pumpSettings(tester);
 
       expect(
-        find.bySemanticsLabel('Privacy'),
+        find.bySemanticsLabel(RegExp(r'^Privacy,')),
         findsOneWidget,
         reason: 'all built',
       );

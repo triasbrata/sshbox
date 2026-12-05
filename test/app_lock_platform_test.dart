@@ -142,11 +142,11 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: jeanshTheme(terminalSchemes.first.palette(Brightness.dark)),
-        home: const SettingsPage(),
+        home: const SettingsPage(initialSection: 'security'),
       ),
     );
     await tester.pump();
-    expect(find.text('SECURITY'), findsOneWidget);
+    expect(find.text('Security'), findsWidgets);
     expect(find.text('App lock'), findsOneWidget);
   });
 
