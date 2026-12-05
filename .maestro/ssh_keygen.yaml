@@ -29,7 +29,7 @@ env:
 - longPressOn: "(?s)${HOST_LABEL}.*"
 - tapOn: "Edit session…"
 - extendedWaitUntil:
-    visible: "Sign-in"
+    visible: "Edit host"
     timeout: 10000
 
 # A connected tab offers the key; nothing is made yet.
