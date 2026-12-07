@@ -36,7 +36,7 @@ UNITS=(smoke connect_and_keybar
   chat_effort chat_cwd
   folder_zip chat_outbox chat_outbox_reconnect chat_fixes
   chat_edit_previous chat_ask_watched chat_slash chat_ask chat_follow_jump
-  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip tab_tags close_ask host_resume text_size_home soft_backspace
+  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip tab_tags close_ask host_resume tmux_close text_size_home soft_backspace
   # Near the end, since they leave their session's tab open; text_size last.
   md_rich_text md_rich_caret md_rich_speed md_touch_scroll md_mermaid md_chrome editor_save file_editor text_size)
 if [ "${E2E_UNITS:-}" = list ]; then
@@ -3426,6 +3426,74 @@ host_resume() {
   return "$status"
 }
 
+# #447: closing a tmux tab by keeping its session, and the reminder about many
+# sessions. The host's tmux server holds a session this block makes
+# (e2e-mine). tmux_close_a: Keep it running and a limit of 1 are picked in
+# Settings, the host is over the limit and says so with Show them (the Resume
+# list names e2e-mine), and ✕ leaves this tab's sshbox- session on the host.
+# tmux_close_b, the negatives: End the session and a limit of 0 say nothing
+# about the count and ✕ ends the session; then the settings go back.
+tmux_close() {
+  app_fresh
+  local status=0 as=(sudo -u "$SSH_USER" -H) sessions
+  sshbox_sessions() {
+    "${as[@]}" tmux list-sessions -F '#{session_name}' 2>/dev/null | grep -c '^sshbox-'
+  }
+  mine_there() {
+    "${as[@]}" tmux list-sessions -F '#{session_name}' 2>/dev/null | grep -qx e2e-mine
+  }
+  "${as[@]}" tmux kill-server 2>/dev/null
+  "${as[@]}" tmux new-session -d -s e2e-mine -x 100 -y 30 'sh -c "echo E2E-MINE; exec sh"' ||
+    { echo "::error::could not start the host's tmux session"; return 1; }
+
+  flow tmux_close_a || status=1
+  sleep 3
+  tmux_close_pref closeKeepsTmux boolean true "after Keep it running was picked" || status=1
+  tmux_close_pref tmuxSessionLimit long 1 "after the limit was made 1" || status=1
+  sessions=$(sshbox_sessions)
+  if [ "$sessions" = 1 ]; then echo "✅ tmux close: ✕ left this tab's sshbox- session running ($sessions)"
+  else echo "::error::tmux close: $sessions sshbox- sessions on the host after ✕ with Keep it running, wanted 1"; status=1; fi
+  if mine_there; then echo "✅ tmux close: the host's own e2e-mine is untouched"
+  else echo "::error::tmux close: e2e-mine is gone"; status=1; fi
+
+  # The negatives, from a host with just e2e-mine again.
+  "${as[@]}" tmux kill-server 2>/dev/null
+  "${as[@]}" tmux new-session -d -s e2e-mine -x 100 -y 30 'sh -c "echo E2E-MINE; exec sh"' ||
+    { echo "::error::could not start the host's tmux session"; return 1; }
+  flow tmux_close_b || status=1
+  sleep 3
+  tmux_close_pref closeKeepsTmux boolean false "after End the session was picked" || status=1
+  tmux_close_pref tmuxSessionLimit long 5 "after the limit was put back" || status=1
+  sessions=$(sshbox_sessions)
+  if [ "$sessions" = 0 ]; then echo "✅ tmux close: ✕ with End the session ended it (no sshbox- session left)"
+  else echo "::error::tmux close: $sessions sshbox- sessions left after ✕ with End the session, wanted 0"; status=1; fi
+  if mine_there; then echo "✅ tmux close: e2e-mine is untouched by that close too"
+  else echo "::error::tmux close: e2e-mine is gone after the second close"; status=1; fi
+  "${as[@]}" tmux kill-server 2>/dev/null
+  find "$ROOT" "$HOME/.maestro" -maxdepth 6 -name 'tmux-close-*.png' \
+    -exec mv -f {} "$EVIDENCE/" \; 2>/dev/null
+  return "$status"
+}
+
+# What the app saved of a tmux closing setting: NAME of type boolean or int.
+tmux_close_pref() {
+  local name=$1 kind=$2 want=$3 when=$4 have i
+  for i in 1 2 3 4 5; do
+    have=$(adb shell "run-as $APP_PKG cat shared_prefs/FlutterSharedPreferences.xml" 2>/dev/null |
+      grep -o "<$kind name=\"flutter.sshbox.terminal.$name\" value=\"[a-z0-9]*\"" |
+      sed 's/.*value="//; s/"//')
+    [ -n "$have" ] || have=none
+    [ "$have" = "$want" ] && break
+    sleep 2
+  done
+  if [ "$have" = "$want" ]; then
+    echo "✅ tmux close: $name is saved as $have $when"
+  else
+    echo "::error::tmux close: $name is saved as $have $when, wanted $want"
+    return 1
+  fi
+}
+
 # #385: a tmux tab's long-press menu offers Close pane and a Move in each
 # direction only with more than one pane, and they act on tmux. Three flows on
 # one running app (.maestro/pane_menu_a to _d), tmux asked between them, as
@@ -4973,7 +5041,7 @@ u_chat_fixes() { report_bare chat_fixes chat_fixes; }
 u_chat_edit_previous() { gate chat_edit_previous chat_edit_previous; }
 u_chat_follow_jump() { gate chat_follow_jump chat_follow_jump; }
 for name in chat_ask_watched chat_slash chat_ask \
-  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip tab_tags close_ask host_resume text_size_home soft_backspace; do
+  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip tab_tags close_ask host_resume tmux_close text_size_home soft_backspace; do
   eval "u_$name() { report $name $name; }"
 done
 # Not swipe_cursor, which reads the shell's working directory off the tab's

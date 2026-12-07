@@ -342,7 +342,10 @@ void main() {
         reason: 'the test host reports a phone',
       );
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-      expect(searchSettings('detach').map((e) => e.id), ['local.tmux']);
+      expect(
+        searchSettings('detach').map((e) => e.id),
+        containsAll(['local.tmux', 'tmux.closing']),
+      );
       expect(searchSettings('tmux').map((e) => e.id), contains('local.tmux'));
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       final windows = searchSettings('tmux').map((e) => e.id);

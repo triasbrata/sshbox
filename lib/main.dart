@@ -44,6 +44,8 @@ Future<void> main() async {
   await copyOnSelect.load();
   await clipboardWrite.load();
   await askBeforeClosing.load();
+  await closeKeepsTmux.load();
+  await tmuxSessionLimit.load();
   await localOpenCommand.load();
   await linkModifier.load();
   await settingsSection.load();

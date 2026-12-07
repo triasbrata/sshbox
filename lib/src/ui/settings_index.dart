@@ -82,6 +82,11 @@ final List<SettingsSection> settingsSections = [
     summary: 'Key bar, links, closing',
   ),
   const SettingsSection(
+    id: 'tmux',
+    title: 'tmux sessions',
+    summary: 'Closing a tab, reminder',
+  ),
+  const SettingsSection(
     id: 'tabs',
     title: 'Tabs',
     summary: 'Where the tab strip sits',
@@ -103,7 +108,11 @@ final List<SettingsSection> settingsSections = [
     title: 'Notifications',
     summary: 'Relay keys',
   ),
-  const SettingsSection(id: 'security', title: 'Security', summary: 'PIN, biometrics, idle lock'),
+  const SettingsSection(
+    id: 'security',
+    title: 'Security',
+    summary: 'PIN, biometrics, idle lock',
+  ),
   const SettingsSection(
     id: 'privacy',
     title: 'Privacy',
@@ -223,6 +232,28 @@ final List<SettingEntry> settingsIndex = [
     'keyboard',
     help: 'asks first when a pane, tab or window is closed from the keyboard',
     keywords: ['confirm', 'close', 'quit', 'shortcut', 'accident'],
+  ),
+  const SettingEntry(
+    'tmux.closing',
+    'Closing a tmux tab',
+    'tmux',
+    help: 'end the session or keep it running on the host',
+    keywords: [
+      'tmux',
+      'detach',
+      'keep running',
+      'session',
+      'sessions',
+      'close',
+      'resume',
+    ],
+  ),
+  const SettingEntry(
+    'tmux.reminder',
+    'Remind me when a computer has more than',
+    'tmux',
+    help: 'say so once after connecting when many sessions run',
+    keywords: ['tmux', 'reminder', 'limit', 'sessions', 'session', 'count'],
   ),
   const SettingEntry(
     'tabs.position',

@@ -1264,6 +1264,7 @@ void main() {
               restart: log('restart'),
               duplicate: log('duplicate'),
               detach: log('detach'),
+              closeKeepRunning: log('keep'),
               attach: log('attach'),
               record: log('record'),
             ),
@@ -1285,6 +1286,7 @@ void main() {
             'Restart',
             'Duplicate session',
             'Detach',
+            'Close and keep running',
             'Attach to a session…',
             'Pane record',
           ]) {
@@ -1312,6 +1314,7 @@ void main() {
             'restart',
             'duplicate',
             'detach',
+            'keep',
             'attach',
             'record',
             'local',
@@ -1345,6 +1348,7 @@ void main() {
             'Restart',
             'Duplicate session',
             'Detach',
+            'Close and keep running',
             'Attach to a session…',
             'Pane record',
           ]) {
