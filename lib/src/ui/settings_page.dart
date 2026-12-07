@@ -1139,7 +1139,7 @@ class _SettingsPageState extends State<SettingsPage> {
             body = _nav(context, sections);
           }
           return PopScope(
-            canPop: _wide || open == null,
+            canPop: true,
             onPopInvokedWithResult: (didPop, _) {
               if (!didPop) setState(() => _open = null);
             },
