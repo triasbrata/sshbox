@@ -1029,3 +1029,9 @@ tab-tags-and-renaming-a-tab-is-named:
   by: integration_test/tab_strip_test.dart, integration_test/desktop_smoke_test.dart, tools/e2e_android.sh, .maestro/tab_tags_new.yaml, .maestro/tab_tags_remove.yaml, .maestro/tab_tags_rename.yaml, test/tab_tags_test.dart
   platforms: linux, macos
   why: "real input on the real build: Linux strip phases g1 to g4 (tag, drag join and leave, label move, fold, rename in every list, persistence, Move to window) green (run 47550079186) and red under four mutations; the 'tab names:' desktop test (Rename tab…, Cancel, an empty title, a double-click, the pane menu's tag entries) green on Linux (47563482203) and macOS (47563491719) and red under the double-click and titles mutations; Android tab_tags (long-press menus, a tag made and emptied, fold by tap, Rename tab…, tag and title saved) green (47566957083) and red under 'tags not saved' and 'titles ignored'. Windows is not covered"
+
+closing-a-tmux-tab-keeps-its-session-running:
+  guard: e2e-desktop
+  by: integration_test/desktop_smoke_test.dart, tools/e2e_android.sh, .maestro/tmux_close_a.yaml, .maestro/tmux_close_b.yaml, test/tmux_closing_settings_test.dart, test/connect_sheet_test.dart
+  platforms: linux
+  why: "a real tmux server of the run's own: Linux 'tmux close:' tests (Settings saves the choice and the limit, X keeps the session on Keep it running and ends it by default, every way to close honours it, the reminder names the count once and only over the limit, End session in the Resume list ends only the one picked) green (run 47550809204); Android tmux_close green (47557199380). Red under four mutations (47551278503, 47551288468, 47551297974, 47555851492). Windows and macOS are not covered"
