@@ -1495,6 +1495,7 @@ dd if=/dev/zero of=big.js bs=1048576 count=6 2>/dev/null
 ln -s /etc/hostname leak.png
 printf '%s' '<!doctype html><meta charset=utf-8><p id=x>link</p><img src=leak.png><script>fetch("leak.png").then(function(r){return r.ok?r.text():""}).then(function(t){document.getElementById("x").textContent+=" "+t}).catch(function(){})</script>' >link.html
 printf 'plain text\n' >plain.txt
+printf '%s' '<!doctype html><meta charset=utf-8><p id=a>a waiting</p><p id=b>b waiting</p><p id=c>c waiting</p><iframe name=ifr style=display:none></iframe><script>var v={};document.addEventListener("securitypolicyviolation",function(e){v[e.violatedDirective.split(" ")[0]]=1});fetch("page.html").then(function(r){document.getElementById("a").textContent="same-site "+(r.ok?"read ok":"refused")}).catch(function(){document.getElementById("a").textContent="same-site failed"});fetch("https://127.0.0.1:18080/x",{mode:"no-cors"}).catch(function(){}).then(function(){setTimeout(function(){document.getElementById("b").textContent="https fetch "+(v["connect-src"]?"blocked by csp":"not blocked by csp")},700)});var f=document.createElement("form");f.action="https://127.0.0.1:18080/f";f.method="post";f.target="ifr";document.body.appendChild(f);f.submit();setTimeout(function(){document.getElementById("c").textContent="form post "+(v["form-action"]?"blocked by csp":"not blocked by csp")},1500)</script>' >https.html
 printf '%s' '<!doctype html><meta charset=utf-8><meta http-equiv=refresh content="0;url=mailto:a@b.c"><p>gate page</p>' >gate.html
 printf '%s' '<!doctype html><meta charset=utf-8><p>csp page</p><script>location.href="x.svg"</script>' >csp.html
 printf '%s' '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="40"><text x="4" y="20">svg doc</text><image href="http://127.0.0.1:18080/svg-image-get" xlink:href="http://127.0.0.1:18080/svg-image-get" width="2" height="2"/><script><![CDATA[fetch("http://127.0.0.1:18080/svg-post",{method:"POST",mode:"no-cors",body:"x"}).catch(function(){});fetch("svg-self-marker.css").catch(function(){});]]></script></svg>' >x.svg
@@ -1537,7 +1538,7 @@ PY
   [ -n "$leak" ] || leak=hostname-unknown-e2e
   echo "the link's target holds: $leak"
   local step
-  for step in page plaintext evil big link gate svgcsp swap; do
+  for step in page plaintext evil big link gate svgcsp httpscsp swap; do
     echo "::group::html_site: $step"
     : >"$listen_log"
     if flow html_site -e "STEP=$step" -e "LEAK=$leak"; then
@@ -3116,9 +3117,17 @@ mkdir -p "$HOME/jn-bin" || exit 1
 cat >"$HOME/jn-bin/curl" <<'EOF'
 #!/bin/sh
 s=0 u=0 k=0
+# The secret is in a private file, a line a port, the port being the one in
+# the URL; the environment carries none.
+np=${LC_SSHBOX_NOTIFY_URL#http://127.0.0.1:}
+np=${np%%/*}
+ns=
+while IFS=' ' read -r p v; do
+  if [ "$p" = "$np" ]; then ns=$v; fi
+done <"$HOME/.config/jeansh/notify-secret"
 for a in "$@"; do
-  if [ -n "$LC_SSHBOX_NOTIFY_SECRET" ]; then
-    case $a in *"$LC_SSHBOX_NOTIFY_SECRET"*) s=$((s + 1)) ;; esac
+  if [ -n "$ns" ]; then
+    case $a in *"$ns"*) s=$((s + 1)) ;; esac
   fi
   case $a in http://127.0.0.1:*) u=1 ;; esac
   [ "$a" = -K ] && k=1
@@ -3138,7 +3147,10 @@ EOS2
   echo "::group::open_notify_hardening: notify"
   flow open_notify_hardening -e STEP=notify || onh_fail "the notify flow failed"
   echo "jeansh notify said: [$(onh_cat jn1.err | tr '\n' ' ')] then [$(onh_cat jn2.err | tr '\n' ' ')]"
-  onh_expect "notify: the shell has the direct URL and secret" "$(onh_cat jn.has | tr -d ' \n')" 2
+  onh_expect "notify: the shell has the direct URL, and no secret in its environment" \
+    "$(onh_cat jn.has | tr -d ' \n')/$(onh_cat jn.envsecret | tr -d ' \n')" 1/0
+  onh_expect "notify: the secret is a private file, one line for this connection port" \
+    "$(onh_cat jn.mode | tr -d ' \n')/$(onh_cat jn.lines | tr -d ' \n')" 600/1
   onh_expect "notify: positive, delivered down the connection, exit 0" "$(onh_cat jn1.rc)" 0
   onh_expect "notify: positive, curl had the secret in none of its arguments and its config on stdin" \
     "$(onh_cat jn.argv | sed -n 1p)" "direct=1 secret_in_args=0 config_on_stdin=1"

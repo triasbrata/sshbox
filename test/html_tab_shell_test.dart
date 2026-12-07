@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/data/draft_store.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/files/file_browser.dart';
@@ -93,6 +94,8 @@ void main() {
   late _Launcher launcher;
 
   setUp(() async {
+    // Drafts live in the secret store, which has no platform side here.
+    DraftStore.shared = DraftStore(InMemorySecretStore());
     SharedPreferences.setMockInitialValues({});
     WebViewPlatform.instance = platform = FakeWebViewPlatform();
     UrlLauncherPlatform.instance = launcher = _Launcher();

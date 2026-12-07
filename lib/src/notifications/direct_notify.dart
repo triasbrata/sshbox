@@ -34,11 +34,18 @@ class DirectNotify {
   static const timeout = Duration(seconds: 5);
 
   /// What a shell on this connection reads to reach [serve], with [port] the
-  /// one the host listens on for us.
+  /// one the host listens on for us. Never the secret: an environment variable
+  /// is carried onward by `ssh` with `SendEnv LC_*` and kept by tmux. The
+  /// secret goes to a private file on the host instead, one line a port: see
+  /// [credentialLine].
   Map<String, String> environment(int port) => {
     'LC_SSHBOX_NOTIFY_URL': 'http://127.0.0.1:$port/v1/send',
-    'LC_SSHBOX_NOTIFY_SECRET': secret,
   };
+
+  /// The line `~/.config/jeansh/notify-secret` holds for [port]: the port, a
+  /// space and [secret], which `jeansh notify` looks up by the port in its
+  /// own LC_SSHBOX_NOTIFY_URL.
+  String credentialLine(int port) => '$port $secret';
 
   /// Reads one request off [tunnel], answers it, shows it when it is a good
   /// one, and hangs up. Neither the secret nor what a request says is ever

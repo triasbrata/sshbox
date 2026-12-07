@@ -79,7 +79,11 @@ class SecretKeys {
   /// What a `jeansh <file>` is signed with: see `OpenRequests`.
   static String openSecret(String hostId) => 'sshbox.opensecret.$hostId';
 
+  /// The editor's unsaved drafts of a host's files: see `DraftStore`.
+  static String drafts(String hostId) => 'sshbox.drafts.$hostId';
+
   static List<String> allFor(String hostId) => [
+    drafts(hostId),
     openSecret(hostId),
     password(hostId),
     privateKey(hostId),

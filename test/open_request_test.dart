@@ -390,7 +390,7 @@ void main() {
                     'sh',
                     [
                       '-c',
-                      r'printf "%s\n%s\n" "$1" "$2" | ' +
+                      r'printf "%s\n%s\n-\n" "$1" "$2" | ' +
                           openCommandInstallScript(),
                       'sh',
                       secret,
@@ -901,16 +901,17 @@ void main() {
     setUp(() => home = Directory.systemTemp.createTempSync('jeansh-key'));
     tearDown(() => home.deleteSync(recursive: true));
 
-    String install(String secret, String key) =>
+    String install(String secret, String key, [String notify = '-']) =>
         (Process.runSync(
                   'sh',
                   [
                     '-c',
-                    r'printf "%s\n%s\n" "$1" "$2" | ' +
+                    r'printf "%s\n%s\n%s\n" "$1" "$2" "$3" | ' +
                         openCommandInstallScript(),
                     'sh',
                     secret,
                     key,
+                    notify,
                   ],
                   environment: {'HOME': home.path, 'PATH': '/usr/bin:/bin'},
                   includeParentEnvironment: false,
@@ -965,6 +966,44 @@ void main() {
       Link('${home.path}/.config/jeansh').createSync('${home.path}/elsewhere');
       expect(install('-', key), 'secret folder is a link');
       expect(Directory('${home.path}/elsewhere').listSync(), isEmpty);
+    });
+
+    test('the direct notification secret is a private file, a line a port, '
+        'the newest seven kept, and nothing malformed is written', () {
+      File secrets() => File('${home.path}/.config/jeansh/notify-secret');
+      expect(install('-', '-', '4001 abc_DEF-123'), 'keyed');
+      expect(secrets().readAsStringSync(), '4001 abc_DEF-123\n');
+      expect(secrets().statSync().mode & 0x1ff, 0x180); // 0600
+      // The same port again replaces its line, another port adds one.
+      install('-', '-', '4001 second');
+      install('-', '-', '4002 other');
+      expect(secrets().readAsStringSync(), '4001 second\n4002 other\n');
+      for (var p = 5000; p < 5010; p++) {
+        install('-', '-', '$p s$p');
+      }
+      final lines = secrets().readAsLinesSync();
+      expect(lines, hasLength(7));
+      expect(lines.last, '5009 s5009');
+      expect(lines.first, '5003 s5003');
+      // Something that is no port and secret is refused, and nothing written.
+      for (final bad in ['x y', '12 a b', '12 a;b', '12', '1 ', ' 1 a']) {
+        expect(install('-', '-', bad), '', reason: bad);
+      }
+      expect(secrets().readAsLinesSync(), hasLength(7));
+    });
+
+    test('a link in its place is replaced, not written through', () {
+      install('-', '-', '1 first');
+      File('${home.path}/victim').writeAsStringSync('keep');
+      File('${home.path}/.config/jeansh/notify-secret').deleteSync();
+      Link('${home.path}/.config/jeansh/notify-secret')
+          .createSync('${home.path}/victim');
+      expect(install('-', '-', '2 second'), 'keyed');
+      expect(File('${home.path}/victim').readAsStringSync(), 'keep');
+      expect(
+        File('${home.path}/.config/jeansh/notify-secret').readAsStringSync(),
+        '2 second\n',
+      );
     });
 
     group('jeansh notify, through a real sh with stand-ins for curl and '
@@ -1071,6 +1110,47 @@ esac
         final sent = log.readAsStringSync();
         expect(sent, contains('http://127.0.0.1:9/v1/send'));
         expect(sent, isNot(contains('relay.invalid')));
+      });
+
+      test('reads the connection secret from the file, by its own port, and '
+          'with nothing in the environment', () {
+        install('-', key, '9 filesecret');
+        install('-', key, '10 other');
+        final direct = notify(
+          ['only a body'],
+          env: {'LC_SSHBOX_NOTIFY_URL': 'http://127.0.0.1:9/v1/send'},
+        );
+        expect(direct.exitCode, 0, reason: '${direct.stderr}');
+        final argv = log.readAsStringSync();
+        expect(argv, contains('http://127.0.0.1:9/v1/send'));
+        expect(argv, isNot(contains('relay.invalid')));
+        expect(
+          File('${log.path}.config').readAsStringSync(),
+          'header = "Authorization: Bearer filesecret"\n',
+        );
+      });
+
+      test('a port with no line in the file goes to the relay, and a file '
+          'that is a link is not read', () {
+        install('-', key, '10 other');
+        final unknown = notify(
+          ['x'],
+          env: {'LC_SSHBOX_NOTIFY_URL': 'http://127.0.0.1:9/v1/send'},
+        );
+        expect(unknown.exitCode, 0, reason: '${unknown.stderr}');
+        expect(log.readAsStringSync(), contains('relay.invalid'));
+        expect(log.readAsStringSync(), isNot(contains('127.0.0.1:9')));
+
+        final f = File('${home.path}/.config/jeansh/notify-secret');
+        f.deleteSync();
+        File('${home.path}/elsewhere').writeAsStringSync('9 linked\n');
+        Link(f.path).createSync('${home.path}/elsewhere');
+        log.writeAsStringSync('');
+        notify(
+          ['x'],
+          env: {'LC_SSHBOX_NOTIFY_URL': 'http://127.0.0.1:9/v1/send'},
+        );
+        expect(log.readAsStringSync(), isNot(contains('127.0.0.1:9')));
       });
 
       test('passes the connection secret to curl on its standard input, '

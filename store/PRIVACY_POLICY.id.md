@@ -61,8 +61,8 @@ Setiap shell juga menerima empat variabel lingkungan:
 
 - `LC_SSHBOX_KEY`: kunci notifikasi host itu;
 - `LC_SSHBOX_HOST_ID`: id host yang disimpan;
-- `LC_SSHBOX_NOTIFY_URL` dan `LC_SSHBOX_NOTIFY_SECRET`: untuk notifikasi
-  langsung lewat koneksi itu.
+- `LC_SSHBOX_NOTIFY_URL`: untuk notifikasi
+  langsung lewat koneksi itu. Rahasianya ditulis ke berkas privat di host (`~/.config/jeansh/notify-secret`), bukan dikirim sebagai variabel.
 
 Server tersebut milik Anda, atau pilihan Anda. Kami tidak pernah menerima apa
 yang dikirim ke sana.

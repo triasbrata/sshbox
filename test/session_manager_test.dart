@@ -28,8 +28,40 @@ class _NoSecrets implements SecretStore {
 /// every command with [reply], whenever the test completes it, and listens
 /// on a port for us when asked, unless [listenRefusal] says why not.
 class _Host
-    implements SessionTransport, TerminalSession, CommandCapable, ForwardCapable {
+    implements
+        SessionTransport,
+        TerminalSession,
+        CommandCapable,
+        ForwardCapable,
+        ChannelCapable {
   final commands = <String>[];
+
+  /// What the host-side install script was sent on its standard input: its
+  /// third line is the direct notification secret's file line.
+  final installInput = StringBuffer();
+
+  /// The direct notification secret the install was handed, by the line
+  /// `<port> <secret>`.
+  String? get notifySecret {
+    final lines = '$installInput'.split('\n');
+    return lines.length > 2 && lines[2].contains(' ')
+        ? lines[2].split(' ').last
+        : null;
+  }
+
+  @override
+  Future<CommandChannel> open(String command) async {
+    final out = StreamController<Uint8List>();
+    return (
+      output: out.stream,
+      write: (data) {
+        installInput.write(utf8.decode(data));
+        out.add(Uint8List.fromList(utf8.encode('keyed\n')));
+        out.close();
+      },
+      close: () {},
+    );
+  }
   final reply = Completer<List<String>>();
 
   /// What the last connect was asked to send with the shell, with what its
@@ -722,7 +754,6 @@ void main() {
         expect(await sent(manager, host), {
           'LC_SSHBOX_HYPERLINKS': '1',
           'LC_SSHBOX_NOTIFY_URL': 'http://127.0.0.1:34567/v1/send',
-          'LC_SSHBOX_NOTIFY_SECRET': hasLength(43),
         });
         expect(host.listened, ['127.0.0.1:0']);
       });
@@ -741,7 +772,6 @@ void main() {
         expect((await sent(both))!.keys, {
           'LC_SSHBOX_HYPERLINKS',
           'LC_SSHBOX_NOTIFY_URL',
-          'LC_SSHBOX_NOTIFY_SECRET',
         });
       });
 
@@ -750,7 +780,8 @@ void main() {
         final session = manager.create(_otherHost, transport: (_, _) => host);
         addTearDown(session.dispose);
         await session.connect(secrets: _NoSecrets());
-        final secret = host.environment!['LC_SSHBOX_NOTIFY_SECRET'];
+        final secret = host.notifySecret;
+        expect(host.environment, isNot(contains('LC_SSHBOX_NOTIFY_SECRET')));
 
         const body = 'title=Build&body=all+done';
         final up = StreamController<Uint8List>();
