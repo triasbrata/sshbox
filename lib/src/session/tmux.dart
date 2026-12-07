@@ -562,6 +562,13 @@ class TmuxSession {
       r'"$t" has-session -t "=$1" 2>/dev/null && echo yes || echo no'
       "' sh ${quoteArgument(name)}";
 
+  /// What the host runs to end the session called [name] and say nothing:
+  /// the Resume list's way to clear one away. `=` makes the name exact.
+  static String end(String name) =>
+      "sh -c '$_findTmux"
+      r'"$t" kill-session -t "=$1" 2>&1'
+      "' sh ${quoteArgument(name)}";
+
   /// What the host runs to list every tmux session it has, a line each, for
   /// the Attach picker: see [parseList].
   ///

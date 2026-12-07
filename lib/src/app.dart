@@ -281,6 +281,9 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(_resume);
     WidgetsBinding.instance.addObserver(this);
     _windowSet.alwaysAsk = () => askBeforeClosing.value;
+    LiveSession.keepTmuxOnClose = () => closeKeepsTmux.value;
+    LiveSession.tmuxSessionLimit = () => tmuxSessionLimit.value;
+    LiveSession.onManyTmuxSessions = _tellManyTmux;
     unawaited(_windowSet.start());
     unawaited(_startNotifications());
     unawaited(_listenForLinks());
@@ -497,6 +500,38 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
 
   /// The font the saved choice named, when this computer no longer has it:
   /// said once the app is on screen — see [TerminalSettings.sayIfMissing].
+  /// A host with more tmux sessions than Settings allows, said once after a
+  /// connect: a toast with a way to the Resume list, where each can be
+  /// resumed or ended. The text names the host and the count and no session.
+  void _tellManyTmux(LiveSession session, int count) {
+    final context = _window.navigator.currentContext;
+    if (context == null || !context.mounted) return;
+    final host = session.host;
+    showToast(
+      context,
+      '${host.displayName} has $count tmux sessions running',
+      logAs: 'many tmux sessions',
+      duration: const Duration(seconds: 10),
+      action: (
+        label: 'Show them',
+        onPressed: () {
+          final shown = _window.navigator.currentContext;
+          if (shown == null || !shown.mounted) return;
+          unawaited(
+            openInSheet(
+              shown,
+              _window.sessions,
+              host,
+              secrets: _secrets,
+              transport: session.transport,
+              pickTmux: true,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _sayIfFontMissing() async {
     if (terminalSettings.missing == null) return;
     await WidgetsBinding.instance.endOfFrame;
