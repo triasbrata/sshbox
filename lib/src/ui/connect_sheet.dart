@@ -10,6 +10,7 @@ import '../session/session_manager.dart';
 import '../session/tmux.dart';
 import '../platform.dart';
 import 'terminal_page.dart' show ConnectionError, openUrl;
+import 'toast.dart';
 import 'tui.dart';
 
 /// Another terminal on [host], connected in a sheet and given its tab by
@@ -353,6 +354,37 @@ class _ConnectSheetState extends State<_ConnectSheet> {
     return picked.future;
   }
 
+  /// Ends the session [name] on the host, after asking, and lists what is
+  /// left. The last one gone leaves nothing to resume, so the sheet says so.
+  Future<void> _end(String name) async {
+    final ok = await showTuiConfirmDialog(
+      context,
+      title: 'end session',
+      message: 'End the tmux session $name?',
+      detail: 'Everything running in it stops.',
+      confirmLabel: 'End session',
+      cancelLabel: 'Keep it',
+    );
+    if (!ok || !mounted) return;
+    final left = await _session.endTmuxSession(name);
+    if (!mounted) return;
+    if (left == null) {
+      showToast(
+        context,
+        'Could not end $name on ${_session.host.displayName}.',
+        type: TuiToastType.error,
+      );
+      return;
+    }
+    if (left.isEmpty) {
+      _picked?.complete(null);
+      _picked = null;
+      Navigator.of(context).pop(false);
+      return;
+    }
+    setState(() => _found = left);
+  }
+
   void _choose(String name) {
     _picked?.complete(name);
     _picked = null;
@@ -396,6 +428,7 @@ class _ConnectSheetState extends State<_ConnectSheet> {
                 sessions: found,
                 taken: widget.taken,
                 onPick: _choose,
+                onEnd: _end,
               ),
               Align(
                 alignment: Alignment.centerRight,
@@ -644,11 +677,16 @@ class TmuxSessionList extends StatelessWidget {
     super.key,
     required this.sessions,
     required this.onPick,
+    this.onEnd,
     this.taken = const {},
   });
 
   final List<TmuxSessionInfo> sessions;
   final void Function(String name) onPick;
+
+  /// Offered on each session not open in a tab here: ends it on the host,
+  /// the caller asking first.
+  final void Function(String name)? onEnd;
 
   /// The names this host already has a tab on, shown and not offered.
   final Set<String> taken;
@@ -673,7 +711,12 @@ class TmuxSessionList extends StatelessWidget {
       ),
     );
     Widget row(TmuxSessionInfo session) =>
-        _TmuxRow(session, taken: taken.contains(session.name), onPick: onPick);
+        _TmuxRow(
+          session,
+          taken: taken.contains(session.name),
+          onPick: onPick,
+          onEnd: onEnd,
+        );
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -691,9 +734,15 @@ class TmuxSessionList extends StatelessWidget {
 /// One session in [TmuxSessionList]: its name, and the little tmux can say
 /// about it for free.
 class _TmuxRow extends StatelessWidget {
-  const _TmuxRow(this.session, {required this.taken, required this.onPick});
+  const _TmuxRow(
+    this.session, {
+    required this.taken,
+    required this.onPick,
+    this.onEnd,
+  });
 
   final TmuxSessionInfo session;
+  final void Function(String name)? onEnd;
 
   /// Open in a tab here already: see [openInSheet].
   final bool taken;
@@ -739,6 +788,13 @@ class _TmuxRow extends StatelessWidget {
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
       ),
+      trailing: onEnd == null || taken || !reachable
+          ? null
+          : IconButton(
+              tooltip: 'End session',
+              icon: const Icon(Icons.close, size: 18),
+              onPressed: () => onEnd!(session.name),
+            ),
       onTap: taken || !reachable ? null : () => onPick(session.name),
     );
   }

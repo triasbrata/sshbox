@@ -1,5 +1,6 @@
 import 'tab_order.dart';
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -627,6 +628,58 @@ class AskBeforeClosingSetting extends ValueNotifier<bool> {
 /// The app's one; `main` reads the saved choice into it.
 final askBeforeClosing = AskBeforeClosingSetting();
 
+/// What closing a tab on a tmux session does to the session: end it, as it
+/// always has, or leave it running on the host to be resumed later. A
+/// session somebody else made is never ended by a close either way.
+class CloseKeepsTmuxSetting extends ValueNotifier<bool> {
+  CloseKeepsTmuxSetting() : super(false);
+
+  static const _key = 'sshbox.terminal.closeKeepsTmux';
+
+  /// Reads the saved choice. Nothing saved ends the session.
+  Future<void> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    value = prefs.getBool(_key) ?? false;
+  }
+
+  /// Applies to the next close, and is saved for the next start.
+  Future<void> choose(bool keep) async {
+    value = keep;
+    appLog.add('setting close keeps tmux $keep');
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_key, keep);
+  }
+}
+
+/// The app's one; `main` reads the saved choice into it.
+final closeKeepsTmux = CloseKeepsTmuxSetting();
+
+/// How many tmux sessions a computer may have running before the app says
+/// so after connecting to it. 0 is never.
+class TmuxSessionLimitSetting extends ValueNotifier<int> {
+  TmuxSessionLimitSetting() : super(defaultLimit);
+
+  static const defaultLimit = 5;
+  static const _key = 'sshbox.terminal.tmuxSessionLimit';
+
+  /// Reads the saved number. Nothing saved is [defaultLimit].
+  Future<void> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    value = prefs.getInt(_key) ?? defaultLimit;
+  }
+
+  /// Applies from the next connect, and is saved for the next start.
+  Future<void> choose(int limit) async {
+    value = limit < 0 ? 0 : limit;
+    appLog.add('setting tmux session limit $value');
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_key, value);
+  }
+}
+
+/// The app's one; `main` reads the saved number into it.
+final tmuxSessionLimit = TmuxSessionLimitSetting();
+
 /// Whether this computer's `~/.local/bin` holds the `jeansh` command, which a
 /// terminal here opens a file in a tab with. A write to the user's own
 /// folder, so their switch; desktop alone, and not on Windows, whose shells
@@ -848,6 +901,7 @@ class SettingsPage extends StatelessWidget {
                     'its own button asks too. A pane running a program '
                     'always asks.',
                   ),
+                  const _TmuxClosingSection(),
                   const _TabsSection(),
                   const _GitSection(),
                   const _ChatSection(),
@@ -2226,6 +2280,91 @@ class _TabsSection extends StatelessWidget {
           'Left and right list the tabs down the side, where a drag on the '
           'divider sets the width. A narrow window, such as a phone, keeps '
           'them on top. Drag a tab to put it where you want it.',
+        ),
+      ],
+    );
+  }
+}
+
+/// What closing a tmux tab does to its session, and when to say that a
+/// computer has many running.
+class _TmuxClosingSection extends StatefulWidget {
+  const _TmuxClosingSection();
+
+  @override
+  State<_TmuxClosingSection> createState() => _TmuxClosingSectionState();
+}
+
+class _TmuxClosingSectionState extends State<_TmuxClosingSection> {
+  late final _limit = TextEditingController(
+    text: '${tmuxSessionLimit.value}',
+  );
+  final _focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    // Taken when the field is left as well as on Enter.
+    _focus.addListener(() {
+      if (!_focus.hasFocus) _apply(_limit.text);
+    });
+  }
+
+  @override
+  void dispose() {
+    _limit.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _apply(String text) {
+    final n = int.tryParse(text.trim());
+    if (n == null || n < 0) {
+      _limit.text = '${tmuxSessionLimit.value}';
+      return;
+    }
+    unawaited(tmuxSessionLimit.choose(n));
+    _limit.text = '${tmuxSessionLimit.value}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const _SectionHeader('tmux sessions'),
+        const _Label('Closing a tmux tab'),
+        ValueListenableBuilder(
+          valueListenable: closeKeepsTmux,
+          builder: (context, keep, _) => TuiSelect<bool>(
+            options: const [
+              (false, 'End the session'),
+              (true, 'Keep it running'),
+            ],
+            value: keep,
+            onChanged: closeKeepsTmux.choose,
+          ),
+        ),
+        const _Note(
+          'Keep it running leaves the session on the host when its tab is '
+          'closed, by ✕, Close tab, the keyboard or the window, and Resume '
+          'session… brings it back. A tab on a session you started yourself '
+          'in a terminal is never ended by closing it.',
+        ),
+        const _Label('Remind me when a computer has more than'),
+        TuiInput(
+          controller: _limit,
+          focusNode: _focus,
+          prompt: '#',
+          hint: 'sessions, 0 is never',
+          keyboardType: TextInputType.number,
+          textInputAction: TextInputAction.done,
+          onSubmitted: _apply,
+        ),
+        const _Note(
+          'After connecting, a computer with more tmux sessions running '
+          'than this, attached or not, is said so once, with a way to the '
+          'list. 0 turns the reminder off.',
         ),
       ],
     );
