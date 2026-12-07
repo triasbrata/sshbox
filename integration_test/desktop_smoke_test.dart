@@ -2823,7 +2823,8 @@ void main() {
 
     // Desktop only: Android updates through Play, so this section is not built
     // there at all.
-    expect(_label('Updates'), findsOneWidget);
+    // The list's row and the section's own heading both say it.
+    expect(_label('Updates'), findsWidgets);
     expect(_label('Check for updates'), findsOneWidget);
 
     // With no JEANSH_UPDATE_HOST baked in — which is every build until the
