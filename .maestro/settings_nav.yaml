@@ -77,10 +77,12 @@ appId: cloud.brata.terminal
     visible: "Terminal font.*"
     timeout: 10000
 - tapOn: "Terminal font.*"
-# The Terminal section, and the search gone with the list.
+# The Terminal section, scrolled to the font list (the section's first row,
+# the UI text size, is above it), and the search gone with the list.
 - extendedWaitUntil:
-    visible: "(?i)ui text size"
+    visible: "(?s).*Cascadia Mono.*"
     timeout: 10000
+- assertNotVisible: "(?i)ui text size"
 - assertNotVisible: "(?i).*no settings match.*"
 - assertNotVisible: "Search settings"
 - takeScreenshot: settings-nav-font
