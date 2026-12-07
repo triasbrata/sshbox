@@ -485,11 +485,6 @@ class SettingsAnchors {
       if (_disposed) return;
       final context = _keys[id]?.currentContext;
       if (context != null && context.mounted) {
-        Scrollable.ensureVisible(
-          context,
-          alignment: 0.1,
-          duration: const Duration(milliseconds: 200),
-        );
         highlighted.value = id;
         _timer?.cancel();
         _timer = Timer(const Duration(milliseconds: 1600), () {
