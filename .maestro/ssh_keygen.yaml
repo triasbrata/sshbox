@@ -79,13 +79,10 @@ env:
     timeout: 30000
 - tapOn: "Cancel"
 
-# Close the editor and the session, leaving the host list as the others expect.
-- scrollUntilVisible:
-    element:
-      text: "Save"
-    direction: DOWN
-    centerElement: true
-- tapOn: "Save"
+# Leave the editor WITHOUT saving: a saved host would sign in with the key
+# from now on, and the runner takes the key off the host afterwards, so every
+# flow after this one would find a host that no longer lets it in.
+- pressKey: Back
 - extendedWaitUntil:
     visible: "Upload a file to /tmp"
     timeout: 10000
