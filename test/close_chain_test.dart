@@ -669,7 +669,7 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       await tester.binding.setSurfaceSize(const Size(800, 3000));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+      await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'keyboard')));
       expect(askBeforeClosing.value, isFalse);
       await tester.tap(
         find

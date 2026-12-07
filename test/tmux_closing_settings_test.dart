@@ -17,7 +17,7 @@ void main() {
   Future<void> pump(WidgetTester tester) async {
     await tester.binding.setSurfaceSize(const Size(800, 3000));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+    await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'tmux')));
   }
 
   testWidgets('Settings offers what closing a tmux tab does, ending the '

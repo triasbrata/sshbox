@@ -21,8 +21,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/main.dart' as app;
+import 'package:sshbox/src/ui/settings_index.dart' show settingsSection;
 import 'package:sshbox/src/ui/settings_page.dart'
-    show askBeforeClosing, localTmux;
+    show SettingsPage, askBeforeClosing, localTmux;
 import 'package:sshbox/src/ui/tab_order.dart' show TabPosition, tabPosition;
 import 'package:sshbox/src/ui/termul/tui_switch.dart' show TuiSwitch;
 import 'package:xterm2/xterm.dart';
@@ -234,7 +235,8 @@ Future<void> _shells(WidgetTester tester, int count) async {
   await tester.pump(const Duration(seconds: 1));
 }
 
-Future<void> _settings(WidgetTester tester) async {
+Future<void> _settings(WidgetTester tester, String section) async {
+  await settingsSection.choose(section);
   if (!_onHome) {
     await tester.tap(find.byTooltip('Home').first);
     await _until(tester, () => _onHome, 'Home');
@@ -242,8 +244,7 @@ Future<void> _settings(WidgetTester tester) async {
   await tester.tap(find.byTooltip('Settings'));
   await _until(
     tester,
-    () =>
-        find.text('LOOK · TERMINAL · KEYBOARD · PRIVACY').evaluate().isNotEmpty,
+    () => find.byType(SettingsPage).evaluate().isNotEmpty,
     'Settings to open',
   );
   await tester.pump(const Duration(milliseconds: 600));
@@ -261,12 +262,17 @@ Future<void> _backHome(WidgetTester tester) async {
 
 /// Settings' Ask before closing, set to [on] by its switch.
 Future<void> _setAsk(WidgetTester tester, bool on) async {
-  await _settings(tester);
+  await _settings(tester, 'keyboard');
   final label = find.text('Ask before closing');
   await tester.scrollUntilVisible(
     label,
     300,
-    scrollable: find.byType(Scrollable).first,
+    scrollable: find
+        .descendant(
+          of: find.byKey(const ValueKey('settings-scroll:keyboard')),
+          matching: find.byType(Scrollable),
+        )
+        .first,
   );
   await tester.pump(const Duration(milliseconds: 600));
   if (askBeforeClosing.value != on) {

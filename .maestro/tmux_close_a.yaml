@@ -16,6 +16,7 @@ env:
     timeout: 15000
 
 - tapOn: "Settings"
+- tapOn: "tmux sessions, .*"
 - scrollUntilVisible:
     element: "(?i)closing a tmux tab"
     direction: DOWN
@@ -36,6 +37,7 @@ env:
 - eraseText
 - inputText: "1"
 - pressKey: Enter
+- back
 - back
 
 # The host runs its tabs in tmux for this flow; tmux_close_b turns it off.

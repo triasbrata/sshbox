@@ -82,6 +82,10 @@ import 'package:sshbox/src/ui/termul/tui_checkbox.dart' show TuiCheckbox;
 import 'package:sshbox/src/ui/termul/tui_toast.dart' show TuiToastCard;
 import 'package:sshbox/src/ui/termul/tui_code_editor.dart' show TuiFindBar;
 import 'package:sshbox/src/ui/termul/tui_dialog.dart' show TuiDialog;
+import 'package:sshbox/src/ui/settings_index.dart' show settingsSection;
+import 'package:sshbox/src/ui/termul/termul_theme.dart' show TermulThemeData;
+import 'package:sshbox/src/ui/termul/tui_input.dart' show TuiInput;
+import 'package:sshbox/src/ui/termul/tui_side_list.dart' show TuiSideList;
 import 'package:sshbox/src/ui/settings_page.dart'
     show
         SettingsPage,
@@ -426,18 +430,33 @@ Future<void> _pick(WidgetTester tester, String item) async {
 /// Settings, opened from Home and slid all the way in. Scrolled sooner, a
 /// drag lands on what Home still shows beneath it — its tab strip is a list
 /// too, and first in the tree.
-Future<void> _settings(WidgetTester tester) async {
+///
+/// A wide window opens the section last used, so [section] is set first: the
+/// settings a test goes for are in it as soon as the page is up.
+Future<void> _settings(
+  WidgetTester tester, [
+  String section = 'terminal',
+]) async {
+  await settingsSection.choose(section);
   await tester.tap(find.byTooltip('Settings'));
   // Waited for, not assumed after a fixed time: on 22.04's runner Settings
   // was not on screen yet 600 ms after the tap.
   await _until(
     tester,
-    () =>
-        find.text('LOOK · TERMINAL · KEYBOARD · PRIVACY').evaluate().isNotEmpty,
+    () => find.byType(SettingsPage).evaluate().isNotEmpty,
     'Settings to open',
   );
   await tester.pump(const Duration(milliseconds: 600));
 }
+
+/// The scroll of one Settings section, which the page holds apart from its
+/// list of sections.
+Finder _settingsScroll(String section) => find
+    .descendant(
+      of: find.byKey(ValueKey('settings-scroll:$section')),
+      matching: find.byType(Scrollable),
+    )
+    .first;
 
 /// Back from Settings to Home, and Settings all the way gone. Home's card is
 /// found while Settings is still sliding out over it, and a tap on it then
@@ -832,11 +851,8 @@ final _winSshSkip = !Platform.isWindows
     : null;
 
 /// A tab on the job's own sshd, connected and showing a prompt.
-Future<TerminalView> _winSshTab(WidgetTester tester) => _sshTab(
-  tester,
-  id: 'e2e-ssh-win',
-  label: 'e2e sshd',
-);
+Future<TerminalView> _winSshTab(WidgetTester tester) =>
+    _sshTab(tester, id: 'e2e-ssh-win', label: 'e2e sshd');
 
 /// [_winSshTab] under any id and label, on any platform whose job has the sshd
 /// (SSH_USER and SSH_PASSWORD): the host saved with its password, its card
@@ -856,8 +872,7 @@ Future<TerminalView> _sshTab(
         .write(SecretKeys.password(id), secret)
         .timeout(
           const Duration(seconds: 30),
-          onTimeout: () =>
-              fail('the credential store never took the password'),
+          onTimeout: () => fail('the credential store never took the password'),
         );
   }
   await hosts.upsert(
@@ -2706,15 +2721,11 @@ void main() {
     await _shot(tester, 'desktop-terminal-default');
     await _closeTabs(tester);
 
-    await _settings(tester);
+    await _settings(tester, 'terminal');
     await _shot(tester, 'desktop-settings-default');
-    // Settings' own list: Home's tab strip under it is a list too.
-    final page = find
-        .descendant(
-          of: find.byType(SettingsPage),
-          matching: find.byType(Scrollable),
-        )
-        .first;
+    // The Terminal section's own scroll: Home's tab strip under it is a list
+    // too.
+    final page = _settingsScroll('terminal');
     await tester.scrollUntilVisible(
       _label('UI text size'),
       300,
@@ -2734,7 +2745,11 @@ void main() {
     await _shot(tester, 'desktop-settings-largest');
 
     // Settings to its end at that size.
-    await tester.scrollUntilVisible(_label('About'), 300, scrollable: page);
+    await tester.scrollUntilVisible(
+      _label('Programs may copy to the clipboard'),
+      300,
+      scrollable: page,
+    );
     await tester.pumpAndSettle();
     await _backHome(tester);
     expect(
@@ -2788,6 +2803,7 @@ void main() {
   ) async {
     await _launch(tester);
 
+    await settingsSection.choose('updates');
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle(_settleStep);
 
@@ -2803,13 +2819,14 @@ void main() {
     await tester.scrollUntilVisible(
       _label('Check for updates'),
       300,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: _settingsScroll('updates'),
     );
     await tester.pumpAndSettle();
 
     // Desktop only: Android updates through Play, so this section is not built
     // there at all.
-    expect(_label('Updates'), findsOneWidget);
+    // The list's row and the section's own heading both say it.
+    expect(_label('Updates'), findsWidgets);
     expect(_label('Check for updates'), findsOneWidget);
 
     // With no JEANSH_UPDATE_HOST baked in — which is every build until the
@@ -3739,7 +3756,14 @@ touch '${done.path}'
     (tester) async {
       final user = Platform.environment['SSH_USER']!;
       Future<String> asUser(String script) async {
-        final r = await Process.run('sudo', ['-H', '-u', user, 'sh', '-c', script]);
+        final r = await Process.run('sudo', [
+          '-H',
+          '-u',
+          user,
+          'sh',
+          '-c',
+          script,
+        ]);
         expect(r.exitCode, 0, reason: '$script: ${r.stderr}');
         return '${r.stdout}'.trim();
       }
@@ -3790,14 +3814,23 @@ touch '${done.path}'
       );
 
       // Negative: two passphrases that differ make no key.
-      final fields = find.byWidgetPredicate((w) => w is EditableText && w.obscureText);
-      await _until(tester, () => fields.evaluate().length >= 2, 'the passphrase fields');
+      final fields = find.byWidgetPredicate(
+        (w) => w is EditableText && w.obscureText,
+      );
+      await _until(
+        tester,
+        () => fields.evaluate().length >= 2,
+        'the passphrase fields',
+      );
       await tester.enterText(fields.at(0), 'one');
       await tester.enterText(fields.at(1), 'two');
       await tester.tap(_label('Generate'));
       await _until(
         tester,
-        () => find.textContaining('The two passphrases differ').evaluate().isNotEmpty,
+        () => find
+            .textContaining('The two passphrases differ')
+            .evaluate()
+            .isNotEmpty,
         'the passphrase mismatch to be said',
       );
       expect(find.byKey(const ValueKey('public-key-line')), findsNothing);
@@ -3807,16 +3840,25 @@ touch '${done.path}'
       // Positive: Ed25519 is the default.
       await tester.tap(_label('Generate'));
       final lineFinder = find.byKey(const ValueKey('public-key-line'));
-      await _until(tester, () => lineFinder.evaluate().isNotEmpty, 'the public key panel',
-          timeout: const Duration(seconds: 60));
+      await _until(
+        tester,
+        () => lineFinder.evaluate().isNotEmpty,
+        'the public key panel',
+        timeout: const Duration(seconds: 60),
+      );
       String panelLine() =>
           (lineFinder.evaluate().first.widget as dynamic).data as String;
       final line = panelLine();
       expect(line, startsWith('ssh-ed25519 '));
       final fingerprint =
-          (find.byKey(const ValueKey('public-key-fingerprint')).evaluate().first.widget
-                  as dynamic)
-              .data as String;
+          (find
+                          .byKey(const ValueKey('public-key-fingerprint'))
+                          .evaluate()
+                          .first
+                          .widget
+                      as dynamic)
+                  .data
+              as String;
       expect(fingerprint, startsWith('SHA256:'));
 
       await tester.ensureVisible(_label('Install on this host'));
@@ -3847,7 +3889,11 @@ touch '${done.path}'
       await toast('already trusts that key');
       expect(await asUser(r'sha256sum "$HOME/.ssh/authorized_keys"'), before);
       // The second offer to test is not wanted.
-      await _until(tester, () => _label('Cancel').evaluate().isNotEmpty, 'the second offer');
+      await _until(
+        tester,
+        () => _label('Cancel').evaluate().isNotEmpty,
+        'the second offer',
+      );
       await tester.tap(_label('Cancel'));
       await tester.pump(const Duration(milliseconds: 400));
       expect(panelLine(), line, reason: 'a key was made anew');
@@ -3899,10 +3945,18 @@ touch '${done.path}'
       expect(_label('Set up a key instead'), findsNothing);
       await tester.ensureVisible(_label('Generate key'));
       await tester.tap(_label('Generate key'));
-      await _until(tester, () => _label('Generate').evaluate().isNotEmpty, 'the generator');
+      await _until(
+        tester,
+        () => _label('Generate').evaluate().isNotEmpty,
+        'the generator',
+      );
       await tester.tap(_label('Generate'));
-      await _until(tester, () => lineFinder.evaluate().isNotEmpty, "Home's key panel",
-          timeout: const Duration(seconds: 60));
+      await _until(
+        tester,
+        () => lineFinder.evaluate().isNotEmpty,
+        "Home's key panel",
+        timeout: const Duration(seconds: 60),
+      );
       expect(_label('Copy public key'), findsOneWidget);
       expect(_label('Install on this host'), findsNothing);
     },
@@ -7021,13 +7075,8 @@ touch '${done.path}'
       await terminalSettings.choose(size: 13);
       await _launch(tester);
 
-      await _settings(tester);
-      final page = find
-          .descendant(
-            of: find.byType(SettingsPage),
-            matching: find.byType(Scrollable),
-          )
-          .first;
+      await _settings(tester, 'terminal');
+      final page = _settingsScroll('terminal');
       await tester.scrollUntilVisible(
         _label('Content text size'),
         300,
@@ -7344,8 +7393,8 @@ touch '${done.path}'
       await tmuxSessionLimit.choose(5);
       final failures = <String>[];
       await _launch(tester);
-      await _settings(tester);
-      final scroll = find.byType(Scrollable).first;
+      await _settings(tester, 'tmux');
+      final scroll = _settingsScroll('tmux');
       await tester.scrollUntilVisible(
         _label('Closing a tmux tab'),
         300,
@@ -9022,14 +9071,14 @@ touch '${done.path}'
     }
 
     await _launch(tester);
-    await _settings(tester);
+    await _settings(tester, 'terminal');
     // Not findRichText: that would match the Text.rich and the RichText it
     // draws with, twice over.
     final row = find.textContaining('Installed on this computer');
     await tester.scrollUntilVisible(
       row,
       300,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: _settingsScroll('terminal'),
     );
     await _until(
       tester,
@@ -9150,11 +9199,11 @@ touch '${done.path}'
       final check = _label('Check for updates');
       Future<void> askSettings() async {
         if (check.evaluate().isEmpty) {
-          await _settings(tester);
+          await _settings(tester, 'updates');
           await tester.scrollUntilVisible(
             check,
             300,
-            scrollable: find.byType(Scrollable).first,
+            scrollable: _settingsScroll('updates'),
           );
         }
         await tester.ensureVisible(check);
@@ -9192,11 +9241,11 @@ touch '${done.path}'
         'the dialog to close after a click outside it',
       );
       final going = find.text('Jeansh 9.9.9 is downloading');
-      if (check.evaluate().isEmpty) await _settings(tester);
+      if (check.evaluate().isEmpty) await _settings(tester, 'updates');
       await tester.scrollUntilVisible(
         going,
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: _settingsScroll('updates'),
       );
       expect(going, findsOneWidget);
       expect(_label('Cancel'), findsOneWidget);
@@ -9294,12 +9343,12 @@ touch '${done.path}'
         reason: 'Home does not mark a release that was put off',
       );
 
-      await _settings(tester);
+      await _settings(tester, 'updates');
       final available = _label('Jeansh 9.9.8 is available');
       await tester.scrollUntilVisible(
         available,
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: _settingsScroll('updates'),
       );
       expect(available, findsOneWidget);
       await _backHome(tester);
@@ -9372,7 +9421,7 @@ touch '${done.path}'
       const url = 'https://example.invalid/e2e-link';
 
       await _launch(tester);
-      await _settings(tester);
+      await _settings(tester, 'keyboard');
       final choice = _kind(
         'SegmentedButton<LinkModifier>',
         'TuiSelect<LinkModifier>',
@@ -9380,7 +9429,7 @@ touch '${done.path}'
       await tester.scrollUntilVisible(
         choice,
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: _settingsScroll('keyboard'),
       );
       await tester.ensureVisible(choice);
       await tester.pump(const Duration(milliseconds: 300));
@@ -9515,12 +9564,12 @@ touch '${done.path}'
       await localOpenCommand.choose(false);
       gone();
       await _launch(tester);
-      await _settings(tester);
+      await _settings(tester, 'terminal');
       final label = find.text('Add the jeansh command to this computer');
       await tester.scrollUntilVisible(
         label,
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: _settingsScroll('terminal'),
       );
       await tester.pump(const Duration(seconds: 1));
       expect(target.existsSync(), isFalse, reason: 'written with it off');
@@ -9563,13 +9612,7 @@ touch '${done.path}'
       await _until(
         tester,
         () =>
-            find
-                .text(
-                  'LOOK · TERMINAL · KEYBOARD · PRIVACY',
-                  skipOffstage: false,
-                )
-                .evaluate()
-                .isEmpty &&
+            find.byType(SettingsPage, skipOffstage: false).evaluate().isEmpty &&
             _homeCard('Local shell').evaluate().isNotEmpty,
         'Ctrl+, to close Settings opened by its button, back on Home',
         timeout: const Duration(seconds: 8),
@@ -9610,9 +9653,8 @@ touch '${done.path}'
         await tester.pump(const Duration(milliseconds: 200));
       }
 
-      const title = 'LOOK · TERMINAL · KEYBOARD · PRIVACY';
-      final header = find.text(title);
-      final anySettings = find.text(title, skipOffstage: false);
+      final header = find.byType(SettingsPage);
+      final anySettings = find.byType(SettingsPage, skipOffstage: false);
       // This tab's terminal, by its Terminal: Settings draws one of its own
       // as a font sample.
       final terminal = find.byWidgetPredicate(
@@ -9706,33 +9748,25 @@ touch '${done.path}'
       await terminalBack('after a third and fourth press');
 
       // 2: from a sub-page, one press goes back to the terminal.
+      await settingsSection.choose('keyboard');
       await keys('ctrl+comma');
       await settingsUp('before the sub-page');
       final row = _label('Key bar');
-      // Settings' own list: the Scrollable the header sits in, waited for
-      // and then pinned by its element. Found again by the header, it would
-      // be lost mid-scroll, when the list unbuilds the header it began from.
-      Future<Finder> settingsList() async {
+      // A section's own scroll, waited for.
+      Future<Finder> settingsList(String section) async {
         await _until(
           tester,
-          () => find
-              .ancestor(of: header, matching: find.byType(Scrollable))
-              .evaluate()
-              .isNotEmpty,
+          () => _settingsScroll(section).evaluate().isNotEmpty,
           "Settings' list to be in the tree",
           timeout: slow,
         );
-        final element = find
-            .ancestor(of: header, matching: find.byType(Scrollable))
-            .evaluate()
-            .first;
-        return find.byElementPredicate((e) => identical(e, element));
+        return _settingsScroll(section);
       }
 
       await tester.scrollUntilVisible(
         row,
         300,
-        scrollable: await settingsList(),
+        scrollable: await settingsList('keyboard'),
       );
       await tester.ensureVisible(row);
       await tester.pump(const Duration(milliseconds: 300));
@@ -9759,10 +9793,11 @@ touch '${done.path}'
 
       // 3: with a text field focused, in a dialog over Settings, it closes
       // both and the comma is typed nowhere.
+      await settingsSection.choose('terminal');
       await keys('ctrl+comma');
       await settingsUp('before the font picker');
       final fonts = find.textContaining('Installed on this computer');
-      final fontList = await settingsList();
+      final fontList = await settingsList('terminal');
       // From the top, in case Settings opens where it was left.
       tester.state<ScrollableState>(fontList).position.jumpTo(0);
       await tester.pump(const Duration(milliseconds: 300));
@@ -9877,14 +9912,14 @@ touch '${done.path}'
         findsWidgets,
         reason: 'no toast with the size',
       );
-      await _settings(tester);
+      await _settings(tester, 'terminal');
       final slider = find.byWidgetPredicate(
         (w) => w is Semantics && w.properties.label == 'Set the UI text size',
       );
       await tester.scrollUntilVisible(
         slider,
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: _settingsScroll('terminal'),
       );
       expect(find.text('120%'), findsOneWidget, reason: 'Settings disagrees');
       await _backHome(tester);
@@ -9926,8 +9961,8 @@ touch '${done.path}'
 
       // Over a long list, Settings', Ctrl+wheel zooms and leaves where the
       // list was; a plain wheel would have scrolled it.
-      await _settings(tester);
-      final list = find.byType(Scrollable).first;
+      await _settings(tester, 'terminal');
+      final list = _settingsScroll('terminal');
       await tester.drag(list, const Offset(0, -200));
       await tester.pumpAndSettle();
       final position = tester.state<ScrollableState>(list).position;
@@ -12260,13 +12295,21 @@ touch '${done.path}'
 
       // 0. Help on its own opens only its menu; Escape closes it.
       await help();
-      check('0', shown(helpMenu) && !shown(tabMenu), 'Help alone opens only its menu');
+      check(
+        '0',
+        shown(helpMenu) && !shown(tabMenu),
+        'Help alone opens only its menu',
+      );
       await none();
       check('0', !shown(helpMenu), 'Escape closes it');
 
       // 1. The tab's menu, then ⋯: one menu, the ⋯ one.
       await chipMenu();
-      check('1', shown(tabMenu), 'a right-click on the tab chip opens its menu');
+      check(
+        '1',
+        shown(tabMenu),
+        'a right-click on the tab chip opens its menu',
+      );
       await help();
       check('1', shown(helpMenu), 'then ⋯ shows Zoom in');
       check('1', !shown(tabMenu), 'and the tab menu is gone');
@@ -12279,16 +12322,30 @@ touch '${done.path}'
       // as any press and closes the menu: one menu at most, then a second
       // right-click opens the tab's.
       await chipMenu();
-      check('2', !shown(helpMenu), 'a right-click on the chip leaves no Zoom in');
+      check(
+        '2',
+        !shown(helpMenu),
+        'a right-click on the chip leaves no Zoom in',
+      );
       check('2', !(shown(tabMenu) && shown(helpMenu)), 'never both menus');
       if (!shown(tabMenu)) {
-        debugPrint('one-menu 2: the first right-click only closed ⋯, as a barrier does');
+        debugPrint(
+          'one-menu 2: the first right-click only closed ⋯, as a barrier does',
+        );
         await chipMenu();
       }
-      check('2', shown(tabMenu), 'a right-click on the chip then shows the tab menu');
+      check(
+        '2',
+        shown(tabMenu),
+        'a right-click on the chip then shows the tab menu',
+      );
       check('2', !shown(helpMenu), 'and no Zoom in with it');
       await none();
-      check('2', !shown(tabMenu) && !shown(helpMenu), 'Escape leaves no menu at all');
+      check(
+        '2',
+        !shown(tabMenu) && !shown(helpMenu),
+        'Escape leaves no menu at all',
+      );
 
       // 3. An outside click, and Maximize with a menu open.
       await help();
@@ -12309,8 +12366,16 @@ touch '${done.path}'
         'the Maximize press to maximize the window',
       );
       await settle();
-      check('3b', tester.view.physicalSize != restored, 'Maximize maximized the window');
-      check('3b', !shown(helpMenu), 'with the ⋯ menu open, Maximize leaves no menu');
+      check(
+        '3b',
+        tester.view.physicalSize != restored,
+        'Maximize maximized the window',
+      );
+      check(
+        '3b',
+        !shown(helpMenu),
+        'with the ⋯ menu open, Maximize leaves no menu',
+      );
       await help();
       check('3b', shown(helpMenu), 'the ⋯ menu opens again while maximized');
       await leftClick(tester.getCenter(_named('Restore')));
@@ -12320,7 +12385,11 @@ touch '${done.path}'
         'Restore to put the window back',
       );
       await settle();
-      check('3b', !shown(helpMenu) && !shown(tabMenu), 'with a menu open, Restore leaves none');
+      check(
+        '3b',
+        !shown(helpMenu) && !shown(tabMenu),
+        'with a menu open, Restore leaves none',
+      );
       await leftClick(tester.getCenter(_named('Maximize')));
       await _until(
         tester,
@@ -12328,7 +12397,11 @@ touch '${done.path}'
         'Maximize again, with no menu open',
       );
       await settle();
-      check('3b', !shown(helpMenu) && !shown(tabMenu), 'Maximize with no menu open opens none');
+      check(
+        '3b',
+        !shown(helpMenu) && !shown(tabMenu),
+        'Maximize with no menu open opens none',
+      );
       await leftClick(tester.getCenter(_named('Restore')));
       await _until(
         tester,
@@ -12340,7 +12413,11 @@ touch '${done.path}'
       // 4. A tab group's menu, then ⋯: one menu. Two shells in one group.
       await chipMenu();
       await _pick(tester, 'Duplicate session');
-      await _until(tester, () => close.evaluate().length == 2, 'a second Local shell');
+      await _until(
+        tester,
+        () => close.evaluate().length == 2,
+        'a second Local shell',
+      );
       await settle();
       await chipMenu();
       await _pick(tester, 'Group with…');
@@ -12353,22 +12430,46 @@ touch '${done.path}'
       );
       await settle();
       await groupMenu();
-      check('4', shown('Ungroup'), "a right-click on the group button opens the group's menu");
+      check(
+        '4',
+        shown('Ungroup'),
+        "a right-click on the group button opens the group's menu",
+      );
       await help();
       check('4', shown(helpMenu), 'then ⋯ shows Zoom in');
-      check('4', !shown('Ungroup') && !shown('Focus group'), 'and the group menu is gone');
+      check(
+        '4',
+        !shown('Ungroup') && !shown('Focus group'),
+        'and the group menu is gone',
+      );
       await none();
       await help();
       await groupMenu();
-      check('4', !shown(helpMenu), 'a right-click on the group button leaves no Zoom in');
+      check(
+        '4',
+        !shown(helpMenu),
+        'a right-click on the group button leaves no Zoom in',
+      );
       if (!shown('Ungroup')) await groupMenu();
-      check('4', shown('Ungroup') && !shown(helpMenu), 'a group menu after ⋯ is the only one');
+      check(
+        '4',
+        shown('Ungroup') && !shown(helpMenu),
+        'a group menu after ⋯ is the only one',
+      );
       await none();
       await groupMenu();
       await chipMenu();
-      check('4', !(shown(tabMenu) && shown('Ungroup')), 'never the tab and group menus together');
+      check(
+        '4',
+        !(shown(tabMenu) && shown('Ungroup')),
+        'never the tab and group menus together',
+      );
       if (!shown(tabMenu)) await chipMenu();
-      check('4', shown(tabMenu) && !shown('Ungroup'), 'the tab menu replaces the group menu');
+      check(
+        '4',
+        shown(tabMenu) && !shown('Ungroup'),
+        'the tab menu replaces the group menu',
+      );
       await none();
 
       binding.shouldPropagateDevicePointerEvents = false;
@@ -14634,6 +14735,194 @@ sequenceDiagram
       await _closeTabs(tester);
     },
   );
+
+  // #450: Settings is a list of sections with the section chosen on its
+  // right, and a search above the list. Every step is read from both sides:
+  // a section shows its settings and not the others', a search that finds
+  // opens the section and lights the setting, one that finds nothing says so
+  // and leaves the section where it was, Escape clears it. The keys go
+  // through xdotool on Linux and as key events elsewhere, Ctrl+F on Linux and
+  // Windows and ⌘F on a Mac.
+  _test('settings nav: sections, search and keys', (tester) async {
+    addTearDown(() => settingsSection.choose('terminal'));
+    await _launch(tester);
+    await _settings(tester, 'theme');
+    final failures = <String>[];
+    void check(String id, bool ok, String what) {
+      if (!ok) failures.add('$id $what');
+    }
+
+    Finder section(String id) => find.byKey(ValueKey('settings-scroll:$id'));
+    final list = find.byType(TuiSideList);
+    Finder row(String title) =>
+        find.descendant(of: list, matching: find.text(title));
+    final field = find.descendant(
+      of: find.byType(TuiInput),
+      matching: find.byType(EditableText),
+    );
+    String typed() => tester.widget<EditableText>(field).controller.text;
+    bool searchFocused() =>
+        tester.widget<EditableText>(field).focusNode.hasFocus;
+    Future<void> settle([int ms = 400]) async {
+      await tester.pump(Duration(milliseconds: ms));
+      await tester.pump(Duration(milliseconds: ms));
+    }
+
+    final mod = Platform.isMacOS
+        ? LogicalKeyboardKey.metaLeft
+        : LogicalKeyboardKey.controlLeft;
+    Future<void> press(String key) async {
+      if (Platform.isLinux) {
+        await _xdo(['windowfocus', '--sync', await _window()]);
+        await _xdo([
+          'key',
+          '--clearmodifiers',
+          switch (key) {
+            'find' => 'ctrl+f',
+            'escape' => 'Escape',
+            'down' => 'Down',
+            _ => 'Return',
+          },
+        ]);
+      } else if (key == 'find') {
+        await tester.sendKeyDownEvent(mod);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+        await tester.sendKeyUpEvent(mod);
+      } else {
+        await tester.sendKeyEvent(switch (key) {
+          'escape' => LogicalKeyboardKey.escape,
+          'down' => LogicalKeyboardKey.arrowDown,
+          _ => LogicalKeyboardKey.enter,
+        });
+      }
+      await settle();
+    }
+
+    // The page opens on the section remembered, and shows nothing of the
+    // others'.
+    check('1', section('theme').evaluate().isNotEmpty, 'Theme is not open');
+    check('1', section('security').evaluate().isEmpty, 'Security is open');
+    check('1', _label('Colours').evaluate().isNotEmpty, 'no Colours');
+
+    // 1: a click on Security shows the app lock's settings alone.
+    await tester.tap(row('Security'));
+    await settle();
+    check('1', section('security').evaluate().isNotEmpty, 'no Security');
+    check('1', find.text('App lock').evaluate().isNotEmpty, 'no App lock');
+    check('1', section('theme').evaluate().isEmpty, 'Theme is still there');
+    check('1', _label('Colours').evaluate().isEmpty, 'Colours is there');
+    check(
+      '1',
+      find.text('Terminal font').evaluate().isEmpty,
+      'Terminal font is there',
+    );
+    debugPrint('settings nav 1: $failures');
+
+    // 2: Ctrl+F or ⌘F focuses the search, "font" lists the setting, picking
+    // it opens Terminal, clears the search and lights the Font row.
+    check('2', !searchFocused(), 'the search has focus before the key');
+    await press('find');
+    check('2', searchFocused(), 'the key did not focus the search');
+    await tester.enterText(field, 'font');
+    await settle();
+    check('2', row('Terminal font').evaluate().isNotEmpty, 'font not listed');
+    check('2', row('Security').evaluate().isEmpty, 'the sections still show');
+    await tester.tap(row('Terminal font'));
+    await tester.pump(const Duration(milliseconds: 300));
+    check('2', section('terminal').evaluate().isNotEmpty, 'no Terminal');
+    check('2', section('security').evaluate().isEmpty, 'Security still open');
+    check('2', typed().isEmpty, 'the search was not cleared: "${typed()}"');
+    final lit = find.byKey(const ValueKey('setting-highlight:terminal.font'));
+    final palette = TermulThemeData.of(
+      tester.element(find.byType(SettingsPage)),
+    ).palette;
+    Color? colour() =>
+        ((tester.widget<AnimatedContainer>(lit).decoration) as BoxDecoration)
+            .color;
+    check('2', lit.evaluate().isNotEmpty, 'no Font anchor');
+    if (lit.evaluate().isNotEmpty) {
+      check('2', colour() == palette.selection, 'the Font row is not lit');
+      await tester.pump(const Duration(milliseconds: 2400));
+      check('2', colour() != palette.selection, 'the Font row stays lit');
+    }
+    debugPrint('settings nav 2: $failures');
+
+    // 2b: a setting below the fold is scrolled to: the window short enough
+    // that Terminal's last row is off it.
+    tester.view.physicalSize = const Size(1000, 360);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await settle();
+    ScrollPosition position() => tester
+        .state<ScrollableState>(
+          find
+              .descendant(
+                of: section('terminal'),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        )
+        .position;
+    position().jumpTo(0);
+    await settle();
+    await press('find');
+    await tester.tap(field);
+    await settle();
+    await tester.enterText(field, 'clipboard');
+    await settle();
+    debugPrint(
+      'settings nav 2b: field "${typed()}", rows ${find.descendant(of: list, matching: find.byType(Text)).evaluate().map((e) => (e.widget as Text).data).toList()}',
+    );
+    await tester.tap(row('Programs may copy to the clipboard'));
+    await settle(500);
+    check('2b', position().pixels > 0, 'the section was not scrolled');
+    final shown = tester.getRect(
+      find.byKey(const ValueKey('setting-highlight:terminal.clipboard')),
+    );
+    check(
+      '2b',
+      shown.bottom <= 360 && shown.top >= 0,
+      'the setting is off the screen: $shown',
+    );
+    tester.view.resetPhysicalSize();
+    tester.view.resetDevicePixelRatio();
+    await settle();
+
+    // 3: a search with no match says so and leaves the section alone.
+    await press('find');
+    await tester.tap(field);
+    await settle();
+    await tester.enterText(field, 'zzzz');
+    debugPrint('settings nav 3: field "${typed()}"');
+    await settle();
+    check('3', find.text('No settings match').evaluate().isNotEmpty, 'no word');
+    check('3', section('terminal').evaluate().isNotEmpty, 'section changed');
+    check('3', row('Security').evaluate().isEmpty, 'the list is still up');
+    debugPrint('settings nav 3: $failures');
+
+    // 4: Escape clears the search, and with it empty does nothing.
+    await press('escape');
+    check('4', typed().isEmpty, 'Escape left "${typed()}"');
+    check('4', row('Security').evaluate().isNotEmpty, 'the list is not back');
+    check('4', find.text('No settings match').evaluate().isEmpty, 'word stays');
+    await press('escape');
+    check('4', find.byType(SettingsPage).evaluate().isNotEmpty, 'Escape left');
+
+    // 5: from a row, Down and Enter change the section.
+    await tester.tap(row('Keyboard'));
+    await settle();
+    check('5', section('keyboard').evaluate().isNotEmpty, 'no Keyboard');
+    await press('down');
+    await press('enter');
+    check('5', section('tmux').evaluate().isNotEmpty, 'Down, Enter: no tmux');
+    check('5', section('keyboard').evaluate().isEmpty, 'Keyboard stays');
+    debugPrint('settings nav 5: $failures');
+
+    expect(failures, isEmpty, reason: failures.join('; '));
+    await _backHome(tester);
+    await _closeTabs(tester);
+  });
 }
 
 /// One file in the editor, opened from a Local shell's drawer, with the

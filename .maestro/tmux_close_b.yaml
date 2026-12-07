@@ -15,6 +15,7 @@ env:
     timeout: 15000
 
 - tapOn: "Settings"
+- tapOn: "tmux sessions, .*"
 - scrollUntilVisible:
     element: "(?i)closing a tmux tab"
     direction: DOWN
@@ -31,10 +32,17 @@ env:
 - inputText: "0"
 - pressKey: Enter
 - back
+- back
 
 - tapOn: '(?s).*${HOST_LABEL}.*\n.*'
 - tapOn:
     text: "Trust"
+    optional: true
+# A tab restored from the first half can find its session ended by the
+# block's cleanup; the sheet then offers a new one, which is what this flow
+# wants to close.
+- tapOn:
+    text: "(?i)start a new session"
     optional: true
 - extendedWaitUntil:
     visible: "Upload a file to /tmp"
@@ -55,6 +63,7 @@ env:
 
 # The limit back to 5, and the host as it was: tmux off.
 - tapOn: "Settings"
+- tapOn: "tmux sessions, .*"
 - scrollUntilVisible:
     element: "(?i)remind me when a computer has more than"
     direction: DOWN
@@ -65,6 +74,7 @@ env:
 - eraseText
 - inputText: "5"
 - pressKey: Enter
+- back
 - back
 - tapOn: "Show menu"
 - tapOn: "Edit"

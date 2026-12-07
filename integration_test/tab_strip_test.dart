@@ -26,7 +26,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/main.dart' as app;
-import 'package:sshbox/src/ui/settings_page.dart' show localTmux;
+import 'package:sshbox/src/ui/settings_index.dart' show settingsSection;
+import 'package:sshbox/src/ui/settings_page.dart' show SettingsPage, localTmux;
 import 'package:sshbox/src/ui/tab_tags.dart' show tagColor;
 import 'package:sshbox/src/ui/termul/termul_theme.dart' show TermulThemeData;
 import 'package:sshbox/src/ui/termul/tui_dialog.dart' show TuiDialog;
@@ -492,7 +493,8 @@ Future<void> _r2(WidgetTester tester) async {
   expect(now.last, isNotNull);
 }
 
-Future<void> _settings(WidgetTester tester) async {
+Future<void> _settings(WidgetTester tester, String section) async {
+  await settingsSection.choose(section);
   // Settings is on Home, which the Home chip shows.
   if (find.byTooltip('Settings').evaluate().isEmpty) {
     await tester.tap(find.byTooltip('Home').first);
@@ -505,8 +507,7 @@ Future<void> _settings(WidgetTester tester) async {
   await tester.tap(find.byTooltip('Settings'));
   await _until(
     tester,
-    () =>
-        find.text('LOOK · TERMINAL · KEYBOARD · PRIVACY').evaluate().isNotEmpty,
+    () => find.byType(SettingsPage).evaluate().isNotEmpty,
     'Settings to open',
   );
   await tester.pump(const Duration(milliseconds: 600));
@@ -523,14 +524,19 @@ Future<void> _backHome(WidgetTester tester) async {
 }
 
 Future<void> _choose(WidgetTester tester, String position) async {
-  await _settings(tester);
+  await _settings(tester, 'tabs');
   final select = find.byWidgetPredicate(
     (w) => '${w.runtimeType}' == 'TuiSelect<TabPosition>',
   );
   await tester.scrollUntilVisible(
     select,
     300,
-    scrollable: find.byType(Scrollable).first,
+    scrollable: find
+        .descendant(
+          of: find.byKey(const ValueKey('settings-scroll:tabs')),
+          matching: find.byType(Scrollable),
+        )
+        .first,
   );
   await tester.ensureVisible(select);
   await tester.pump(const Duration(milliseconds: 300));

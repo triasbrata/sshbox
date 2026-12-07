@@ -4,10 +4,10 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/ui/termul/tui_side_list.dart';
 import 'package:sshbox/src/app.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
@@ -145,11 +145,16 @@ Future<void> _downloadHalf(WidgetTester tester, _Release release) async {
 Future<void> _openSettingsAt(WidgetTester tester, Finder target) async {
   await tester.tap(find.byTooltip('Settings'));
   await _settle(tester);
-  await tester.scrollUntilVisible(
-    target,
-    300,
-    scrollable: find.byType(Scrollable).first,
+  // Updates is a section of its own, picked from the list.
+  final row = find.descendant(
+    of: find.byType(TuiSideList),
+    matching: find.text('Updates'),
   );
+  await tester.ensureVisible(row);
+  await tester.pump();
+  await tester.tap(row);
+  await _settle(tester);
+  await tester.ensureVisible(target);
   await tester.pump();
 }
 

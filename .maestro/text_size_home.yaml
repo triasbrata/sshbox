@@ -30,6 +30,7 @@ appId: cloud.brata.terminal
 
 # Settings' slider says the same.
 - tapOn: "Settings"
+- tapOn: "Terminal, .*"
 - scrollUntilVisible:
     element: "(?s).*Set the UI text size.*"
     direction: DOWN
@@ -45,6 +46,7 @@ appId: cloud.brata.terminal
 - evalScript: ${output.contentAt110 = maestro.copiedText}
 - takeScreenshot: text-size-settings-110
 - back
+- back
 
 # Reset, back to 100%, and the slider with it.
 - tapOn: "Text size"
@@ -57,6 +59,7 @@ appId: cloud.brata.terminal
     timeout: 3000
 - tapOn: "(?i)done"
 - tapOn: "Settings"
+- tapOn: "Terminal, .*"
 - scrollUntilVisible:
     element: "(?s).*Set the UI text size.*"
     direction: DOWN
@@ -68,4 +71,5 @@ appId: cloud.brata.terminal
     timeout: 15000
 - copyTextFrom: "[0-9]+px"
 - assertTrue: ${maestro.copiedText == output.contentAt110}
+- back
 - back

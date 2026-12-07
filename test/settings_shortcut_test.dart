@@ -173,13 +173,9 @@ void main() {
       await _start(tester, _Shell());
       await _pressCmdComma(tester);
       await _settle(tester);
-      final row = find.bySemanticsLabel('Key bar');
-      await tester.scrollUntilVisible(
-        row,
-        300,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.tap(row);
+      await tester.tap(find.bySemanticsLabel(RegExp(r'^Keyboard,')));
+      await _settle(tester);
+      await tester.tap(find.bySemanticsLabel('Key bar'));
       await _settle(tester);
       expect(find.byType(KeyBarSettingsPage), findsOneWidget);
 
@@ -214,10 +210,14 @@ void main() {
         ),
       );
       await _settle(tester);
-      expect(find.byType(TextField), findsOneWidget);
+      final inDialog = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      );
+      expect(inDialog, findsOneWidget);
 
       await _pressCmdComma(tester);
-      expect(find.byType(TextField), findsNothing);
+      expect(inDialog, findsNothing);
       expect(_settings, findsNothing);
       expect(controller.text, isNot(contains(',')));
     }, variant: desktops);

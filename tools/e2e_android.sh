@@ -36,7 +36,7 @@ UNITS=(smoke connect_and_keybar
   chat_effort chat_cwd
   folder_zip chat_outbox chat_outbox_reconnect chat_fixes
   chat_edit_previous chat_ask_watched chat_slash chat_ask chat_follow_jump
-  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip tab_tags close_ask host_resume tmux_close text_size_home soft_backspace
+  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip tab_tags close_ask settings_nav host_resume tmux_close text_size_home soft_backspace
   # Near the end, since they leave their session's tab open; text_size last.
   md_rich_text md_rich_caret md_rich_speed md_touch_scroll md_mermaid md_chrome editor_save file_editor text_size)
 if [ "${E2E_UNITS:-}" = list ]; then
@@ -3882,6 +3882,29 @@ close_ask_value() {
   fi
 }
 
+# #450: Settings as a list of sections, ← BACK and the system back, a search
+# that finds and one that does not (.maestro/settings_nav). The last section
+# opened is saved (flutter.sshbox.settings.section), read off the app's prefs:
+# the flow ends having picked Terminal through a search for "font".
+settings_nav() {
+  local status=0 have i
+  flow settings_nav || status=1
+  for i in 1 2 3 4 5; do
+    have=$(adb shell "run-as $APP_PKG cat shared_prefs/FlutterSharedPreferences.xml" 2>/dev/null |
+      grep -o 'name="flutter.sshbox.settings.section">[a-z]*' | sed 's/.*>//')
+    [ "$have" = terminal ] && break
+    sleep 2
+  done
+  if [ "$have" = terminal ]; then
+    echo "✅ settings nav: the last section is saved as terminal"
+  else
+    echo "::error::settings nav: the saved section is '${have:-none}', wanted terminal"
+    status=1
+  fi
+  keep_shots 'settings-nav-*.png'
+  return "$status"
+}
+
 # #216: Home's Text size control and Settings' slider (.maestro/text_size_home).
 text_size_home() {
   local status=0
@@ -5053,7 +5076,7 @@ u_chat_fixes() { report_bare chat_fixes chat_fixes; }
 u_chat_edit_previous() { gate chat_edit_previous chat_edit_previous; }
 u_chat_follow_jump() { gate chat_follow_jump chat_follow_jump; }
 for name in chat_ask_watched chat_slash chat_ask \
-  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip tab_tags close_ask host_resume tmux_close text_size_home soft_backspace; do
+  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip tab_tags close_ask settings_nav host_resume tmux_close text_size_home soft_backspace; do
   eval "u_$name() { report $name $name; }"
 done
 # Not swipe_cursor, which reads the shell's working directory off the tab's

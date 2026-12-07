@@ -20,6 +20,8 @@ import '../telemetry/crash_reporting.dart';
 import '../telemetry/telemetry.dart';
 import 'bug_report.dart';
 import 'key_bar.dart';
+import 'settings_index.dart';
+import 'termul/tui_side_list.dart';
 import 'terminal_page.dart' show openUrl;
 import 'update_dialog.dart';
 import 'security_settings.dart';
@@ -817,135 +819,400 @@ class LinkModifierSetting extends ValueNotifier<LinkModifier?> {
 final linkModifier = LinkModifierSetting();
 
 /// Jeansh's settings, as termul's settings screen draws them: a back word
-/// and the settings mark along the top, the page's name large, and each
-/// section under a hairline and a label in capitals.
-class SettingsPage extends StatelessWidget {
-  const SettingsPage({super.key, this.notifyKeys});
+/// and the settings mark along the top, the page's name large, and the
+/// sections in a list beside the selected one's settings.
+///
+/// From [wideFrom] wide the list stands at the left and the section picked
+/// fills the right, each in a scroll of its own. Narrower — a phone — the list
+/// is the page, a section opens as a page of its own, and Back, or the system's
+/// back, returns to the list. A search field above the list finds a setting
+/// by its name, its small print, its section or a keyword, and picking one
+/// opens its section, scrolls to it and lights it for a moment. The one
+/// declared list of settings is in `settings_index.dart`.
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({super.key, this.notifyKeys, this.initialSection});
 
   /// The relay keys, one per host, for Notifications to reset. Left out,
   /// there are none.
   final NotifyKeys? notifyKeys;
 
+  /// A section to open at once (a [SettingsSection.id]). Left out, a wide
+  /// page opens the last one used and a narrow one the list.
+  final String? initialSection;
+
+  /// Material's compact breakpoint, as the tab strip uses.
+  static const wideFrom = 600.0;
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  final _anchors = SettingsAnchors();
+  final _query = TextEditingController();
+  final _searchFocus = FocusNode(debugLabel: 'Settings search');
+  final _resultsFocus = FocusNode(debugLabel: 'Settings results');
+  final _sectionsFocus = FocusNode(debugLabel: 'Settings sections');
+
+  /// The section a wide page shows, and a narrow one's list marks.
+  late String _selected;
+
+  /// The section a narrow page has open; null is the list.
+  String? _open;
+
+  bool _wide = true;
+
+  @override
+  void initState() {
+    super.initState();
+    final ids = [for (final s in availableSections()) s.id];
+    final want = widget.initialSection ?? settingsSection.value;
+    _selected = ids.contains(want) ? want! : ids.first;
+    if (widget.initialSection != null && ids.contains(widget.initialSection)) {
+      _open = widget.initialSection;
+    }
+    _query.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _anchors.dispose();
+    _query.dispose();
+    _searchFocus.dispose();
+    _resultsFocus.dispose();
+    _sectionsFocus.dispose();
+    super.dispose();
+  }
+
+  void _pick(String sectionId, {String? reveal}) {
+    setState(() {
+      _selected = sectionId;
+      _open = sectionId;
+      _query.clear();
+    });
+    settingsSection.choose(sectionId);
+    appLog.add('settings section $sectionId');
+    if (reveal != null) _anchors.reveal(reveal);
+  }
+
+  void _pickResult(String entryId) {
+    final entry = settingEntryById(entryId);
+    if (entry != null) _pick(entry.sectionId, reveal: entry.id);
+  }
+
+  void _focusSearch() {
+    if (!_wide && _open != null) {
+      setState(() => _open = null);
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _searchFocus.requestFocus(),
+      );
+      WidgetsBinding.instance.ensureVisualUpdate();
+    } else {
+      _searchFocus.requestFocus();
+    }
+  }
+
+  KeyEventResult _key(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final keys = HardwareKeyboard.instance;
+    if (key == LogicalKeyboardKey.keyF &&
+        (keys.isControlPressed || keys.isMetaPressed)) {
+      _focusSearch();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.escape && _query.text.isNotEmpty) {
+      _query.clear();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  Widget _body(String id) => switch (id) {
+    'theme' => const _ThemeSection(),
+    'terminal' => const _TerminalSection(),
+    'keyboard' => const _KeyboardSection(),
+    'tmux' => const _TmuxClosingSection(),
+    'tabs' => const _TabsSection(),
+    'git' => const _GitSection(),
+    'chat' => const _ChatSection(),
+    'local' => const _LocalShellSection(),
+    'notifications' => _NotificationsSection(widget.notifyKeys),
+    'security' => const _SecuritySection(),
+    'privacy' => const _PrivacySection(),
+    'updates' => const SettingAnchor(id: 'updates.check', child: UpdateTile()),
+    'about' => const _AboutSection(),
+    _ => const SizedBox.shrink(),
+  };
+
+  /// The heading, the search field and what it finds or the sections.
+  Widget _nav(BuildContext context, List<SettingsSection> sections) {
+    final p = TermulThemeData.of(context).palette;
+    final text = Theme.of(context).textTheme;
+    final searching = _query.text.trim().isNotEmpty;
+    final results = searchSettings(_query.text);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+          child: Row(
+            children: [
+              TermulTextAction.back(context),
+              const Spacer(),
+              Icon(Icons.settings_outlined, size: 18, color: p.accent),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+          child: Semantics(
+            header: true,
+            child: Text(
+              'Settings',
+              style: text.displayMedium!.copyWith(
+                color: p.accent,
+                fontSize: _wide ? 28 : 36,
+              ),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 10),
+          child: Focus(
+            canRequestFocus: false,
+            onKeyEvent: (node, event) {
+              if (event is KeyDownEvent &&
+                  event.logicalKey == LogicalKeyboardKey.arrowDown &&
+                  searching &&
+                  results.isNotEmpty) {
+                _resultsFocus.requestFocus();
+                return KeyEventResult.handled;
+              }
+              return KeyEventResult.ignored;
+            },
+            child: TuiInput(
+              controller: _query,
+              focusNode: _searchFocus,
+              prompt: '/',
+              hint: 'Search settings',
+              textInputAction: TextInputAction.search,
+              onSubmitted: (_) {
+                if (results.isNotEmpty) _pickResult(results.first.id);
+              },
+            ),
+          ),
+        ),
+        Expanded(
+          child: searching
+              ? (results.isEmpty
+                    ? const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 24),
+                        child: TuiText(
+                          'No settings match',
+                          tone: TuiTextTone.dim,
+                          size: 12,
+                        ),
+                      )
+                    : TuiSideList(
+                        semanticLabel: 'Search results',
+                        focusNode: _resultsFocus,
+                        items: [
+                          for (final e in results)
+                            TuiSideListItem(
+                              id: e.id,
+                              title: e.label,
+                              subtitle: settingsSectionById(e.sectionId)?.title,
+                            ),
+                        ],
+                        onSelect: _pickResult,
+                      ))
+              : TuiSideList(
+                  semanticLabel: 'Settings sections',
+                  focusNode: _sectionsFocus,
+                  selectedId: _selected,
+                  items: [
+                    for (final s in sections)
+                      TuiSideListItem(
+                        id: s.id,
+                        title: s.title,
+                        subtitle: s.summary,
+                      ),
+                  ],
+                  onSelect: _pick,
+                ),
+        ),
+      ],
+    );
+  }
+
+  /// A section's name large and its settings under it, in a scroll of its own.
+  Widget _section(BuildContext context, String id, {Widget? top}) {
+    final p = TermulThemeData.of(context).palette;
+    final text = Theme.of(context).textTheme;
+    final title = settingsSectionById(id)?.title ?? '';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ?top,
+        Expanded(
+          child: SingleChildScrollView(
+            key: ValueKey('settings-scroll:$id'),
+            padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 720),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Semantics(
+                      header: true,
+                      child: Text(
+                        title,
+                        style: text.displayMedium!.copyWith(
+                          color: p.accent,
+                          fontSize: _wide ? 28 : 36,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    _body(id),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final text = Theme.of(context).textTheme;
-    return Scaffold(
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-              child: Row(
-                children: [
-                  TermulTextAction.back(context),
-                  const Spacer(),
-                  Icon(Icons.settings_outlined, size: 18, color: p.accent),
-                ],
-              ),
-            ),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
-                children: [
-                  Semantics(
-                    header: true,
-                    child: Text(
-                      'Settings',
-                      style: text.displayMedium!.copyWith(
-                        color: p.accent,
-                        fontSize: 36,
-                      ),
-                    ),
+    final sections = availableSections();
+    final selected = _selected;
+    return SettingsScope(
+      anchors: _anchors,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          _wide = constraints.maxWidth >= SettingsPage.wideFrom;
+          final open = _wide ? null : _open;
+          final Widget body;
+          if (_wide) {
+            body = Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  width: 264,
+                  decoration: BoxDecoration(
+                    color: p.sidebar,
+                    border: Border(right: BorderSide(color: p.border)),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'LOOK · TERMINAL · KEYBOARD · PRIVACY',
-                    style: text.labelSmall!.copyWith(
+                  child: _nav(context, sections),
+                ),
+                Expanded(child: _section(context, selected)),
+              ],
+            );
+          } else if (open != null) {
+            body = _section(
+              context,
+              open,
+              top: Padding(
+                padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+                child: Row(
+                  children: [
+                    TermulTextAction(
+                      label: 'Back',
+                      text: '← BACK',
                       color: p.dim,
-                      letterSpacing: 0.4,
+                      onTap: () => setState(() => _open = null),
                     ),
-                  ),
-                  const _ThemeSection(),
-                  const _TerminalSection(),
-                  const _SectionHeader('Keyboard'),
-                  _Action(
-                    label: 'Key bar',
-                    prefix: '→',
-                    note:
-                        'The keys above the keyboard in a terminal: which '
-                        'ones, and in what order.',
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const KeyBarSettingsPage(),
-                      ),
-                    ),
-                  ),
-                  if (LinkModifierSetting.offered.length > 1)
-                    const _LinkModifierTile(),
-                  const SizedBox(height: 20),
-                  ValueListenableBuilder(
-                    valueListenable: askBeforeClosing,
-                    builder: (context, on, _) => TuiSwitch(
-                      label: 'Ask before closing',
-                      logName: 'Ask before closing',
-                      value: on,
-                      onChanged: askBeforeClosing.choose,
-                    ),
-                  ),
-                  const _Note(
-                    'Asks first when a pane, a tab or a window is closed '
-                    'from the keyboard (⌘W, or Ctrl+Shift+W), so a key '
-                    'pressed by mistake closes nothing. A window closed by '
-                    'its own button asks too. A pane running a program '
-                    'always asks.',
-                  ),
-                  const _TmuxClosingSection(),
-                  const _TabsSection(),
-                  const _GitSection(),
-                  const _ChatSection(),
-                  // Desktop alone: only a desktop has a shell of its own to
-                  // run.
-                  if (isDesktop) const _LocalShellSection(),
-                  _NotificationsSection(notifyKeys),
-                  const _SecuritySection(),
-                  const _PrivacySection(),
-                  // Desktop alone: Android updates through Play, and there is
-                  // no desktop build to offer anywhere else.
-                  if (isDesktop) ...[
-                    const _SectionHeader('Updates'),
-                    const UpdateTile(),
+                    const Spacer(),
+                    Icon(Icons.settings_outlined, size: 18, color: p.accent),
                   ],
-                  const _AboutSection(),
-                ],
+                ),
               ),
+            );
+          } else {
+            body = _nav(context, sections);
+          }
+          return PopScope(
+            canPop: _wide || open == null,
+            onPopInvokedWithResult: (didPop, _) {
+              if (!didPop) setState(() => _open = null);
+            },
+            child: Focus(
+              autofocus: true,
+              onKeyEvent: _key,
+              child: Scaffold(body: SafeArea(child: body)),
             ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
 }
 
-/// termul's break between two settings: a hairline, and the section's name
-/// in capitals under it.
-class _SectionHeader extends StatelessWidget {
-  const _SectionHeader(this.title);
-
-  final String title;
+/// Keyboard: the key bar, the key a click holds to open a link, and whether
+/// closing asks first.
+class _KeyboardSection extends StatelessWidget {
+  const _KeyboardSection();
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      const SizedBox(height: 28),
-      const TuiDivider(),
-      const SizedBox(height: 28),
-      TuiSectionLabel(title),
-      const SizedBox(height: 12),
-    ],
-  );
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingAnchor(
+          id: 'keyboard.keybar',
+          child: _Action(
+            label: 'Key bar',
+            prefix: '→',
+            note:
+                'The keys above the keyboard in a terminal: which '
+                'ones, and in what order.',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const KeyBarSettingsPage(),
+              ),
+            ),
+          ),
+        ),
+        if (settingAvailable('keyboard.link_modifier'))
+          const SettingAnchor(
+            id: 'keyboard.link_modifier',
+            child: _LinkModifierTile(),
+          ),
+        const SizedBox(height: 20),
+        SettingAnchor(
+          id: 'keyboard.ask_closing',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ValueListenableBuilder(
+                valueListenable: askBeforeClosing,
+                builder: (context, on, _) => TuiSwitch(
+                  label: 'Ask before closing',
+                  logName: 'Ask before closing',
+                  value: on,
+                  onChanged: askBeforeClosing.choose,
+                ),
+              ),
+              const _Note(
+                'Asks first when a pane, a tab or a window is closed '
+                'from the keyboard (⌘W, or Ctrl+Shift+W), so a key '
+                'pressed by mistake closes nothing. A window closed by '
+                'its own button asks too. A pane running a program '
+                'always asks.',
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 /// A label for one setting inside a section, as termul's `terminal font`.
@@ -1031,23 +1298,33 @@ class _ThemeSection extends StatelessWidget {
       builder: (context, look, _) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const _SectionHeader('Theme'),
-          TuiSelect<ThemeMode>(
-            options: const [
-              (ThemeMode.system, 'System'),
-              (ThemeMode.light, 'Light'),
-              (ThemeMode.dark, 'Dark'),
-            ],
-            value: look.mode,
-            onChanged: (mode) => appTheme.choose(mode: mode),
+          SettingAnchor(
+            id: 'theme.mode',
+            child: TuiSelect<ThemeMode>(
+              options: const [
+                (ThemeMode.system, 'System'),
+                (ThemeMode.light, 'Light'),
+                (ThemeMode.dark, 'Dark'),
+              ],
+              value: look.mode,
+              onChanged: (mode) => appTheme.choose(mode: mode),
+            ),
           ),
-          const _Label('Colours'),
-          TuiSelect<TerminalScheme>(
-            options: [
-              for (final scheme in terminalSchemes) (scheme, scheme.name),
-            ],
-            value: look.scheme,
-            onChanged: (scheme) => appTheme.choose(scheme: scheme),
+          SettingAnchor(
+            id: 'theme.colours',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const _Label('Colours'),
+                TuiSelect<TerminalScheme>(
+                  options: [
+                    for (final scheme in terminalSchemes) (scheme, scheme.name),
+                  ],
+                  value: look.scheme,
+                  onChanged: (scheme) => appTheme.choose(scheme: scheme),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 12),
           _SchemePreview(look.scheme),
@@ -1312,7 +1589,6 @@ class _TerminalSectionState extends State<_TerminalSection> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const _SectionHeader('Terminal'),
             SizedBox(
               height: _previewRows * cell.height + _previewPadding.vertical,
               // Only to look at: a tap would take focus for a terminal that
@@ -1333,122 +1609,174 @@ class _TerminalSectionState extends State<_TerminalSection> {
             ),
             // The app's chrome — tabs, the key bar, menus, dialogs, Settings
             // and Home — apart from what is read in a tab: see text_size.dart.
-            const _Label('UI text size'),
-            ValueListenableBuilder(
-              valueListenable: uiTextSize,
-              // Named, for a screen reader and the e2e flow that sets it.
-              builder: (context, scale, _) => TuiSlider(
-                semanticLabel: 'Set the UI text size',
-                value: (scale * 100).roundToDouble(),
-                min: UiTextSize.min * 100,
-                max: UiTextSize.max * 100,
-                divisions: ((UiTextSize.max - UiTextSize.min) * 10).round(),
-                valueLabel: '${(scale * 100).round()}%',
-                onChanged: (percent) => uiTextSize.choose(percent / 100),
+            SettingAnchor(
+              id: 'terminal.ui_size',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const _Label('UI text size'),
+                  ValueListenableBuilder(
+                    valueListenable: uiTextSize,
+                    // Named, for a screen reader and the e2e flow that sets
+                    // it.
+                    builder: (context, scale, _) => TuiSlider(
+                      semanticLabel: 'Set the UI text size',
+                      value: (scale * 100).roundToDouble(),
+                      min: UiTextSize.min * 100,
+                      max: UiTextSize.max * 100,
+                      divisions: ((UiTextSize.max - UiTextSize.min) * 10)
+                          .round(),
+                      valueLabel: '${(scale * 100).round()}%',
+                      onChanged: (percent) => uiTextSize.choose(percent / 100),
+                    ),
+                  ),
+                ],
               ),
             ),
             // The terminal's font size, which chat, the editor, diffs, the
             // Markdown preview and the database grid follow too.
-            const _Label('Content text size'),
-            TuiSlider(
-              value: style.fontSize.roundToDouble(),
-              min: minFontSize.roundToDouble(),
-              max: maxFontSize.roundToDouble(),
-              divisions: (maxFontSize.round() - minFontSize.round()),
-              valueLabel: '${style.fontSize.round()}px',
-              onChanged: (size) =>
-                  terminalSettings.choose(size: size.roundToDouble()),
-            ),
-            const _Label('Font'),
-            for (final font in terminalFonts) ...[
-              _FontOption(
-                title: font.label,
-                family: font.family,
-                note: font.note,
-                sample: _sample,
-                selected: font.family == style.fontFamily,
-                onTap: () => terminalSettings.choose(family: font.family),
-              ),
-              const TuiDivider(),
-            ],
-            // Below the bundled fonts, since what the note says of them is
-            // not true of it.
-            if (_installed case final installed?)
-              FutureBuilder(
-                future: installed,
-                builder: (context, fonts) =>
-                    _installedFont(context, style, fonts),
-              ),
-            const _Note(
-              'The fonts listed first ship inside Jeansh, so they work '
-              'offline. A glyph a font lacks comes from $nerdFontFamily (a '
-              'prompt\'s powerline arrows) or from $symbolFontFamily, for '
-              'symbols like ⏵⏵ that no code font draws.',
-            ),
-            const _Label('Programs may copy to the clipboard'),
-            ValueListenableBuilder(
-              valueListenable: clipboardWrite,
-              builder: (context, mode, _) => TuiSelect<ClipboardWrite>(
-                options: const [
-                  (ClipboardWrite.ask, 'Ask'),
-                  (ClipboardWrite.always, 'Always'),
-                  (ClipboardWrite.never, 'Never'),
-                ],
-                value: mode,
-                onChanged: clipboardWrite.choose,
-              ),
-            ),
-            const _Note(
-              'A program on the host, Claude Code\'s /copy or a yank in vim, '
-              'can put text on this device\'s clipboard. Ask names the host '
-              'and the size first, never the text; Always lets every host '
-              'do it, and Never none. Only the tab you are typing in may.',
-            ),
-            if (isDesktop) ...[
-              const SizedBox(height: 28),
-              ValueListenableBuilder(
-                valueListenable: copyOnSelect,
-                builder: (context, on, _) => TuiSwitch(
-                  label: 'Copy on select',
-                  logName: 'Copy on select',
-                  value: on,
-                  onChanged: copyOnSelect.choose,
-                ),
-              ),
-              const _Note(
-                'Text selected with the mouse goes to the clipboard as the '
-                'button comes up.',
-              ),
-              if (!Platform.isWindows) ...[
-                const SizedBox(height: 28),
-                ValueListenableBuilder(
-                  valueListenable: localOpenCommand,
-                  builder: (context, on, _) => TuiSwitch(
-                    label: 'Add the jeansh command to this computer',
-                    logName: 'Add the jeansh command to this computer',
-                    value: on,
-                    onChanged: (value) async {
-                      final problem = await localOpenCommand.choose(value);
-                      if (problem != null && context.mounted) {
-                        showToast(
-                          context,
-                          problem,
-                          type: TuiToastType.warning,
-                          duration: const Duration(seconds: 5),
-                        );
-                      }
-                    },
+            SettingAnchor(
+              id: 'terminal.content_size',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const _Label('Content text size'),
+                  TuiSlider(
+                    value: style.fontSize.roundToDouble(),
+                    min: minFontSize.roundToDouble(),
+                    max: maxFontSize.roundToDouble(),
+                    divisions: (maxFontSize.round() - minFontSize.round()),
+                    valueLabel: '${style.fontSize.round()}px',
+                    onChanged: (size) =>
+                        terminalSettings.choose(size: size.roundToDouble()),
                   ),
+                ],
+              ),
+            ),
+            SettingAnchor(
+              id: 'terminal.font',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const _Label('Font'),
+                  for (final font in terminalFonts) ...[
+                    _FontOption(
+                      title: font.label,
+                      family: font.family,
+                      note: font.note,
+                      sample: _sample,
+                      selected: font.family == style.fontFamily,
+                      onTap: () => terminalSettings.choose(family: font.family),
+                    ),
+                    const TuiDivider(),
+                  ],
+                  // Below the bundled fonts, since what the note says of them
+                  // is not true of it.
+                  if (_installed case final installed?)
+                    FutureBuilder(
+                      future: installed,
+                      builder: (context, fonts) =>
+                          _installedFont(context, style, fonts),
+                    ),
+                  const _Note(
+                    'The fonts listed first ship inside Jeansh, so they work '
+                    'offline. A glyph a font lacks comes from '
+                    '$nerdFontFamily (a prompt\'s powerline arrows) or from '
+                    '$symbolFontFamily, for symbols like ⏵⏵ that no code '
+                    'font draws.',
+                  ),
+                ],
+              ),
+            ),
+            SettingAnchor(
+              id: 'terminal.clipboard',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const _Label('Programs may copy to the clipboard'),
+                  ValueListenableBuilder(
+                    valueListenable: clipboardWrite,
+                    builder: (context, mode, _) => TuiSelect<ClipboardWrite>(
+                      options: const [
+                        (ClipboardWrite.ask, 'Ask'),
+                        (ClipboardWrite.always, 'Always'),
+                        (ClipboardWrite.never, 'Never'),
+                      ],
+                      value: mode,
+                      onChanged: clipboardWrite.choose,
+                    ),
+                  ),
+                  const _Note(
+                    'A program on the host, Claude Code\'s /copy or a yank '
+                    'in vim, can put text on this device\'s clipboard. Ask '
+                    'names the host and the size first, never the text; '
+                    'Always lets every host do it, and Never none. Only the '
+                    'tab you are typing in may.',
+                  ),
+                ],
+              ),
+            ),
+            if (settingAvailable('terminal.copy_select')) ...[
+              const SizedBox(height: 28),
+              SettingAnchor(
+                id: 'terminal.copy_select',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ValueListenableBuilder(
+                      valueListenable: copyOnSelect,
+                      builder: (context, on, _) => TuiSwitch(
+                        label: 'Copy on select',
+                        logName: 'Copy on select',
+                        value: on,
+                        onChanged: copyOnSelect.choose,
+                      ),
+                    ),
+                    const _Note(
+                      'Text selected with the mouse goes to the clipboard as '
+                      'the button comes up.',
+                    ),
+                  ],
                 ),
-                const _Note(
-                  'Writes ~/.local/bin/jeansh, so "jeansh <file>" in a '
-                  'terminal here opens that file in a tab. It is found from '
-                  'the next login shell, once ~/.local/bin is on PATH: Debian '
-                  'and Ubuntu add it themselves when the folder exists; on a '
-                  'profile that does not, add export '
-                  'PATH="\$HOME/.local/bin:\$PATH".',
+              ),
+            ],
+            if (settingAvailable('terminal.jeansh_command')) ...[
+              const SizedBox(height: 28),
+              SettingAnchor(
+                id: 'terminal.jeansh_command',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ValueListenableBuilder(
+                      valueListenable: localOpenCommand,
+                      builder: (context, on, _) => TuiSwitch(
+                        label: 'Add the jeansh command to this computer',
+                        logName: 'Add the jeansh command to this computer',
+                        value: on,
+                        onChanged: (value) async {
+                          final problem = await localOpenCommand.choose(value);
+                          if (problem != null && context.mounted) {
+                            showToast(
+                              context,
+                              problem,
+                              type: TuiToastType.warning,
+                              duration: const Duration(seconds: 5),
+                            );
+                          }
+                        },
+                      ),
+                    ),
+                    const _Note(
+                      'Writes ~/.local/bin/jeansh, so "jeansh <file>" in a '
+                      'terminal here opens that file in a tab. It is found '
+                      'from the next login shell, once ~/.local/bin is on '
+                      'PATH: Debian and Ubuntu add it themselves when the '
+                      'folder exists; on a profile that does not, add export '
+                      'PATH="\$HOME/.local/bin:\$PATH".',
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ],
           ],
         );
@@ -2262,24 +2590,32 @@ class _TabsSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const _SectionHeader('Tabs'),
-        const _Label('Tab position'),
-        ValueListenableBuilder(
-          valueListenable: tabPosition,
-          builder: (context, position, _) => TuiSelect<TabPosition>(
-            options: const [
-              (TabPosition.top, 'Top'),
-              (TabPosition.left, 'Left'),
-              (TabPosition.right, 'Right'),
+        SettingAnchor(
+          id: 'tabs.position',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const _Label('Tab position'),
+              ValueListenableBuilder(
+                valueListenable: tabPosition,
+                builder: (context, position, _) => TuiSelect<TabPosition>(
+                  options: const [
+                    (TabPosition.top, 'Top'),
+                    (TabPosition.left, 'Left'),
+                    (TabPosition.right, 'Right'),
+                  ],
+                  value: position,
+                  onChanged: tabPosition.choose,
+                ),
+              ),
+              const _Note(
+                'Left and right list the tabs down the side, where a drag on '
+                'the divider sets the width. A narrow window, such as a '
+                'phone, keeps them on top. Drag a tab to put it where you '
+                'want it.',
+              ),
             ],
-            value: position,
-            onChanged: tabPosition.choose,
           ),
-        ),
-        const _Note(
-          'Left and right list the tabs down the side, where a drag on the '
-          'divider sets the width. A narrow window, such as a phone, keeps '
-          'them on top. Drag a tab to put it where you want it.',
         ),
       ],
     );
@@ -2296,9 +2632,7 @@ class _TmuxClosingSection extends StatefulWidget {
 }
 
 class _TmuxClosingSectionState extends State<_TmuxClosingSection> {
-  late final _limit = TextEditingController(
-    text: '${tmuxSessionLimit.value}',
-  );
+  late final _limit = TextEditingController(text: '${tmuxSessionLimit.value}');
   final _focus = FocusNode();
 
   @override
@@ -2332,39 +2666,55 @@ class _TmuxClosingSectionState extends State<_TmuxClosingSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const _SectionHeader('tmux sessions'),
-        const _Label('Closing a tmux tab'),
-        ValueListenableBuilder(
-          valueListenable: closeKeepsTmux,
-          builder: (context, keep, _) => TuiSelect<bool>(
-            options: const [
-              (false, 'End the session'),
-              (true, 'Keep it running'),
+        SettingAnchor(
+          id: 'tmux.closing',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const _Label('Closing a tmux tab'),
+              ValueListenableBuilder(
+                valueListenable: closeKeepsTmux,
+                builder: (context, keep, _) => TuiSelect<bool>(
+                  options: const [
+                    (false, 'End the session'),
+                    (true, 'Keep it running'),
+                  ],
+                  value: keep,
+                  onChanged: closeKeepsTmux.choose,
+                ),
+              ),
+              const _Note(
+                'Keep it running leaves the session on the host when its tab '
+                'is closed, by ✕, Close tab, the keyboard or the window, and '
+                'Resume session… brings it back. A tab on a session you '
+                'started yourself in a terminal is never ended by closing '
+                'it.',
+              ),
             ],
-            value: keep,
-            onChanged: closeKeepsTmux.choose,
           ),
         ),
-        const _Note(
-          'Keep it running leaves the session on the host when its tab is '
-          'closed, by ✕, Close tab, the keyboard or the window, and Resume '
-          'session… brings it back. A tab on a session you started yourself '
-          'in a terminal is never ended by closing it.',
-        ),
-        const _Label('Remind me when a computer has more than'),
-        TuiInput(
-          controller: _limit,
-          focusNode: _focus,
-          prompt: '#',
-          hint: 'sessions, 0 is never',
-          keyboardType: TextInputType.number,
-          textInputAction: TextInputAction.done,
-          onSubmitted: _apply,
-        ),
-        const _Note(
-          'After connecting, a computer with more tmux sessions running '
-          'than this, attached or not, is said so once, with a way to the '
-          'list. 0 turns the reminder off.',
+        SettingAnchor(
+          id: 'tmux.reminder',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const _Label('Remind me when a computer has more than'),
+              TuiInput(
+                controller: _limit,
+                focusNode: _focus,
+                prompt: '#',
+                hint: 'sessions, 0 is never',
+                keyboardType: TextInputType.number,
+                textInputAction: TextInputAction.done,
+                onSubmitted: _apply,
+              ),
+              const _Note(
+                'After connecting, a computer with more tmux sessions '
+                'running than this, attached or not, is said so once, with a '
+                'way to the list. 0 turns the reminder off.',
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -2381,20 +2731,27 @@ class _GitSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const _SectionHeader('Git'),
-        const _Label('Open the git panel as'),
-        ValueListenableBuilder(
-          valueListenable: gitInDrawer,
-          builder: (context, drawer, _) => TuiSelect<bool>(
-            options: const [(false, 'Tab'), (true, 'Drawer')],
-            value: drawer,
-            onChanged: gitInDrawer.choose,
+        SettingAnchor(
+          id: 'git.panel',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const _Label('Open the git panel as'),
+              ValueListenableBuilder(
+                valueListenable: gitInDrawer,
+                builder: (context, drawer, _) => TuiSelect<bool>(
+                  options: const [(false, 'Tab'), (true, 'Drawer')],
+                  value: drawer,
+                  onChanged: gitInDrawer.choose,
+                ),
+              ),
+              const _Note(
+                'A tab sits beside the shell and stays until you close it; a '
+                'drawer slides over the terminal and goes when you tap away. '
+                'A git tab already open stays a tab.',
+              ),
+            ],
           ),
-        ),
-        const _Note(
-          'A tab sits beside the shell and stays until you close it; a '
-          'drawer slides over the terminal and goes when you tap away. A '
-          'git tab already open stays a tab.',
         ),
       ],
     );
@@ -2408,20 +2765,27 @@ class _ChatSection extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      const _SectionHeader('Chat'),
-      const _Label('Send a message with'),
-      ValueListenableBuilder(
-        valueListenable: chatEnterSends,
-        builder: (context, enter, _) => TuiSelect<bool>(
-          options: [(false, chatSendChord), (true, 'Enter')],
-          value: enter,
-          onChanged: chatEnterSends.choose,
+      SettingAnchor(
+        id: 'chat.send',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const _Label('Send a message with'),
+            ValueListenableBuilder(
+              valueListenable: chatEnterSends,
+              builder: (context, enter, _) => TuiSelect<bool>(
+                options: [(false, chatSendChord), (true, 'Enter')],
+                value: enter,
+                onChanged: chatEnterSends.choose,
+              ),
+            ),
+            _Note(
+              'With $chatSendChord, Enter makes a new line. With Enter, '
+              'Shift+Enter makes a new line, and $chatSendChord sends too. '
+              'The send button works either way.',
+            ),
+          ],
         ),
-      ),
-      _Note(
-        'With $chatSendChord, Enter makes a new line. With Enter, '
-        'Shift+Enter makes a new line, and $chatSendChord sends too. The '
-        'send button works either way.',
       ),
     ],
   );
@@ -2475,36 +2839,46 @@ class _LocalShellSectionState extends State<_LocalShellSection> {
       builder: (context, setting, _) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const _SectionHeader('Local shell'),
-          TuiSwitch(
-            label: windows
-                ? 'Use tmux in WSL shells'
-                : 'Use tmux in the Local shell',
-            value: setting.on,
-            onChanged: (on) => localTmux.choose(on: on),
+          SettingAnchor(
+            id: 'local.tmux',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TuiSwitch(
+                  label: windows
+                      ? 'Use tmux in WSL shells'
+                      : 'Use tmux in the Local shell',
+                  value: setting.on,
+                  onChanged: (on) => localTmux.choose(on: on),
+                ),
+                const _Note(
+                  'Where tmux is found: panes split, and sessions outlive '
+                  'the app. Where it is not, a plain login shell. Applies to '
+                  'the next shell opened.',
+                ),
+              ],
+            ),
           ),
-          const _Note(
-            'Where tmux is found: panes split, and sessions outlive the '
-            'app. Where it is not, a plain login shell. Applies to the next '
-            'shell opened.',
-          ),
-          if (!windows) ...[
+          if (settingAvailable('local.tmux_path')) ...[
             const SizedBox(height: 20),
-            TuiField(
-              label: 'tmux binary',
-              controller: _path,
-              focusNode: _focus,
-              enabled: setting.on,
-              autocorrect: false,
-              hint: 'Found by itself',
-              helper:
-                  'Empty looks on PATH, in Homebrew and the other usual '
-                  'places. A path is used instead.',
-              errorText: _problem,
-              onChanged: (_) {
-                if (_problem != null) setState(() => _problem = null);
-              },
-              onSubmitted: (_) => _apply(),
+            SettingAnchor(
+              id: 'local.tmux_path',
+              child: TuiField(
+                label: 'tmux binary',
+                controller: _path,
+                focusNode: _focus,
+                enabled: setting.on,
+                autocorrect: false,
+                hint: 'Found by itself',
+                helper:
+                    'Empty looks on PATH, in Homebrew and the other usual '
+                    'places. A path is used instead.',
+                errorText: _problem,
+                onChanged: (_) {
+                  if (_problem != null) setState(() => _problem = null);
+                },
+                onSubmitted: (_) => _apply(),
+              ),
             ),
           ],
         ],
@@ -2527,8 +2901,10 @@ class _SecuritySection extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      const _SectionHeader('Security'),
-      SecuritySettings(lock: appLock),
+      SettingAnchor(
+        id: 'security.app_lock',
+        child: SecuritySettings(lock: appLock),
+      ),
     ],
   );
 }
@@ -2568,37 +2944,43 @@ class _PrivacySection extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      const _SectionHeader('Privacy'),
-      ValueListenableBuilder<bool>(
-        valueListenable: telemetryOn,
-        builder: (context, on, _) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TuiSwitch(
-              label: 'Telemetry',
-              logName: 'Telemetry',
-              value: on,
-              onChanged: (want) => _choose(context, want),
-            ),
-            _Note(
-              on
-                  ? (crashReportingConfigured
-                        ? _what
-                        : '$_what\n\nThis build has no crash reporting built '
-                              'in, so only the count is sent.')
-                  : _off,
-            ),
-          ],
+      SettingAnchor(
+        id: 'privacy.telemetry',
+        child: ValueListenableBuilder<bool>(
+          valueListenable: telemetryOn,
+          builder: (context, on, _) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TuiSwitch(
+                label: 'Telemetry',
+                logName: 'Telemetry',
+                value: on,
+                onChanged: (want) => _choose(context, want),
+              ),
+              _Note(
+                on
+                    ? (crashReportingConfigured
+                          ? _what
+                          : '$_what\n\nThis build has no crash reporting '
+                                'built in, so only the count is sent.')
+                    : _off,
+              ),
+            ],
+          ),
         ),
       ),
       const SizedBox(height: 20),
-      _Action(
-        label: 'Report a bug',
-        prefix: '!',
-        note:
-            'Opens an issue on GitHub under your own name, or sends it '
-            'anonymously through Jeansh. You read what goes before it goes.',
-        onTap: () => showBugReport(context),
+      SettingAnchor(
+        id: 'privacy.report_bug',
+        child: _Action(
+          label: 'Report a bug',
+          prefix: '!',
+          note:
+              'Opens an issue on GitHub under your own name, or sends it '
+              'anonymously through Jeansh. You read what goes before it '
+              'goes.',
+          onTap: () => showBugReport(context),
+        ),
       ),
     ],
   );
@@ -2614,27 +2996,35 @@ class _AboutSection extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      const _SectionHeader('About'),
-      _Action(
-        label: 'Design based on termul by Iyan Qalbi',
-        prefix: '→',
-        note:
-            'A Flutter kit for terminal-style apps, MIT licensed. Opens its '
-            'GitHub page.',
-        onTap: () => openUrl(context, Uri.parse(termulUrl)),
+      SettingAnchor(
+        id: 'about.termul',
+        child: _Action(
+          label: 'Design based on termul by Iyan Qalbi',
+          prefix: '→',
+          note:
+              'A Flutter kit for terminal-style apps, MIT licensed. Opens '
+              'its GitHub page.',
+          onTap: () => openUrl(context, Uri.parse(termulUrl)),
+        ),
       ),
-      _Action(
-        label: 'Iyan Qalbi on GitHub',
-        prefix: '→',
-        note: 'The author of termul.',
-        onTap: () => openUrl(context, Uri.parse(termulAuthorUrl)),
+      SettingAnchor(
+        id: 'about.author',
+        child: _Action(
+          label: 'Iyan Qalbi on GitHub',
+          prefix: '→',
+          note: 'The author of termul.',
+          onTap: () => openUrl(context, Uri.parse(termulAuthorUrl)),
+        ),
       ),
-      _Action(
-        label: 'Open-source licences',
-        prefix: '→',
-        note: 'The licence of every package and font Jeansh ships.',
-        onTap: () =>
-            showLicensePage(context: context, applicationName: 'Jeansh'),
+      SettingAnchor(
+        id: 'about.licences',
+        child: _Action(
+          label: 'Open-source licences',
+          prefix: '→',
+          note: 'The licence of every package and font Jeansh ships.',
+          onTap: () =>
+              showLicensePage(context: context, applicationName: 'Jeansh'),
+        ),
       ),
     ],
   );
@@ -2693,15 +3083,19 @@ class _NotificationsSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const _SectionHeader('Notifications'),
-        _Action(
-          label: 'Reset notification keys',
-          prefix: '↺',
-          variant: TuiButtonVariant.danger,
-          note:
-              "Revoke every host's key, for when one has got out. A host's "
-              'own is copied from its edit page.',
-          onTap: notifyKeys == null ? null : () => _reset(context, notifyKeys),
+        SettingAnchor(
+          id: 'notifications.reset',
+          child: _Action(
+            label: 'Reset notification keys',
+            prefix: '↺',
+            variant: TuiButtonVariant.danger,
+            note:
+                "Revoke every host's key, for when one has got out. A host's "
+                'own is copied from its edit page.',
+            onTap: notifyKeys == null
+                ? null
+                : () => _reset(context, notifyKeys),
+          ),
         ),
       ],
     );
