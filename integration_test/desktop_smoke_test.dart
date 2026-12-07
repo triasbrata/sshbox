@@ -14479,7 +14479,7 @@ sequenceDiagram
       find.text('Terminal font').evaluate().isEmpty,
       'Terminal font is there',
     );
-    debugPrint('settings nav 1: ${failures.length} failures');
+    debugPrint('settings nav 1: $failures');
 
     // 2: Ctrl+F or ⌘F focuses the search, "font" lists the setting, picking
     // it opens Terminal, clears the search and lights the Font row.
@@ -14508,7 +14508,7 @@ sequenceDiagram
       await tester.pump(const Duration(milliseconds: 2400));
       check('2', colour() != palette.selection, 'the Font row stays lit');
     }
-    debugPrint('settings nav 2: ${failures.length} failures');
+    debugPrint('settings nav 2: $failures');
 
     // 2b: a setting below the fold is scrolled to: the window short enough
     // that Terminal's last row is off it.
@@ -14532,6 +14532,9 @@ sequenceDiagram
     await press('find');
     await tester.enterText(field, 'clipboard');
     await settle();
+    debugPrint(
+      'settings nav 2b: field "${typed()}", rows ${find.descendant(of: list, matching: find.byType(Text)).evaluate().map((e) => (e.widget as Text).data).toList()}',
+    );
     await tester.tap(row('Programs may copy to the clipboard'));
     await settle(500);
     check('2b', position().pixels > 0, 'the section was not scrolled');
@@ -14554,7 +14557,7 @@ sequenceDiagram
     check('3', find.text('No settings match').evaluate().isNotEmpty, 'no word');
     check('3', section('terminal').evaluate().isNotEmpty, 'section changed');
     check('3', row('Security').evaluate().isEmpty, 'the list is still up');
-    debugPrint('settings nav 3: ${failures.length} failures');
+    debugPrint('settings nav 3: $failures');
 
     // 4: Escape clears the search, and with it empty does nothing.
     await press('escape');
@@ -14572,7 +14575,7 @@ sequenceDiagram
     await press('enter');
     check('5', section('tmux').evaluate().isNotEmpty, 'Down, Enter: no tmux');
     check('5', section('keyboard').evaluate().isEmpty, 'Keyboard stays');
-    debugPrint('settings nav 5: ${failures.length} failures');
+    debugPrint('settings nav 5: $failures');
 
     expect(failures, isEmpty, reason: failures.join('; '));
     await _backHome(tester);

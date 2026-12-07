@@ -64,7 +64,7 @@ appId: cloud.brata.terminal
 - tapOn: "Search settings"
 - inputText: "zzzz"
 - extendedWaitUntil:
-    visible: "No settings match"
+    visible: "(?i).*no settings match.*"
     timeout: 10000
 - assertNotVisible: "Terminal font"
 - takeScreenshot: settings-nav-no-match
@@ -81,7 +81,7 @@ appId: cloud.brata.terminal
 - extendedWaitUntil:
     visible: "(?i)ui text size"
     timeout: 10000
-- assertNotVisible: "No settings match"
+- assertNotVisible: "(?i).*no settings match.*"
 - assertNotVisible: "Search settings"
 - takeScreenshot: settings-nav-font
 
