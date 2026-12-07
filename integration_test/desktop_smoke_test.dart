@@ -14555,7 +14555,10 @@ sequenceDiagram
 
     // 3: a search with no match says so and leaves the section alone.
     await press('find');
+    await tester.tap(field);
+    await settle();
     await tester.enterText(field, 'zzzz');
+    debugPrint('settings nav 3: field "${typed()}"');
     await settle();
     check('3', find.text('No settings match').evaluate().isNotEmpty, 'no word');
     check('3', section('terminal').evaluate().isNotEmpty, 'section changed');
