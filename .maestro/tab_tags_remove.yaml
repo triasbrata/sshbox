@@ -1,0 +1,10 @@
+# #449, one step of tools/e2e_android.sh's tab_tags: a tagged tab's long-press
+# menu is open, and Remove from tag takes the tab out, which empties the tag,
+# so its label $TAG goes from the strip.
+appId: cloud.brata.terminal
+---
+- assertVisible: "Remove from tag"
+- tapOn: "Remove from tag"
+- extendedWaitUntil:
+    notVisible: "Tag ${TAG}, .*"
+    timeout: 10000

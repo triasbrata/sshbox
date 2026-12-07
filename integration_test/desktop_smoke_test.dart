@@ -13841,6 +13841,196 @@ sequenceDiagram
       }
     },
   );
+
+  // #449: a tab's own name, from the real pointer, on a desktop that has one
+  // (Linux and a Mac). Rename tab… from the chip's menu, an empty title giving
+  // the automatic name back, Cancel changing nothing, a double-click on a chip
+  // asking for the new name while a single click and two clicks on different
+  // chips ask for nothing, and the terminal's pane menu holding the tag
+  // entries (Remove from tag only once the tab has one).
+  _test(
+    'tab names: Rename tab…, an empty title, Cancel, a double-click, and the pane menu holds the tag entries',
+    skip: Platform.isWindows
+        ? 'no pointer helper here for a double-click'
+        : null,
+    (tester) async {
+      final binding = IntegrationTestWidgetsFlutterBinding.instance;
+      binding.shouldPropagateDevicePointerEvents = true;
+      addTearDown(() => binding.shouldPropagateDevicePointerEvents = false);
+      await _launch(tester);
+      await _localShell(tester);
+      final failures = <String>[];
+      void check(String step, bool ok, String what) {
+        debugPrint('${ok ? '✅' : '❌'} tab-names $step: $what');
+        if (!ok) failures.add('$step: $what');
+      }
+
+      final close = find.byWidgetPredicate(
+        (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
+      );
+      List<Offset> chips() => [
+        for (final e in close.evaluate())
+          tester.getCenter(find.byWidget(e.widget)) - const Offset(40, 0),
+      ]..sort((a, b) => a.dx.compareTo(b.dx));
+      bool shown(String text) => _label(text).evaluate().isNotEmpty;
+      Future<void> settle() async {
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 250));
+        }
+      }
+
+      Future<void> click(Offset at, {bool twice = false}) async {
+        await _osMouse(tester, [
+          'move ${at.dx} ${at.dy}',
+          'down',
+          'sleep 40',
+          'up',
+          if (twice) ...['sleep 60', 'down', 'sleep 40', 'up'],
+        ]);
+        await settle();
+      }
+
+      final field = find.descendant(
+        of: find.byType(TuiDialog),
+        matching: find.byType(TextField),
+      );
+      Future<void> renameDialog(int chip) async {
+        await _realRightClick(tester, chips()[chip]);
+        await settle();
+        await _pick(tester, 'Rename tab…');
+        await _until(
+          tester,
+          () => field.evaluate().isNotEmpty,
+          'the title field',
+        );
+      }
+
+      // Two tabs.
+      await _realRightClick(tester, chips().first);
+      await settle();
+      await _pick(tester, 'Duplicate session');
+      await _until(
+        tester,
+        () => close.evaluate().length == 2,
+        'a second Local shell',
+      );
+      await settle();
+
+      // 1. Rename tab… from the chip's menu.
+      await renameDialog(0);
+      await tester.enterText(field, 'prod');
+      await tester.tap(_label('Rename'));
+      await settle();
+      check('1', shown('prod'), 'Rename tab… puts prod on the strip');
+
+      // 2. Cancel changes nothing.
+      await renameDialog(0);
+      await tester.enterText(field, 'nope');
+      await tester.tap(_label('Cancel'));
+      await settle();
+      check(
+        '2',
+        !shown('nope') && shown('prod'),
+        'Cancel leaves prod as it was',
+      );
+
+      // 3. An empty title gives the automatic name back.
+      await renameDialog(0);
+      await tester.enterText(field, '');
+      await tester.tap(_label('Rename'));
+      await settle();
+      check(
+        '3',
+        !shown('prod'),
+        'an empty title gives the automatic name back',
+      );
+
+      // 4. A single click, and a click on each of two chips, ask for nothing;
+      // a double-click on one chip asks for its name.
+      await click(chips().first);
+      check(
+        '4',
+        find.byType(TuiDialog).evaluate().isEmpty,
+        'a single click opens no dialog',
+      );
+      await click(chips().first);
+      await click(chips().last);
+      check(
+        '4',
+        find.byType(TuiDialog).evaluate().isEmpty,
+        'a click on each of two chips opens no dialog',
+      );
+      await Future<void>.delayed(const Duration(seconds: 1));
+      await click(chips().first, twice: true);
+      await _until(
+        tester,
+        () => field.evaluate().isNotEmpty,
+        'a double-click to open Rename tab',
+      );
+      check(
+        '4',
+        shown('Rename tab'),
+        'a double-click on a chip opens Rename tab',
+      );
+      await tester.tap(_label('Cancel'));
+      await settle();
+
+      // 5. The terminal's pane menu holds the tag entries; Remove from tag
+      // only once the tab is in a tag.
+      final pane = tester.getCenter(find.byType(TerminalView).first);
+      await _realRightClick(tester, pane);
+      await settle();
+      check(
+        '5',
+        shown('Add to tag…') && shown('Rename tab…'),
+        'the pane menu offers Add to tag… and Rename tab…',
+      );
+      // The pane menu lists every entry and greys what does not apply: a tap
+      // on Remove from tag with no tag does nothing, the menu staying open.
+      await tester.tap(_label('Remove from tag'));
+      await settle();
+      check(
+        '5',
+        shown('Add to tag…') && !shown('crew'),
+        'Remove from tag does nothing for a tab with no tag',
+      );
+      if (!shown('Add to tag…')) {
+        await _realRightClick(
+          tester,
+          tester.getCenter(find.byType(TerminalView).first),
+        );
+        await settle();
+      }
+      await _pick(tester, 'Add to tag…');
+      await _until(
+        tester,
+        () => _label('New tag…').evaluate().isNotEmpty,
+        'the pick dialog',
+      );
+      await tester.tap(_label('New tag…'));
+      await _until(tester, () => field.evaluate().isNotEmpty, 'the name field');
+      await tester.enterText(field, 'crew');
+      await tester.tap(_label('Create'));
+      await settle();
+      await _realRightClick(
+        tester,
+        tester.getCenter(find.byType(TerminalView).first),
+      );
+      await settle();
+      check('5', shown('crew'), 'Add to tag… put the label crew on the strip');
+      await _pick(tester, 'Remove from tag');
+      await settle();
+      check(
+        '5',
+        !shown('crew'),
+        'once tagged, Remove from tag takes the tab out and the label goes',
+      );
+
+      binding.shouldPropagateDevicePointerEvents = false;
+      expect(failures, isEmpty, reason: failures.join('; '));
+      await _closeTabs(tester);
+    },
+  );
 }
 
 /// One file in the editor, opened from a Local shell's drawer, with the

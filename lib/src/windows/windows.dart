@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../session/session_manager.dart';
 import '../telemetry/app_log.dart';
+import '../session/tab_tag.dart';
 import '../ui/tab_groups.dart';
 
 /// Whether the window a widget is in is the one the user is in, the key
@@ -359,8 +360,24 @@ class TabMove {
     this.sessionIds = const [],
     this.databases = const [],
     this.groups = const [],
+    this.titles = const {},
+    this.tags = const [],
+    this.tagged = const {},
+    this.keys = const [],
     this.show,
   });
+
+  /// The stable keys of the tabs that move, which the window they leave
+  /// forgets the titles and tags of.
+  final List<String> keys;
+
+  /// The titles the user gave the tabs that move, by stable key.
+  final Map<String, String> titles;
+
+  /// The tags that move whole, every tab of them moving, and their tabs by
+  /// stable key. A tab whose tag stays behind leaves it.
+  final List<TabTag> tags;
+  final Map<String, String> tagged;
 
   /// The shells that move, with every tab hanging off each.
   final List<int> sessionIds;
@@ -602,6 +619,12 @@ class WindowSet extends ChangeNotifier {
       from.sessions.closeDb(tab);
       target.sessions.adoptDb(tab);
     }
+    from.sessions.forgetTabs(move.keys);
+    target.sessions.adoptTabState(
+      titles: move.titles,
+      tags: move.tags,
+      tagged: move.tagged,
+    );
     from.groups.forget([for (final g in move.groups) ...g.ids]);
     for (final group in move.groups) {
       target.groups.adopt(group);
