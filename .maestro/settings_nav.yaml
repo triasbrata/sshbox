@@ -1,0 +1,95 @@
+# #450: Settings is a list of sections. On a phone the list is the page, a
+# section opens as a page of its own with ← BACK, and the phone's own back goes
+# the same way, list first and Home after. Search sits above the list.
+#
+# Each step is read from both sides: the section tapped shows its settings and
+# the others' are not there, and what ← BACK or the system back leaves shows
+# the list and not the section.
+appId: cloud.brata.terminal
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "Text size"
+    timeout: 15000
+
+# 1: the list, and a section from it
+- tapOn: "Settings"
+- extendedWaitUntil:
+    visible: "Security, .*"
+    timeout: 10000
+- assertVisible: "Theme, .*"
+- assertVisible: "Search settings"
+- takeScreenshot: settings-nav-list
+- tapOn: "Security, .*"
+# Only the app lock's settings: not the theme's.
+- extendedWaitUntil:
+    visible: "App lock"
+    timeout: 10000
+- assertNotVisible: "Colours"
+- assertNotVisible: "Search settings"
+- takeScreenshot: settings-nav-security
+
+# 6: ← BACK goes to the list, not Home.
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Search settings"
+    timeout: 10000
+- assertNotVisible: "App lock"
+- assertVisible: "Security, .*"
+
+# The phone's own back does the same from a section.
+- tapOn: "Security, .*"
+- extendedWaitUntil:
+    visible: "App lock"
+    timeout: 10000
+- back
+- extendedWaitUntil:
+    visible: "Search settings"
+    timeout: 10000
+- assertNotVisible: "App lock"
+# And from the list it leaves Settings: Home, with its Text size control.
+- back
+- extendedWaitUntil:
+    visible: "Text size"
+    timeout: 10000
+- assertNotVisible: "Search settings"
+
+# 3: a search that finds nothing says so and leaves the list where it was.
+- tapOn: "Settings"
+- extendedWaitUntil:
+    visible: "Search settings"
+    timeout: 10000
+- tapOn: "Search settings"
+- inputText: "zzzz"
+- extendedWaitUntil:
+    visible: "No settings match"
+    timeout: 10000
+- assertNotVisible: "Terminal font"
+- takeScreenshot: settings-nav-no-match
+
+# 2: a search that finds picks a section, with the setting named in it.
+- eraseText:
+    charactersToErase: 4
+- inputText: "font"
+- extendedWaitUntil:
+    visible: "Terminal font.*"
+    timeout: 10000
+- tapOn: "Terminal font.*"
+# The Terminal section, and the search gone with the list.
+- extendedWaitUntil:
+    visible: "(?i)ui text size"
+    timeout: 10000
+- assertNotVisible: "No settings match"
+- assertNotVisible: "Search settings"
+- takeScreenshot: settings-nav-font
+
+# The last section is remembered: Settings again, from Home, is the list on a
+# phone (and the section on a wide screen), and the saved id is read by the
+# block.
+- back
+- back
+- extendedWaitUntil:
+    visible: "Text size"
+    timeout: 10000

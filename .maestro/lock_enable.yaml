@@ -16,6 +16,7 @@ appId: cloud.brata.terminal
     visible: "Add"
     timeout: 15000
 - tapOn: "Settings"
+- tapOn: "Security, .*"
 - scrollUntilVisible:
     element: "App lock"
     direction: DOWN

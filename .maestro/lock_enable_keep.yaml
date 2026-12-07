@@ -4,6 +4,7 @@
 appId: cloud.brata.terminal
 ---
 - tapOn: "Settings"
+- tapOn: "Security, .*"
 - scrollUntilVisible:
     element: "App lock"
     direction: DOWN

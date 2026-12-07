@@ -10,6 +10,9 @@ appId: cloud.brata.terminal
 - tapOn:
     text: "Settings"
     optional: true
+- tapOn:
+    text: "Security, .*"
+    optional: true
 # To the top of the page, whatever an earlier change left it scrolled to.
 - repeat:
     times: 8
