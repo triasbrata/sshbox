@@ -21,6 +21,7 @@ import '../notifications/direct_notify.dart';
 import '../notifications/notify_key.dart';
 import '../git/git_diff.dart';
 import '../git/git_repo.dart';
+import 'authorize_key.dart' as authorize;
 import 'clipboard_terminal.dart';
 import 'isolate_transport.dart';
 import 'local_transport.dart';
@@ -30,6 +31,7 @@ import 'tailnet_forwarder.dart';
 import 'terminal_session.dart';
 import 'tmux.dart';
 import '../telemetry/app_log.dart';
+import 'tab_tag.dart';
 
 /// A local file waiting to go to the host — from the picker, or handed to us
 /// by another app through the share sheet.
@@ -569,6 +571,60 @@ class LiveSession extends ChangeNotifier {
   /// chat is: it is this host's repositories, and the picker inside it is how
   /// you move between them.
   bool get gitOpen => _gitOpen;
+
+  /// Puts [publicLine] on this host's `~/.ssh/authorized_keys`, over the
+  /// connection that is already up, as Termius's key install does.
+  Future<authorize.AuthorizeResult> authorizeKey(String publicLine) async {
+    final session = _session;
+    if (session == null || !isConnected) {
+      throw const authorize.AuthorizeKeyException(
+        'Not connected\nReconnect this tab, then try again.',
+      );
+    }
+    return await authorize.authorizeKey(session, publicLine);
+  }
+
+  /// Signs in to [draft] with only the key [pem], on a connection of its own
+  /// that is closed again at once, to prove a key just installed works.
+  /// Null when it signed in, otherwise why not. The key is held in memory for
+  /// the test and written nowhere; a host key not already trusted is refused,
+  /// as this session's own check already pinned it.
+  Future<String?> testKeySignIn(
+    HostProfile draft,
+    String pem,
+    String passphrase,
+  ) async {
+    final secrets = InMemorySecretStore();
+    await secrets.write(SecretKeys.privateKey(draft.id), pem);
+    await secrets.write(SecretKeys.passphrase(draft.id), passphrase);
+    final transport =
+        _transport?.call(null, (_) {}) ?? IsolateTransport(onAuthBanner: (_) {});
+    TerminalSession? opened;
+    try {
+      opened = await transport
+          .connect(
+            host: draft.copyWith(authMethod: SshAuthMethod.privateKey),
+            secrets: secrets,
+            columns: 80,
+            rows: 24,
+            shell: false,
+          )
+          .timeout(const Duration(seconds: 25));
+      return null;
+    } on TimeoutException {
+      return 'The host did not answer in time.';
+    } on SshSessionException catch (error) {
+      return error.message;
+    } on Object {
+      return 'The host refused it.';
+    } finally {
+      try {
+        await opened?.dispose();
+      } on Object {
+        // Closing a test connection is not the user's business.
+      }
+    }
+  }
 
   /// Whether git can be run beside the shell at all. A transport that carries
   /// only a terminal cannot, and the key bar's button is dead there.
@@ -2464,6 +2520,145 @@ class SessionManager extends ChangeNotifier {
   List<String> get tabOrder => List.unmodifiable(_tabOrder);
   List<String> _tabOrder = const [];
 
+  /// The window's tab tags, in the order they were made, and which tag each
+  /// tab is in, both by the tab's stable key like [tabOrder]. Saved with the
+  /// tabs. A tag with no tab left in it is gone.
+  List<TabTag> get tags => List.unmodifiable(_tags);
+  final List<TabTag> _tags = [];
+  Map<String, String> get tabTags => Map.unmodifiable(_tabTags);
+  final Map<String, String> _tabTags = {};
+
+  /// The titles the user gave tabs, by stable key; a tab with none reads as
+  /// it always did.
+  Map<String, String> get tabTitles => Map.unmodifiable(_tabTitles);
+  final Map<String, String> _tabTitles = {};
+
+  /// Makes a tag and puts the tabs [keys] in it, taking them out of any other.
+  TabTag newTag(List<String> keys, String name, String color) {
+    appLog.add('action tab tag new');
+    var n = 1;
+    while (_tags.any((tag) => tag.id == 'g$n')) {
+      n++;
+    }
+    final tag = TabTag(
+      id: 'g$n',
+      name: name.trim(),
+      color: tagColors.contains(color) ? color : 'blue',
+    );
+    _tags.add(tag);
+    setTag(keys, tag.id);
+    return tag;
+  }
+
+  /// Puts [keys] in the tag [tagId], or in none with null.
+  void setTag(List<String> keys, String? tagId) {
+    if (tagId != null && !_tags.any((tag) => tag.id == tagId)) return;
+    appLog.add(tagId == null ? 'action tab tag remove' : 'action tab tag add');
+    for (final key in keys) {
+      if (tagId == null) {
+        _tabTags.remove(key);
+      } else {
+        _tabTags[key] = tagId;
+      }
+    }
+    _dropEmptyTags();
+    notifyListeners();
+  }
+
+  void _dropEmptyTags() => _tags.removeWhere(
+    (tag) => !_tabTags.values.contains(tag.id),
+  );
+
+  void toggleTag(String tagId) {
+    final tag = _tags.where((tag) => tag.id == tagId).firstOrNull;
+    if (tag == null) return;
+    tag.collapsed = !tag.collapsed;
+    appLog.add('action tab tag fold');
+    notifyListeners();
+  }
+
+  void renameTag(String tagId, String name) {
+    final tag = _tags.where((tag) => tag.id == tagId).firstOrNull;
+    if (tag == null || name.trim().isEmpty || tag.name == name.trim()) return;
+    tag.name = name.trim();
+    appLog.add('action tab tag rename');
+    notifyListeners();
+  }
+
+  void colorTag(String tagId, String color) {
+    final tag = _tags.where((tag) => tag.id == tagId).firstOrNull;
+    if (tag == null || !tagColors.contains(color) || tag.color == color) return;
+    tag.color = color;
+    appLog.add('action tab tag colour');
+    notifyListeners();
+  }
+
+  /// Lets go of the tag; its tabs stay.
+  void ungroupTag(String tagId) {
+    appLog.add('action tab tag ungroup');
+    _tabTags.removeWhere((_, id) => id == tagId);
+    _dropEmptyTags();
+    notifyListeners();
+  }
+
+  /// Names the tab [key] [title]; null or blank gives its own name back.
+  void setTabTitle(String key, String? title) {
+    final text = title?.trim() ?? '';
+    if (text.isEmpty) {
+      if (_tabTitles.remove(key) == null) return;
+      appLog.add('action tab title reset');
+    } else {
+      if (_tabTitles[key] == text) return;
+      _tabTitles[key] = text;
+      appLog.add('action tab rename');
+    }
+    notifyListeners();
+  }
+
+  /// Forgets what is kept of the tabs [keys], as they close or go to another
+  /// window.
+  void forgetTabs(Iterable<String> keys) {
+    var changed = false;
+    for (final key in keys) {
+      changed = (_tabTags.remove(key) != null) | changed;
+      changed = (_tabTitles.remove(key) != null) | changed;
+    }
+    if (!changed) return;
+    _dropEmptyTags();
+    notifyListeners();
+  }
+
+  /// Takes in what a window handed over with its tabs: their titles, and the
+  /// tags that came whole, under a new id where this window has one by that
+  /// name already.
+  void adoptTabState({
+    Map<String, String> titles = const {},
+    List<TabTag> tags = const [],
+    Map<String, String> tagged = const {},
+  }) {
+    _tabTitles.addAll(titles);
+    final renamed = <String, String>{};
+    for (final tag in tags) {
+      var id = tag.id;
+      var n = 1;
+      while (_tags.any((other) => other.id == id)) {
+        id = '${tag.id}_${n++}';
+      }
+      renamed[tag.id] = id;
+      _tags.add(TabTag(
+        id: id,
+        name: tag.name,
+        color: tag.color,
+        collapsed: tag.collapsed,
+      ));
+    }
+    for (final e in tagged.entries) {
+      final id = renamed[e.value];
+      if (id != null) _tabTags[e.key] = id;
+    }
+    notifyListeners();
+  }
+
   /// How wide the tab list is when it sits at a side, saved per window.
   double get sideWidth => _sideWidth;
   double _sideWidth = 200;
@@ -2515,6 +2710,11 @@ class SessionManager extends ChangeNotifier {
       ],
       'databases': [for (final tab in _dbTabs) tab.db.id],
       if (_tabOrder.isNotEmpty) 'order': _tabOrder,
+      if (_tags.isNotEmpty) ...{
+        'tags': [for (final tag in _tags) tag.toJson()],
+        'tagOf': _tabTags,
+      },
+      if (_tabTitles.isNotEmpty) 'titles': _tabTitles,
       if (_sideWidth != 200) 'sideWidth': _sideWidth,
     });
     if (json == _saved) return;
@@ -2603,6 +2803,33 @@ class SessionManager extends ChangeNotifier {
       _tabOrder = [
         ...(saved['order'] as List? ?? const []).whereType<String>(),
       ];
+      _tags
+        ..clear()
+        ..addAll([
+          for (final json in saved['tags'] as List? ?? const [])
+            ?TabTag.fromJson(json),
+        ]);
+      _tabTags.clear();
+      final tagOf = saved['tagOf'];
+      if (tagOf is Map) {
+        for (final e in tagOf.entries) {
+          if (e.key is String &&
+              e.value is String &&
+              _tags.any((tag) => tag.id == e.value)) {
+            _tabTags[e.key as String] = e.value as String;
+          }
+        }
+      }
+      _dropEmptyTags();
+      _tabTitles.clear();
+      final titles = saved['titles'];
+      if (titles is Map) {
+        for (final e in titles.entries) {
+          if (e.key is String && e.value is String && e.value != '') {
+            _tabTitles[e.key as String] = e.value as String;
+          }
+        }
+      }
       for (final id in saved['databases'] as List? ?? const []) {
         final db = databases.where((db) => db.id == id).firstOrNull;
         if (db == null || _dbTabs.any((tab) => tab.db.id == id)) continue;

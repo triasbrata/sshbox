@@ -28,7 +28,7 @@ cd "$ROOT"
 UNITS=(smoke connect_and_keybar
   tabs file_browser logs duplicate_session dotfiles card_tap_reconnect
   port_forward_no_host terminal_selection
-  single_instance jeansh_open2 jeansh_open open_notify_hardening share_text share_chat chat_continue_cwd
+  single_instance ssh_keygen jeansh_open2 jeansh_open open_notify_hardening share_text share_chat chat_continue_cwd
   chat_version chat_code_copy chat_scroll chat_tool_rows chat_mermaid chat_two_way
   html_tab html_site tab_close_narrow chat_session_status chat_progress
   chat_working_backstop
@@ -36,7 +36,7 @@ UNITS=(smoke connect_and_keybar
   chat_effort chat_cwd
   folder_zip chat_outbox chat_outbox_reconnect chat_fixes
   chat_edit_previous chat_ask_watched chat_slash chat_ask chat_follow_jump
-  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip close_ask host_resume text_size_home soft_backspace
+  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip tab_tags close_ask host_resume text_size_home soft_backspace
   # Near the end, since they leave their session's tab open; text_size last.
   md_rich_text md_rich_caret md_rich_speed md_touch_scroll md_mermaid md_chrome editor_save file_editor text_size)
 if [ "${E2E_UNITS:-}" = list ]; then
@@ -3322,6 +3322,30 @@ EOS
   return "$JO2_STATUS"
 }
 
+# #434: a key made in Edit session is installed on the host, tried, and
+# installing it again changes nothing. ~/.ssh is left loose beforehand, as a
+# careless setup leaves it: sshd's StrictModes refuses a world-writable
+# authorized_keys, so the install has to put the modes right. The flow
+# (.maestro/ssh_keygen.yaml) drives the app; what is on the host is read here.
+ssh_keygen() {
+  local home=/home/$SSH_USER st=0 modes lines
+  sudo -u "$SSH_USER" -H sh -c 'rm -rf "$HOME/.ssh"; mkdir -m 777 "$HOME/.ssh"; : > "$HOME/.ssh/authorized_keys"; chmod 666 "$HOME/.ssh/authorized_keys"'
+  local t0; t0=$(date +%s)
+  flow ssh_keygen || { echo "::error::ssh_keygen: the flow failed"; st=1; }
+  local logins
+  logins=$(sudo journalctl --since "@$t0" --no-pager 2>/dev/null | grep -c "Accepted publickey for $SSH_USER")
+  if [ "${logins:-0}" -ge 1 ]; then echo "✅ the key signed in ($logins public key login)"
+  else echo "::error::ssh_keygen: sshd logged no public key login for $SSH_USER"; st=1; fi
+  modes=$(sudo stat -c '%a' "$home/.ssh" "$home/.ssh/authorized_keys" 2>&1 | tr '\n' ' ')
+  if [ "$modes" = "700 600 " ]; then echo "✅ ~/.ssh 700, authorized_keys 600"
+  else echo "::error::ssh_keygen: modes were [$modes], expected [700 600 ]"; st=1; fi
+  lines=$(sudo grep -c '^ssh-ed25519 ' "$home/.ssh/authorized_keys" 2>/dev/null)
+  if [ "$lines" = 1 ]; then echo "✅ one key line, installed twice"
+  else echo "::error::ssh_keygen: $lines key lines, expected 1"; st=1; fi
+  sudo -u "$SSH_USER" -H sh -c 'rm -rf "$HOME/.ssh"'
+  return "$st"
+}
+
 # #261: a tmux tab keeps its program's mouse modes across a reattach. The host
 # runs its tabs in tmux for this block (the flows switch it on and off); a
 # stand-in program (tools/e2e_mouse_tui.py) logs what it is typed, which is
@@ -3514,6 +3538,183 @@ tab_strip() {
 
   flow tab_strip_b || status=1
   find "$ROOT" "$HOME/.maestro" -maxdepth 6 -name 'tab-strip-*.png' \
+    -exec mv -f {} "$EVIDENCE/" \; 2>/dev/null
+  return "$status"
+}
+
+# #449, tab tags and renaming on a touch screen. Two tabs, as tab_strip makes
+# them (tab_strip_a); each tab menu is opened by a long press with adb's own
+# touch and read off the view tree, and what it offers is picked by a small
+# Maestro flow. An untagged tab's menu offers Add to tag… and Rename tab… and
+# no Remove from tag; a new tag puts a label on the strip and Remove from tag
+# empties it again; the label's own long press opens its menu and a tap folds
+# and unfolds the tag (the ✕s on the strip: two, one, two); Rename tab… puts
+# a title on the chip; the app saved the tag and the title and not the emptied
+# one; and a long press with a move on the label opens no menu.
+tab_tags() {
+  local status=0 chips x y saved lx ly
+  tag_chip_menu() {
+    chips=$(strip_chips)
+    read -r x y <<<"$(printf '%s\n' "$chips" | sed -n 1p)"
+    if [ -z "$x" ]; then
+      echo "::error::tab tags: no tab chip found on the strip"
+      return 1
+    fi
+    adb shell input swipe "$x" "$y" "$x" "$y" 1000
+    sleep 1
+  }
+  tag_label_at() {
+    strip_dump | python3 -c '
+import re, sys
+x = sys.stdin.read()
+for node in re.findall(r"<node [^>]*>", x):
+    if re.search(r"content-desc=\"Tag crew, ", node):
+        b = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", node)
+        l, t, r, bt = map(int, b.groups())
+        print((l + r) // 2, (t + bt) // 2)
+        break
+'
+  }
+  tag_closes() {
+    strip_dump | grep -o 'content-desc="Close [^"]*"' | wc -l | tr -d ' '
+  }
+  tag_has() {
+    strip_dump | grep -q "$1"
+  }
+
+  flow tab_strip_a || { echo "::error::tab tags: two tabs did not come up"; return 1; }
+
+  # An untagged tab's menu.
+  tag_chip_menu || return 1
+  if tag_has 'Add to tag' && tag_has 'Rename tab' && ! tag_has 'Remove from tag'; then
+    echo "✅ tab tags: an untagged tab's menu offers Add to tag… and Rename tab…, no Remove from tag"
+  else
+    echo "::error::tab tags: an untagged tab's menu is not Add to tag… and Rename tab… alone"
+    status=1
+  fi
+  flow tab_tags_new -e TAG=work -e COLOR=red || status=1
+
+  # A tagged tab's menu offers Remove from tag, which empties the tag.
+  tag_chip_menu || return 1
+  if tag_has 'Remove from tag'; then
+    echo "✅ tab tags: a tagged tab's menu offers Remove from tag"
+  else
+    echo "::error::tab tags: a tagged tab's menu has no Remove from tag"
+    status=1
+  fi
+  flow tab_tags_remove -e TAG=work || status=1
+  sleep 1
+  if tag_has 'Tag work, '; then
+    echo "::error::tab tags: the emptied tag's label is still on the strip"
+    status=1
+  else
+    echo "✅ tab tags: Remove from tag emptied the tag and its label went"
+  fi
+
+  # Tagged again as crew.
+  tag_chip_menu || return 1
+  flow tab_tags_new -e TAG=crew -e COLOR=blue || status=1
+  sleep 1
+  read -r lx ly <<<"$(tag_label_at)"
+  if [ -z "$lx" ]; then
+    echo "::error::tab tags: the crew label was not found on the strip"
+    return 1
+  fi
+  echo "✅ tab tags: the label crew leads its tab"
+
+  # The label's own menu, from a long press with no move.
+  adb shell input swipe "$lx" "$ly" "$lx" "$ly" 1000
+  sleep 1
+  if tag_has 'Rename tag' && tag_has 'Colour' && tag_has 'Ungroup' && tag_has 'Close all tabs in tag'; then
+    echo "✅ tab tags: a long press on the label opens its menu"
+  else
+    echo "::error::tab tags: the label's menu is not Rename tag…, Colour…, Ungroup, Close all tabs in tag"
+    status=1
+  fi
+  adb shell input keyevent 4
+  sleep 1
+
+  # A tap on the label folds its tab away and a second tap brings it back.
+  if tag_has 'Tag crew, open'; then
+    echo "✅ tab tags: the label starts open"
+  else
+    echo "::error::tab tags: the label does not start open"
+    status=1
+  fi
+  read -r lx ly <<<"$(tag_label_at)"
+  adb shell input tap "$lx" "$ly"
+  sleep 2
+  if tag_has 'Tag crew, folded'; then
+    echo "✅ tab tags: a tap on the label folded it"
+  else
+    echo "::error::tab tags: a tap on the label did not fold it"
+    status=1
+  fi
+  read -r lx ly <<<"$(tag_label_at)"
+  adb shell input tap "$lx" "$ly"
+  sleep 2
+  if tag_has 'Tag crew, open'; then
+    echo "✅ tab tags: a second tap unfolded it"
+  else
+    echo "::error::tab tags: a second tap did not unfold it"
+    status=1
+  fi
+
+  # Rename tab…
+  tag_chip_menu || return 1
+  flow tab_tags_rename -e TITLE=prod || status=1
+  sleep 2
+  if tag_has 'prod' && ! tag_has 'Rename tab'; then
+    echo "✅ tab tags: prod is on the strip, the dialog gone"
+  else
+    echo "::error::tab tags: prod is not on the strip after Rename tab…"
+    status=1
+  fi
+  saved=$(adb shell "run-as $APP_PKG cat shared_prefs/FlutterSharedPreferences.xml" 2>/dev/null)
+  if printf '%s' "$saved" | grep -q '&quot;crew&quot;'; then
+    echo "✅ tab tags: the tag crew is saved"
+  else
+    echo "::error::tab tags: the tag crew was not saved"
+    status=1
+  fi
+  if printf '%s' "$saved" | grep -q '&quot;tagOf&quot;:{&quot;'; then
+    echo "✅ tab tags: the tab's tag is saved (tagOf)"
+  else
+    echo "::error::tab tags: no tab's tag was saved (tagOf empty)"
+    status=1
+  fi
+  if printf '%s' "$saved" | grep -q '&quot;prod&quot;'; then
+    echo "✅ tab tags: the title prod is saved"
+  else
+    echo "::error::tab tags: the title prod was not saved"
+    status=1
+  fi
+  if printf '%s' "$saved" | grep -q '&quot;work&quot;'; then
+    echo "::error::tab tags: the emptied tag work is still saved"
+    status=1
+  else
+    echo "✅ tab tags: the emptied tag work is not saved"
+  fi
+
+  # A long press with a move on the label is a drag: no menu opens.
+  read -r lx ly <<<"$(tag_label_at)"
+  adb shell input motionevent DOWN "$lx" "$ly"
+  sleep 1
+  adb shell input motionevent MOVE "$((lx + 40))" "$ly"
+  sleep 0.2
+  adb shell input motionevent MOVE "$((lx + 120))" "$ly"
+  sleep 0.2
+  adb shell input motionevent UP "$((lx + 120))" "$ly"
+  sleep 2
+  if tag_has 'Rename tag'; then
+    echo "::error::tab tags: a long press and a move on the label opened its menu"
+    status=1
+  else
+    echo "✅ tab tags: a long press and a move on the label opened no menu"
+  fi
+
+  flow tab_tags_b || status=1
+  find "$ROOT" "$HOME/.maestro" -maxdepth 6 -name 'tab-tags-*.png' \
     -exec mv -f {} "$EVIDENCE/" \; 2>/dev/null
   return "$status"
 }
@@ -4706,6 +4907,7 @@ for name in tabs file_browser logs duplicate_session dotfiles card_tap_reconnect
   eval "u_$name() { report $name flow $name; }"
 done
 u_single_instance() { report single_instance single_instance; }
+u_ssh_keygen() { report ssh_keygen ssh_keygen; }
 u_jeansh_open2() { report_bare jeansh_open2 jeansh_open2; }
 u_jeansh_open() { report jeansh_open jeansh_open; }
 u_open_notify_hardening() { report_bare open_notify_hardening open_notify_hardening; }
@@ -4771,7 +4973,7 @@ u_chat_fixes() { report_bare chat_fixes chat_fixes; }
 u_chat_edit_previous() { gate chat_edit_previous chat_edit_previous; }
 u_chat_follow_jump() { gate chat_follow_jump chat_follow_jump; }
 for name in chat_ask_watched chat_slash chat_ask \
-  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip close_ask host_resume text_size_home soft_backspace; do
+  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip tab_tags close_ask host_resume text_size_home soft_backspace; do
   eval "u_$name() { report $name $name; }"
 done
 # Not swipe_cursor, which reads the shell's working directory off the tab's
