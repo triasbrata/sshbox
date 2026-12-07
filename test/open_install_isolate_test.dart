@@ -145,8 +145,11 @@ class _Session
         final lines = utf8.decode(data).split('\n');
         final ok =
             RegExp(r'^[A-Za-z0-9_-]{20,}$').hasMatch(lines[0]) &&
-            lines.length == 3 &&
+            // Secret, push key and the direct way's line (`-` when there is
+            // none), each ended by a newline.
+            lines.length == 4 &&
             lines[1].startsWith('jnk_') &&
+            (lines[2] == '-' || RegExp(r'^\d+ \S+$').hasMatch(lines[2])) &&
             command.contains('jeansh-open');
         back.add(
           Uint8List.fromList(utf8.encode(ok ? 'installed\n' : 'bad stdin\n')),
