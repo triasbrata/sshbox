@@ -38,6 +38,12 @@ env:
 - tapOn:
     text: "Trust"
     optional: true
+# A tab restored from the first half can find its session ended by the
+# block's cleanup; the sheet then offers a new one, which is what this flow
+# wants to close.
+- tapOn:
+    text: "(?i)start a new session"
+    optional: true
 - extendedWaitUntil:
     visible: "Upload a file to /tmp"
     timeout: 30000
