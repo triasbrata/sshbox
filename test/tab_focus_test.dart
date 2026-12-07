@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:re_editor/re_editor.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/data/draft_store.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/files/file_browser.dart';
@@ -73,6 +74,8 @@ void main() {
   late _Shell shell;
 
   setUp(() {
+    // Drafts live in the secret store, which has no platform side here.
+    DraftStore.shared = DraftStore(InMemorySecretStore());
     SharedPreferences.setMockInitialValues({});
     manager = SessionManager();
     shell = _Shell();
@@ -117,17 +120,20 @@ void main() {
       .widget<TerminalView>(find.byType(TerminalView, skipOffstage: false))
       .focusNode!;
 
-  testWidgets('the tab strip and its page fit a 490 by 450 window, and a window '
-      'as small as a strip', (tester) async {
-    for (final size in const [Size(490, 450), Size(490, 60)]) {
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      await pumpTabs(tester);
-      await tester.pump(const Duration(seconds: 1));
-      expect(tester.takeException(), isNull, reason: '$size');
-    }
-  });
+  testWidgets(
+    'the tab strip and its page fit a 490 by 450 window, and a window '
+    'as small as a strip',
+    (tester) async {
+      for (final size in const [Size(490, 450), Size(490, 60)]) {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await pumpTabs(tester);
+        await tester.pump(const Duration(seconds: 1));
+        expect(tester.takeException(), isNull, reason: '$size');
+      }
+    },
+  );
 
   testWidgets('hardware arrows reach the shell as its cursor keys', (
     tester,
@@ -156,8 +162,9 @@ void main() {
   ) async {
     await pumpTabs(tester);
     await openFile(tester);
-    final editor = tester.widget<CodeEditor>(find.byType(CodeEditor)).controller!
-      ..selection = const CodeLineSelection.collapsed(index: 0, offset: 0);
+    final editor =
+        tester.widget<CodeEditor>(find.byType(CodeEditor)).controller!
+          ..selection = const CodeLineSelection.collapsed(index: 0, offset: 0);
     await tester.pump();
 
     // A letter the shell would have sent on, and an arrow only the editor
@@ -198,10 +205,7 @@ void main() {
 
     await tester.tap(find.byIcon(Icons.description_outlined));
     await tester.pumpAndSettle();
-    expect(
-      FocusManager.instance.primaryFocus?.debugLabel,
-      'file editor text',
-    );
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'file editor text');
 
     expect(
       tester.testTextInput.log.map((call) => call.method),

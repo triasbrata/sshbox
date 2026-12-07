@@ -42,7 +42,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/main.dart' as app;
 import 'package:sshbox/src/chat/claude_chat.dart' show ChatNotice, ChatSaid;
+import 'package:sshbox/src/data/draft_store.dart' show DraftStore;
 import 'package:sshbox/src/data/host_repository.dart';
+import 'package:sshbox/src/data/known_host_store.dart' show KnownHostStore;
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/files/file_browser.dart'
     show FileBrowser, RemoteEntry, RemoteEntryKind;
@@ -3903,6 +3905,340 @@ touch '${done.path}'
           timeout: const Duration(seconds: 60));
       expect(_label('Copy public key'), findsOneWidget);
       expect(_label('Install on this host'), findsNothing);
+    },
+  );
+
+  // #431 L2: CSI 21 t asks a terminal to report its window title, and the reply
+  // goes to the program as input, so a title a program set with OSC 2 comes back
+  // as keystrokes (xterm's old title-injection hole). The terminal no longer
+  // answers it; CSI 18 t, the text-area size, still does. A 2x2 in a Local shell
+  // with the tty raw and a program reading what the terminal sends: after a title
+  // is set and 21 t asked, nothing is read (the title is not typed), and after
+  // 18 t the size report is read. Mutation: the 21 t reply restored.
+  _test(
+    'CSI 21 t is not answered, so a window title is never typed back, and CSI '
+    '18 t still reports the size',
+    skip: Platform.isWindows ? _powershell : null,
+    (tester) async {
+      await _launch(tester);
+      final view = await _localShell(tester);
+      final dir = _shortScratch();
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final title = 'TITLE-$stamp-INJECT';
+      final read21 = File('${dir.path}/r21');
+      final read18 = File('${dir.path}/r18');
+      final done = File('${dir.path}/done');
+      // Raw and silent, so what the terminal sends back lands in a file and
+      // nothing else does. A reply comes a frame or so after the request (a
+      // first try that read at once saw the title come back in the NEXT read),
+      // so it is waited for before reading what is there.
+      _run(
+        view,
+        "stty raw -echo; printf '\\033]2;$title\\007'; "
+        "printf '\\033[21t'; sleep 2; timeout 1 cat > ${read21.path}; "
+        "printf '\\033[18t'; sleep 2; timeout 1 cat > ${read18.path}; "
+        'stty sane; : > ${done.path}',
+      );
+      await _until(
+        tester,
+        () => done.existsSync(),
+        'the shell to have asked and listened twice',
+        timeout: const Duration(seconds: 40),
+      );
+      final got21 = read21.readAsBytesSync();
+      final got18 = utf8.decode(read18.readAsBytesSync(), allowMalformed: true);
+      expect(
+        utf8.decode(got21, allowMalformed: true),
+        isNot(contains(title)),
+        reason: 'the window title was typed back as input',
+      );
+      expect(got21, isEmpty, reason: 'CSI 21 t was answered');
+      expect(
+        RegExp(r'\x1b\[8;\d+;\d+t').hasMatch(got18),
+        isTrue,
+        reason: 'CSI 18 t was not answered with the size: ${jsonEncode(got18)}',
+      );
+      await _closeTabs(tester);
+    },
+  );
+
+  // #431 M1: an unsaved edit of a host's file is a copy of what may be a
+  // secret (.env, authorized_keys), so it is kept in the Secret Service, one
+  // secret a host, and never in plain preferences; a host's deletion purges it.
+  // A 2x2 on a Local shell's file tab: a file opened and not touched keeps no
+  // draft (negative), an edit makes one in the Secret Service two seconds on
+  // and none in preferences (positive), and the edit undone removes it. And a
+  // saved host: its draft is gone with the host, another host's stays.
+  // Mutations: a copy of the draft also written to preferences fails the
+  // positive; a host purge that leaves the draft fails the last.
+  _test(
+    'an unsaved edit is a draft in the Secret Service and never in '
+    'preferences, and a host\'s deletion removes its drafts',
+    skip: Platform.isWindows ? _powershell : null,
+    (tester) async {
+      final secrets = KeystoreSecretStore();
+      Future<String> held(String hostId) async =>
+          await secrets.read(SecretKeys.drafts(hostId)) ?? '';
+      Future<List<String>> plainDrafts() async => [
+        for (final k in (await SharedPreferences.getInstance()).getKeys())
+          if (k.startsWith(DraftStore.legacyPrefix)) k,
+      ];
+
+      final k = await _EditorSave.start(tester, 'draft-test.txt');
+      // Negative: opened and not touched, no draft however long it waits.
+      await tester.pump(const Duration(seconds: 4));
+      expect(await held('local'), isNot(contains(k.name)));
+
+      // Positive: an edit is a draft in the Secret Service.
+      k.code().controller!.text = k.edited;
+      await tester.pump(const Duration(milliseconds: 300));
+      await _until(
+        tester,
+        () async => (await held('local')).contains(_EditorSave.mark),
+        'the edit to be kept as a draft in the Secret Service',
+        timeout: const Duration(seconds: 30),
+      );
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      expect(await plainDrafts(), isEmpty, reason: 'a draft in preferences');
+      expect(
+        prefs.getKeys().any(
+          (key) => '${prefs.get(key)}'.contains(_EditorSave.mark),
+        ),
+        isFalse,
+        reason: 'the edit is in plain preferences',
+      );
+
+      // The edit undone: the draft goes.
+      k.code().controller!.text = k.initial;
+      await tester.pump(const Duration(milliseconds: 300));
+      await _until(
+        tester,
+        () async => !(await held('local')).contains(_EditorSave.mark),
+        'an undone edit to leave no draft',
+        timeout: const Duration(seconds: 30),
+      );
+      await _closeTabs(tester);
+
+      // A host's deletion removes its drafts, and only its own.
+      final hosts = HostRepository(secrets);
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final gone = 'e2e-draft-gone-$stamp';
+      final kept = 'e2e-draft-kept-$stamp';
+      for (final id in [gone, kept]) {
+        await hosts.upsert(
+          HostProfile(id: id, label: id, host: '127.0.0.1', username: 'x'),
+        );
+        await DraftStore.shared.write('$id:/etc/x', (
+          text: 'draft-of-$id',
+          modified: 1,
+          size: 12,
+        ));
+      }
+      addTearDown(() => hosts.delete(kept));
+      expect(await held(gone), contains('draft-of-$gone'));
+      await hosts.delete(gone);
+      expect(await held(gone), isEmpty, reason: 'the draft outlived its host');
+      expect(await held(kept), contains('draft-of-$kept'));
+    },
+  );
+
+  // #431 L6: Known hosts imports a pasted known_hosts, and a deleted host
+  // offers to forget its key. Against the job's own sshd, under the name
+  // `localhost` so no other test's pin of 127.0.0.1 is touched. A 2x2:
+  //  - the sshd's own key imported (from ssh-keyscan) lets a saved host connect
+  //    with no Trust prompt (positive);
+  //  - a different key imported for the address makes the host ask Replace key,
+  //    and no terminal opens (negative), and a different key imported over the
+  //    right one replaces nothing: the host still connects with no prompt;
+  //  - deleting the host asks "Forget its host key too?": Keep leaves the pin,
+  //    Forget removes it.
+  // Mutation: an import that overwrites a pinned key fails the second half.
+  _test(
+    'known_hosts import pins what it says, never overwrites a pin, and a '
+    'deleted host offers to forget its key',
+    skip: !Platform.isLinux
+        ? 'ssh-keyscan and the job\'s own sshd are the Linux job\'s'
+        : Platform.environment['CI'] != 'true' ||
+              (Platform.environment['SSH_USER'] ?? '').isEmpty ||
+              (Platform.environment['SSH_PASSWORD'] ?? '').isEmpty
+        ? 'needs the job\'s own sshd and its throwaway user'
+        : null,
+    (tester) async {
+      final user = Platform.environment['SSH_USER']!;
+      final password = Platform.environment['SSH_PASSWORD']!;
+      const address = 'localhost';
+      final store = KnownHostStore();
+      final secrets = KeystoreSecretStore();
+      final hosts = HostRepository(secrets);
+
+      // The sshd's own key, and one that is not.
+      final scan = await Process.run('ssh-keyscan', ['-t', 'ed25519', '127.0.0.1']);
+      final real = '${scan.stdout}'
+          .split('\n')
+          .where((l) => l.trim().isNotEmpty && !l.startsWith('#'))
+          .map((l) => l.trim().split(RegExp(r'\s+')))
+          .firstWhere((p) => p.length >= 3 && p[1] == 'ssh-ed25519')[2];
+      final dir = _scratch();
+      final made = await Process.run('ssh-keygen', [
+        '-q', '-t', 'ed25519', '-N', '', '-f', '${dir.path}/other', //
+      ]);
+      expect(made.exitCode, 0, reason: 'ssh-keygen: ${made.stderr}');
+      final wrong = File('${dir.path}/other.pub').readAsStringSync().trim().split(' ')[1];
+      expect(wrong, isNot(real));
+      String line(String key) => '$address ssh-ed25519 $key';
+
+      await store.forget(address, 22);
+      addTearDown(() => store.forget(address, 22));
+      const id = 'e2e-known-import';
+      Future<void> saveHost() async {
+        await secrets.write(SecretKeys.password(id), password);
+        await hosts.upsert(
+          HostProfile(id: id, label: 'e2e known', host: address, username: user),
+        );
+      }
+
+      addTearDown(() => hosts.delete(id));
+      await saveHost();
+      await _launch(tester);
+      await _closeTabs(tester);
+
+      // Home's Known hosts, Import, pasted, and the dialog that answers.
+      Future<String> importText(String text) async {
+        await tester.tap(find.byTooltip('Known hosts'));
+        await _until(
+          tester,
+          () => find.byTooltip('Import known_hosts').evaluate().isNotEmpty,
+          'the Known hosts page',
+        );
+        await tester.pump(const Duration(milliseconds: 800));
+        await tester.tap(find.byTooltip('Import known_hosts'));
+        final field = find.byType(EditableText);
+        await _until(tester, () => field.evaluate().isNotEmpty, 'the import box');
+        await tester.enterText(field.last, text);
+        await tester.tap(_label('Import'));
+        await _until(
+          tester,
+          () => _label('Done').evaluate().isNotEmpty,
+          'the import to say what it did',
+        );
+        final said = find
+            .descendant(of: find.byType(TuiDialog), matching: find.byType(Text))
+            .evaluate()
+            .map((e) => (e.widget as Text).data ?? (e.widget as Text).textSpan?.toPlainText() ?? '')
+            .join(' | ');
+        await tester.tap(_label('Done'));
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.tap(find.byTooltip('Back'));
+        await _until(
+          tester,
+          () => find.byTooltip('Known hosts').evaluate().isNotEmpty,
+          'Home again',
+        );
+        return said;
+      }
+
+      Future<String?> pinned() => store.pinnedKey(address, 22, keyType: 'ssh-ed25519');
+
+      // Negative: the wrong key pinned, the host asks to Replace it and opens
+      // no terminal.
+      expect(await importText(line(wrong)), contains('1 key pinned'));
+      expect(await pinned(), isNotNull);
+      await tester.tap(_homeCard('e2e known'));
+      await _until(
+        tester,
+        () => _label('Replace key').evaluate().isNotEmpty,
+        'the host to ask about its changed key',
+        timeout: const Duration(seconds: 60),
+      );
+      expect(_label('Trust'), findsNothing);
+      await tester.tap(_label('Cancel'));
+      await tester.pump(const Duration(seconds: 1));
+      await _closeTabs(tester);
+
+      // An import never replaces the pin: the right key over the wrong one
+      // says so and pins nothing.
+      final over = await importText(line(real));
+      expect(over, contains('Not replaced'));
+      await store.forget(address, 22);
+
+      // Positive: the sshd's own key pinned by an import, no Trust prompt.
+      expect(await importText(line(real)), contains('1 key pinned'));
+      Future<void> connectsWithoutAsking() async {
+        await tester.tap(_homeCard('e2e known'));
+        TerminalView? shown() => find
+            .byType(TerminalView)
+            .evaluate()
+            .map((e) => e.widget as TerminalView)
+            .where((v) => v.focusNode?.hasFocus ?? false)
+            .firstOrNull;
+        await _until(
+          tester,
+          () {
+            expect(_label('Trust'), findsNothing, reason: 'it asked to trust');
+            expect(_label('Replace key'), findsNothing);
+            final v = shown();
+            return v != null && _text(v).isNotEmpty;
+          },
+          'the host to connect with its imported key',
+          timeout: const Duration(seconds: 70),
+        );
+        await _closeTabs(tester);
+      }
+
+      await connectsWithoutAsking();
+
+      // Negative: a different key imported over it replaces nothing.
+      expect(await importText(line(wrong)), contains('Not replaced'));
+      await connectsWithoutAsking();
+
+      // Deleting the host asks about its key: Keep leaves the pin.
+      Future<void> deleteHost(String answer) async {
+        await tester.tapAt(
+          tester.getCenter(_homeCard('e2e known')),
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        await _pick(tester, 'Delete');
+        await _until(
+          tester,
+          () => find.textContaining('Every open session for this host').evaluate().isNotEmpty,
+          'the delete confirmation',
+        );
+        await tester.pump(const Duration(milliseconds: 800));
+        await tester.tap(
+          find.descendant(of: find.byType(TuiDialog), matching: _label('Delete')),
+        );
+        await _until(
+          tester,
+          () => find.textContaining('Forget its host key too?').evaluate().isNotEmpty,
+          'the offer to forget the key',
+        );
+        await tester.tap(_label(answer));
+        await tester.pump(const Duration(seconds: 1));
+      }
+
+      await deleteHost('Keep');
+      expect(await pinned(), isNotNull, reason: 'Keep forgot the key');
+      // The host again, through the editor (Home reads its list as it opens).
+      await tester.tap(_label('Add'));
+      await tester.pump(const Duration(milliseconds: 600));
+      await _pick(tester, 'Host');
+      final plain = find.byWidgetPredicate(
+        (w) => w is EditableText && !w.obscureText,
+      );
+      await _until(tester, () => plain.evaluate().length >= 4, 'the host editor');
+      await tester.enterText(plain.at(0), 'e2e known');
+      await tester.enterText(plain.at(1), address);
+      await tester.enterText(plain.at(3), user);
+      await tester.tap(_label('Save'));
+      await _until(
+        tester,
+        () => _homeCard('e2e known').evaluate().isNotEmpty,
+        'the host to be on Home again',
+      );
+      await deleteHost('Forget');
+      expect(await pinned(), isNull, reason: 'Forget kept the key');
     },
   );
 

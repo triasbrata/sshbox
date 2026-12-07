@@ -48,7 +48,7 @@ on:
       only:
         description: Run every job, or one of them alone
         type: choice
-        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape, windows-block, windows-buttons, windows-ssh, macos-drop, linux-2fa, android-2fa, android-link, android-lock, macos-lock, macos-paths, linux-mw, linux-menu, windows-menu, linux-strip, linux-names, macos-names, linux-detach]
+        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape, windows-block, windows-buttons, windows-ssh, macos-drop, linux-2fa, android-2fa, android-link, android-lock, macos-lock, macos-paths, linux-mw, linux-menu, windows-menu, linux-strip, linux-names, macos-names, linux-detach, windows-folder]
         default: all
       plain_name:
         description: Linux desktop only, a hand run - run just the smoke tests whose name contains this
@@ -2083,3 +2083,26 @@ jobs:
       - name: Drive closing a tmux tab
         timeout-minutes: 25
         run: tools/e2e_desktop.sh linux --name 'tmux close:'
+
+
+
+  # Windows folder download (#431 L8): the names a Windows disk cannot hold,
+  # skipped with a reason each, on the runner's real NTFS. Report-only;
+  # dispatch only=windows-folder.
+  desktop-windows-folder:
+    if: ${{ inputs.only == 'windows-folder' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+      - name: Folder download on Windows
+        timeout-minutes: 12
+        run: flutter test test/folder_download_test.dart --plain-name "on Windows" --reporter expanded

@@ -125,7 +125,11 @@ void main() {
     expect(page.$2, '<h1>hi</h1>');
     expect(page.$3.value('content-type'), 'text/html; charset=utf-8');
     expect(page.$3.value('content-security-policy'), contains("connect-src"));
-    expect(page.$3.value('content-security-policy'), contains('https:'));
+    expect(
+      page.$3.value('content-security-policy'),
+      isNot(contains('https:')),
+      reason: 'a page cannot fetch from, or post to, another server',
+    );
     // Only connect and form are restricted: remote css, js, pictures and
     // fonts load.
     for (final loads in ['default-src', 'script-src', 'style-src', 'img-src']) {
@@ -155,9 +159,10 @@ void main() {
         '.env',
       ]) {
         final csp = (await get(s, rel)).$3.value('content-security-policy');
-        expect(csp, contains("connect-src 'self' https:"), reason: rel);
-        expect(csp, contains("form-action 'self' https:"), reason: rel);
-        expect(csp, isNot(contains('http:')), reason: rel);
+        expect(csp, contains("connect-src 'self' data: blob:"), reason: rel);
+        expect(csp, contains("form-action 'self'"), reason: rel);
+        expect(csp, isNot(contains('http')), reason: rel);
+        expect(csp, isNot(contains('wss')), reason: rel);
       }
       final outsideToken = await raw(s, '/elsewhere');
       expect(

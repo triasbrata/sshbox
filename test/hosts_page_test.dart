@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/data/host_repository.dart';
+import 'package:sshbox/src/data/known_host_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/models/os_info.dart';
@@ -267,6 +270,105 @@ void main() {
     expect(relay.revoked, [key!.split(':').first]);
     expect(await notifyKeys.valueFor('box'), isNull);
     expect(await repository.load(), isEmpty);
+  });
+
+  group('deleting a host and its trusted keys', () {
+    Future<HostRepository> pumpWith(
+      WidgetTester tester,
+      List<HostProfile> hosts,
+    ) async {
+      SharedPreferences.setMockInitialValues({
+        'sshbox.knownhosts.v2': jsonEncode({
+          '10.0.0.5:22': {'ssh-ed25519': 'SHA256:five'},
+          '10.0.0.9:22': {'ssh-ed25519': 'SHA256:nine'},
+        }),
+      });
+      final secrets = InMemorySecretStore();
+      final repository = HostRepository(secrets);
+      for (final host in hosts) {
+        await repository.upsert(host);
+      }
+      await tester.pumpWidget(
+        MaterialApp(
+          home: HostsPage(
+            repository: repository,
+            secrets: secrets,
+            sessions: SessionManager(),
+            onOpenHost: (_) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return repository;
+    }
+
+    Future<void> deleteFirst(WidgetTester tester) async {
+      await tester.tap(find.byType(TuiMenuButton<VoidCallback>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Delete'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Delete'));
+      await tester.pumpAndSettle();
+    }
+
+    const box = HostProfile(
+      id: 'box',
+      label: 'a-box',
+      host: '10.0.0.5',
+      username: 'me',
+    );
+
+    testWidgets('offers to forget its key, and Forget drops that one only', (
+      tester,
+    ) async {
+      await pumpWith(tester, [box]);
+      await deleteFirst(tester);
+      expect(find.text('Forget its host key too?'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Forget'));
+      await tester.pumpAndSettle();
+      final pins = await tester.runAsync(() => KnownHostStore().pins());
+      expect(pins!.map((p) => p.host), ['10.0.0.9']);
+    });
+
+    testWidgets('Keep leaves the key pinned', (tester) async {
+      await pumpWith(tester, [box]);
+      await deleteFirst(tester);
+      await tester.tap(find.bySemanticsLabel('Keep'));
+      await tester.pumpAndSettle();
+      final pins = await tester.runAsync(() => KnownHostStore().pins());
+      expect(pins!.map((p) => p.host), ['10.0.0.5', '10.0.0.9']);
+    });
+
+    testWidgets('a key another saved host still uses is not offered', (
+      tester,
+    ) async {
+      await pumpWith(tester, [
+        box,
+        const HostProfile(
+          id: 'twin',
+          label: 'b-twin',
+          host: '10.0.0.5',
+          username: 'root',
+        ),
+      ]);
+      await deleteFirst(tester);
+      expect(find.text('Forget its host key too?'), findsNothing);
+      final pins = await tester.runAsync(() => KnownHostStore().pins());
+      expect(pins!.map((p) => p.host), ['10.0.0.5', '10.0.0.9']);
+    });
+
+    testWidgets('no key pinned, nothing asked', (tester) async {
+      await pumpWith(tester, [
+        const HostProfile(
+          id: 'new',
+          label: 'a-new',
+          host: '10.9.9.9',
+          username: 'me',
+        ),
+      ]);
+      await deleteFirst(tester);
+      expect(find.text('Forget its host key too?'), findsNothing);
+    });
   });
 
   testWidgets("every host's card offers Resume session…, tmux setting or not", (

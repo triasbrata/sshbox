@@ -548,7 +548,7 @@ class TmuxSession {
       r'"$t" show -gv update-environment 2>/dev/null | tr "\n" " " | '
       'grep -q "FORCE_HYPERLINK" || '
       r'set -- set -ga update-environment " LC_SSHBOX_NOTIFY_URL '
-      r'LC_SSHBOX_NOTIFY_SECRET FORCE_HYPERLINK" '
+      r'FORCE_HYPERLINK" '
       '\\;; ${PaneRecord.prune}'
       'export FORCE_HYPERLINK=1; '
       r'exec "$t" -u -C "$@" '

@@ -452,8 +452,12 @@ class _Dartssh2Session
       // The check is completed in a browser by a human, so the usual auth
       // deadline is far too short.
       authTimeout: isTailscale ? const Duration(minutes: 5) : null,
-      onVerifyHostKey: (type, fingerprint) =>
-          _verifyHostKey(host, answered.address, utf8.decode(fingerprint)),
+      onVerifyHostKey: (type, fingerprint) => _verifyHostKey(
+        host,
+        answered.address,
+        utf8.decode(fingerprint),
+        type,
+      ),
       // OpenSSH's own order. dartssh2 puts AES-GCM first, and pointycastle's
       // GCM runs about 1.3 MB/s, some 30 times slower than ChaCha20 or
       // AES-CTR, all of it on the UI isolate: a 70 MB download held it for
@@ -490,11 +494,20 @@ class _Dartssh2Session
     HostProfile host,
     String address,
     String fingerprint,
+    String keyType,
   ) async {
-    if (await _knownHosts.trust(host, address, fingerprint, _confirmHostKey)) {
+    if (await _knownHosts.trust(
+      host,
+      address,
+      fingerprint,
+      _confirmHostKey,
+      keyType: keyType,
+    )) {
       return true;
     }
-    _hostKeyRefused = await _knownHosts.pinnedKey(address, host.port) == null
+    _hostKeyRefused =
+        await _knownHosts.pinnedKey(address, host.port, keyType: keyType) ==
+            null
         ? 'The host key was not trusted, so nothing was sent to the host.'
         : 'Host key changed since the last connection. This can mean the '
             'server was rebuilt — or that something is intercepting the '
