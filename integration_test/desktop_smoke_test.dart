@@ -14541,7 +14541,7 @@ sequenceDiagram
     await settle(500);
     check('2b', position().pixels > 0, 'the section was not scrolled');
     final shown = tester.getRect(
-      find.text('Programs may copy to the clipboard'),
+      find.byKey(const ValueKey('setting-highlight:terminal.clipboard')),
     );
     check(
       '2b',
