@@ -1653,8 +1653,8 @@ class _TerminalSectionState extends State<_TerminalSection> {
                 ],
               ),
             ),
-            SettingAnchor(
-              id: 'terminal.font',
+            KeyedSubtree(
+              key: const ValueKey('mut-no-anchor'),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
