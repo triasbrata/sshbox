@@ -49,6 +49,7 @@ Future<void> _pump(
   void Function(String hostId)? onDuplicate,
   Future<void> Function(LiveSession from)? onAttach,
   Future<void> Function(LiveSession session)? onDetach,
+  void Function(LiveSession session)? onEditHost,
   int activeIndex = 1,
 }) => tester.pumpWidget(
   MaterialApp(
@@ -64,6 +65,7 @@ Future<void> _pump(
             onDuplicate: onDuplicate ?? (_) {},
             onAttach: onAttach,
             onDetach: onDetach,
+            onEditHost: onEditHost,
           ),
         ],
       ),
@@ -313,6 +315,26 @@ void main() {
     await tester.longPress(find.text('Vite + React'));
     await tester.pumpAndSettle();
     expect(find.text('Duplicate session'), findsNothing);
+  });
+
+  testWidgets('a shell tab\'s long press offers Edit session…, which opens '
+      'its host\'s editor; with no editor wired it is not offered', (
+    tester,
+  ) async {
+    final shell = _shell(tester, 'host-1', 'box');
+    LiveSession? edited;
+    await _pump(tester, [shell], onEditHost: (s) => edited = s);
+    await tester.longPress(find.text('box'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit session…'));
+    await tester.pumpAndSettle();
+    expect(edited, same(shell.session));
+
+    await _pump(tester, [shell]);
+    await tester.longPress(find.text('box'));
+    await tester.pumpAndSettle();
+    expect(find.text('Duplicate session'), findsOneWidget);
+    expect(find.text('Edit session…'), findsNothing);
   });
 
   testWidgets('a shell with no tmux offers neither Attach nor Detach', (

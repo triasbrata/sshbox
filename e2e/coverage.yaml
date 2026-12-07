@@ -1017,3 +1017,15 @@ chat-outbox-every-message-sent-in-chat-is:
   guard: e2e-android
   by: tools/e2e_android.sh, .maestro/chat_outbox.yaml, test/outbox_test.dart, test/claude_chat_test.dart, test/chat_page_test.dart
   why: "covered on the user's word of 2026-12-03 (UAT #293): messages kept on the device across a dropped connection and a relaunch, sent once, on the CI emulator (chat_outbox) and in the outbox unit tests"
+
+side-tabs-with-settings-tab-position-left-or:
+  guard: e2e-desktop
+  by: integration_test/tab_strip_test.dart, test/side_tabs_test.dart
+  platforms: linux
+  why: "real X input on the real Linux build: strip phases n1 and n2 (both columns and back to Top: New tab is a row right after the last tab with no square +, Report a bug has the foot with its label never over a tab, one click slides it out, a click elsewhere folds it, two open the report, and the row and the bug icon stay put while the real wheel scrolls a long list) green (run 47559435273) and red under 'no New tab row' (47559486529) and 'no bug button in the foot' (47559497642). An Android tablet is not covered: the CI emulator is phone-sized"
+
+tab-tags-and-renaming-a-tab-is-named:
+  guard: e2e-desktop
+  by: integration_test/tab_strip_test.dart, integration_test/desktop_smoke_test.dart, tools/e2e_android.sh, .maestro/tab_tags_new.yaml, .maestro/tab_tags_remove.yaml, .maestro/tab_tags_rename.yaml, test/tab_tags_test.dart
+  platforms: linux, macos
+  why: "real input on the real build: Linux strip phases g1 to g4 (tag, drag join and leave, label move, fold, rename in every list, persistence, Move to window) green (run 47550079186) and red under four mutations; the 'tab names:' desktop test (Rename tab…, Cancel, an empty title, a double-click, the pane menu's tag entries) green on Linux (47563482203) and macOS (47563491719) and red under the double-click and titles mutations; Android tab_tags (long-press menus, a tag made and emptied, fold by tap, Rename tab…, tag and title saved) green (47566957083) and red under 'tags not saved' and 'titles ignored'. Windows is not covered"
