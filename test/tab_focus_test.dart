@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -287,4 +289,85 @@ void main() {
 
     expect(page(), same(before));
   });
+
+  testWidgets(
+    'the window that becomes the key one takes the typing, and a dialog of '
+    'it keeps the focus',
+    (tester) async {
+      final managerB = SessionManager()
+        ..open(_host('host-2'), transport: (_, _) => _Shell());
+      addTearDown(managerB.closeAll);
+      for (final session in [...manager.sessions, ...managerB.sessions]) {
+        await session.connect(secrets: _NoSecrets());
+      }
+      final navA = GlobalKey<NavigatorState>();
+      Widget windows({required bool aKey}) => Row(
+        textDirection: TextDirection.ltr,
+        children: [
+          for (final (m, key, nav) in [
+            (manager, aKey, navA),
+            (managerB, !aKey, null),
+          ])
+            Expanded(
+              child: WindowKey(
+                isKey: key,
+                child: MaterialApp(
+                  navigatorKey: nav,
+                  home: TabsShell(
+                    repository: HostRepository(_NoSecrets()),
+                    secrets: _NoSecrets(),
+                    sessions: m,
+                    onOpenHost: (_) async {},
+                  ),
+                ),
+              ),
+            ),
+        ],
+      );
+      Future<void> pumpWindows({required bool aKey}) async {
+        await tester.pumpWidget(windows(aKey: aKey));
+        await tester.pump();
+        await tester.pump();
+      }
+
+      FocusNode terminalOf(SessionManager m) => tester
+          .widget<TerminalView>(
+            find.descendant(
+              of: find.byWidgetPredicate(
+                (w) => w is TabsShell && w.sessions == m,
+              ),
+              matching: find.byType(TerminalView, skipOffstage: false),
+            ),
+          )
+          .focusNode!;
+
+      // B is the key window: the typing is there.
+      await pumpWindows(aKey: false);
+      expect(terminalOf(managerB).hasFocus, isTrue);
+
+      // A becomes the key one: the typing goes there.
+      await pumpWindows(aKey: true);
+      expect(terminalOf(manager).hasFocus, isTrue);
+      expect(terminalOf(managerB).hasFocus, isFalse);
+
+      // And back.
+      await pumpWindows(aKey: false);
+      expect(terminalOf(managerB).hasFocus, isTrue);
+      expect(terminalOf(manager).hasFocus, isFalse);
+
+      // A dialog open in A: A becoming the key one does not put its
+      // terminal's focus over the dialog's page.
+      await pumpWindows(aKey: true);
+      unawaited(
+        showDialog<void>(
+          context: tester.element(find.byType(TabsShell).first),
+          builder: (_) => const Text('asking'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await pumpWindows(aKey: false);
+      await pumpWindows(aKey: true);
+      expect(terminalOf(manager).hasFocus, isFalse);
+    },
+  );
 }
