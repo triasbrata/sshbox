@@ -1447,6 +1447,24 @@ Future<void> _cycle(WidgetTester tester) async {
   expect(_cyCount(b, 'x'), 1, reason: 'cmd+shift+` did not make B key');
   expect(_cyCount(a, 'x'), 2, reason: 'the letter went to A');
   _trace('cy1: cmd+shift+` went back to B');
+
+  // Not by key: A made key with cmd+`, then a click in B's shell brings the
+  // typing back to B.
+  await _xdo(['key', 'cmd+grave']);
+  await tester.pump(const Duration(milliseconds: 800));
+  await _cyType(tester, 'x');
+  expect(_cyCount(a, 'x'), 3, reason: 'cmd+` did not make A key again');
+  await _click(
+    tester,
+    both[1],
+    b,
+    _in(find.byType(TerminalView), b).first,
+  );
+  await tester.pump(const Duration(milliseconds: 500));
+  await _cyType(tester, 'y');
+  expect(_cyCount(b, 'y'), 1, reason: 'a click in B did not move typing to B');
+  expect(_cyCount(a, 'y'), 0, reason: 'the letter went to A');
+  _trace('cy1: a click in B moved the typing to B');
   await _closeSecond(tester);
 }
 
