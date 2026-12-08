@@ -697,6 +697,7 @@ class WindowSet extends ChangeNotifier {
   /// before. With one window there is nothing to bring and nothing happens.
   Future<void> cycle({bool reverse = false}) async {
     final all = windows;
+    _log('cycle asked: ${all.length} windows, focused=$_focused reverse=$reverse');
     if (all.length < 2) return;
     final at = all.indexWhere((window) => window.id == _focused);
     final from = at < 0 ? 0 : at;
