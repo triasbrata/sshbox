@@ -2141,7 +2141,7 @@ class _PaneViewState extends State<_PaneView> {
     // terminal of the window the user just left. Not over a dialog or menu
     // of this window, which hold the focus on purpose.
     final key = WindowKey.of(context);
-    if (key && _windowKey == false && shown) {
+    if (false && key && _windowKey == false && shown) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) {
           _followFocus(keyboard: false);
