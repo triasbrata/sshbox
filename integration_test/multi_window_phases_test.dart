@@ -1421,6 +1421,8 @@ Future<void> _cycle(WidgetTester tester) async {
   await _xdo(['key', 'cmd+grave']);
   await tester.pump(const Duration(milliseconds: 800));
   await _cyType(tester, 'x');
+  _trace('cy1: after cmd+`: A x=${_cyCount(a, 'x')} z=${_cyCount(a, 'z')}, '
+      'B x=${_cyCount(b, 'x')} z=${_cyCount(b, 'z')}; ${await macDump()}');
   expect(_cyCount(a, 'x'), 2, reason: 'cmd+` did not make A key');
   expect(_cyCount(b, 'x'), 0, reason: 'the letter went to B');
   expect(_cyCount(a, '`'), 1, reason: 'cmd+` typed a backtick in A');
