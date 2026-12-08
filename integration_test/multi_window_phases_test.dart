@@ -653,6 +653,8 @@ Future<void> _runPhase(WidgetTester tester) async {
       await _wAlt(tester);
     case 'mbuttons':
       await _mButtons(tester);
+    case 'cy1':
+      await _cycle(tester);
     case 'mv1':
       await _mvTwoWindows(tester);
     case 'mvr':
@@ -1334,6 +1336,104 @@ Future<void> _t1(WidgetTester tester) async {
   await tester.pump(const Duration(seconds: 1));
   expect(_caretN(term()), 1, reason: 'the terminal got ^N from Ctrl+Shift+N');
   _trace('t1: the terminal heard nothing of Ctrl+Shift+N');
+  await _closeSecond(tester);
+}
+
+/// #463, macOS only: ⌘` and ⌘⇧` cycle through Jeansh's windows. Where a key
+/// lands is read from what is typed: `cat -v` in each window's shell, a letter
+/// and Return pressed with real events, the line found in the window that was
+/// key. A single window swallows ⌘` (no backtick typed); a plain ` still types.
+int _cyCount(int view, String line) {
+  var n = 0;
+  for (final e in _in(find.byType(TerminalView), view)) {
+    final lines = (e.widget as TerminalView).terminal.buffer.lines;
+    for (var i = 0; i < lines.length; i++) {
+      if (lines[i].getText().trim() == line) n++;
+    }
+  }
+  return n;
+}
+
+Future<void> _cyShell(WidgetTester tester, String xid, int view) async {
+  await _click(tester, xid, view, await _first(tester, _card, view, 'the card'));
+  await _until(tester, () => _in(_tabClose, view).length == 1, 'a shell tab');
+  TerminalView term() =>
+      _in(find.byType(TerminalView), view).first.widget as TerminalView;
+  await _until(
+    tester,
+    () => _in(find.byType(TerminalView), view).isNotEmpty && _drew(term()),
+    'the shell to draw its prompt',
+  );
+  term().terminal.textInput('stty -echo -icanon; cat -v');
+  term().terminal.keyInput(TerminalKey.enter);
+  await tester.pump(const Duration(milliseconds: 500));
+}
+
+/// A letter and Return, typed for real into whichever window is key.
+Future<void> _cyType(WidgetTester tester, String key) async {
+  await _xdo(['key', key]);
+  await _xdo(['key', 'Return']);
+  await tester.pump(const Duration(milliseconds: 700));
+}
+
+Future<String> _cyWindowMenu() async {
+  const script = 'tell application "System Events" to tell process "Jeansh" '
+      'to get name of every menu item of menu 1 of menu bar item "Window" '
+      'of menu bar 1';
+  final r = await Process.run('osascript', ['-e', script]);
+  return '${r.stdout}'.trim();
+}
+
+Future<void> _cycle(WidgetTester tester) async {
+  final ids = await _windowsAre(tester, 1);
+  final a = _views().single;
+  await _cyShell(tester, ids[0], a);
+
+  // One window: ⌘` is swallowed (nothing typed, same window), ` still types.
+  await _xdo(['windowfocus', ids[0]]);
+  await Future<void>.delayed(const Duration(milliseconds: 300));
+  await _xdo(['key', 'cmd+grave']);
+  await _xdo(['key', 'cmd+shift+grave']);
+  await _cyType(tester, 'x');
+  expect(_cyCount(a, 'x'), 1, reason: 'the window lost the key to a cycle');
+  expect(_cyCount(a, '`'), 0, reason: 'cmd+` typed a backtick');
+  expect(await _windows(), hasLength(1));
+  await _cyType(tester, 'grave');
+  expect(_cyCount(a, '`'), 1, reason: 'a plain ` no longer types');
+  _trace('cy1: one window: cmd+` typed nothing and kept the window; ` types');
+
+  // The Window menu names both.
+  final menu = await _cyWindowMenu();
+  _trace('cy1: Window menu: $menu');
+  expect(menu, contains('Cycle Through Windows'));
+  expect(menu, contains('Cycle Through Windows Backwards'));
+
+  // Two windows, a shell in each; the new window is key.
+  await _newWindow(tester, ids[0], 2);
+  final both = await _windows();
+  final b = _views().firstWhere((v) => v != a);
+  await _cyShell(tester, both[1], b);
+  await _cyType(tester, 'z');
+  expect(_cyCount(b, 'z'), 1, reason: 'B was not key after its own click');
+  expect(_cyCount(a, 'z'), 0);
+
+  // ⌘` goes to the other window: A is key, a letter lands there.
+  await _xdo(['key', 'cmd+grave']);
+  await tester.pump(const Duration(milliseconds: 800));
+  await _cyType(tester, 'x');
+  expect(_cyCount(a, 'x'), 2, reason: 'cmd+` did not make A key');
+  expect(_cyCount(b, 'x'), 0, reason: 'the letter went to B');
+  expect(_cyCount(a, '`'), 1, reason: 'cmd+` typed a backtick in A');
+  expect(_cyCount(b, '`'), 0, reason: 'cmd+` typed a backtick in B');
+  _trace('cy1: cmd+` from B made A key; nothing typed by the chord');
+
+  // ⌘⇧` goes back, to B.
+  await _xdo(['key', 'cmd+shift+grave']);
+  await tester.pump(const Duration(milliseconds: 800));
+  await _cyType(tester, 'x');
+  expect(_cyCount(b, 'x'), 1, reason: 'cmd+shift+` did not make B key');
+  expect(_cyCount(a, 'x'), 2, reason: 'the letter went to A');
+  _trace('cy1: cmd+shift+` went back to B');
   await _closeSecond(tester);
 }
 
