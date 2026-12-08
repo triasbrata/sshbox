@@ -32,7 +32,7 @@ import 'ui/bug_report.dart';
 import 'ui/lock_screen.dart';
 import 'ui/connect_sheet.dart';
 import 'ui/onboarding_page.dart';
-import 'ui/pane_ops.dart' show closeChord;
+import 'ui/pane_ops.dart' show closeChord, cycleWindowsChord, isCycleKey;
 import 'ui/settings_page.dart';
 import 'ui/tabs_shell.dart';
 import 'ui/text_size.dart';
@@ -299,6 +299,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       FocusManager.instance.addEarlyKeyEventHandler(_onSettingsKey);
       FocusManager.instance.addEarlyKeyEventHandler(_onNewWindowKey);
       FocusManager.instance.addEarlyKeyEventHandler(_onCloseKey);
+      FocusManager.instance.addEarlyKeyEventHandler(_onCycleKey);
     }
     if (defaultTargetPlatform != TargetPlatform.iOS) {
       FocusManager.instance.addEarlyKeyEventHandler(_zoomKeys.handle);
@@ -308,6 +309,10 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
         // The native menu does nothing while the app is locked.
         if (appLock.locked) return;
         if (call.method == 'openSettings') _toggleSettings();
+        if (call.method == 'cycleWindows') unawaited(_windowSet.cycle());
+        if (call.method == 'cycleWindowsBack') {
+          unawaited(_windowSet.cycle(reverse: true));
+        }
         if (call.method == 'checkForUpdates') _checkFromMenu();
         if (call.method == 'zoomIn') _zoom(1);
         if (call.method == 'zoomOut') _zoom(-1);
@@ -428,6 +433,41 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     if (event is KeyDownEvent) {
       appLog.add('action new window');
       unawaited(_windowSet.openNew());
+    }
+    return KeyEventResult.handled;
+  }
+
+  bool _cycleKeyTaken = false;
+
+  /// ⌘` on a Mac brings the next Jeansh window in front, ⌘⇧` the one before
+  /// (see [cycleWindowsChord]). Taken here for the reason ⌘N is: Flutter
+  /// hears a ⌘ key before the menu does, and a terminal would take it as a
+  /// key of its own and type the backtick. With one window it does nothing,
+  /// and still types nothing.
+  KeyEventResult _onCycleKey(KeyEvent event) {
+    // Locked: the app's chords do nothing; lockKeyGuard takes the key.
+    if (appLock.locked) return KeyEventResult.ignored;
+    if (!isCycleKey(event.logicalKey, event.physicalKey)) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyUpEvent) {
+      if (!_cycleKeyTaken) return KeyEventResult.ignored;
+      _cycleKeyTaken = false;
+      return KeyEventResult.handled;
+    }
+    final keys = HardwareKeyboard.instance;
+    final back = cycleWindowsChord(
+      control: keys.isControlPressed,
+      shift: keys.isShiftPressed,
+      alt: keys.isAltPressed,
+      meta: keys.isMetaPressed,
+      platform: defaultTargetPlatform,
+    );
+    if (back == null) return KeyEventResult.ignored;
+    _cycleKeyTaken = true;
+    if (event is KeyDownEvent) {
+      appLog.add('action cycle windows');
+      unawaited(_windowSet.cycle(reverse: back));
     }
     return KeyEventResult.handled;
   }
@@ -1091,40 +1131,40 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
           builder: (context, child) => WindowKey(
             isKey: _windowSet.focused == window,
             child: UiZoomWheel(
-            onZoom: _zoom,
-            child: MediaQuery(
-              data: MediaQuery.of(context).copyWith(
-                textScaler: UiTextScaler(
-                  MediaQuery.textScalerOf(context),
-                  uiTextSize.value,
+              onZoom: _zoom,
+              child: MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  textScaler: UiTextScaler(
+                    MediaQuery.textScalerOf(context),
+                    uiTextSize.value,
+                  ),
                 ),
-              ),
-              child: AnnotatedRegion<SystemUiOverlayStyle>(
-                value: SystemUiOverlayStyle(
-                  statusBarIconBrightness:
-                      Theme.of(context).brightness == Brightness.dark
-                      ? Brightness.light
-                      : Brightness.dark,
-                ),
-                // On a desktop, every page and toast clear of the window's
-                // buttons; onboarding, before the tabs, covers them too.
-                child: TitleBarSpace(
-                  navigator: window.navigator,
-                  covered: () =>
-                      !onboardingDone.value ||
-                      (window.navigator.currentState?.canPop() ?? false),
-                  // Toasts over every page, taking only the touches that land
-                  // on one.
-                  // Under the app lock: locked, nothing of the app, a toast
-                  // included, shows.
-                  child: AppLockGate(
-                    lock: appLock,
-                    child: ToastLayer(child: child!),
+                child: AnnotatedRegion<SystemUiOverlayStyle>(
+                  value: SystemUiOverlayStyle(
+                    statusBarIconBrightness:
+                        Theme.of(context).brightness == Brightness.dark
+                        ? Brightness.light
+                        : Brightness.dark,
+                  ),
+                  // On a desktop, every page and toast clear of the window's
+                  // buttons; onboarding, before the tabs, covers them too.
+                  child: TitleBarSpace(
+                    navigator: window.navigator,
+                    covered: () =>
+                        !onboardingDone.value ||
+                        (window.navigator.currentState?.canPop() ?? false),
+                    // Toasts over every page, taking only the touches that land
+                    // on one.
+                    // Under the app lock: locked, nothing of the app, a toast
+                    // included, shows.
+                    child: AppLockGate(
+                      lock: appLock,
+                      child: ToastLayer(child: child!),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
           ),
           // termul's onboarding before Home, on a fresh install alone: see
           // OnboardingDone.
