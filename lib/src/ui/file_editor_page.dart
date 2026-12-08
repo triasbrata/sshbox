@@ -21,6 +21,7 @@ import 'mermaid_view.dart';
 import 'save_chord.dart';
 import 'markdown_rich_editor.dart';
 import 'settings_page.dart' show terminalSettings;
+import '../windows/windows.dart' show WindowKey;
 import 'terminal_page.dart' show openUrl;
 import 'toast.dart';
 import 'tui.dart';
@@ -515,9 +516,22 @@ class _TextFileTabState extends State<_TextFileTab> {
     // connection, which re_editor opens with that token. Leave the token if a
     // soft keyboard on every switch to a file is the lesser evil.
     final shown = Visibility.of(context);
-    if (shown && _shown == false) _focusText();
+    // Its window turning key does the same: Flutter keeps one focus for
+    // every window, so the text of the window the user just left would go on
+    // taking the keys. Not over a dialog of this window.
+    final key = WindowKey.of(context);
+    final windowTurned = key && _windowKey == false;
+    _windowKey = key;
+    if (shown && (_shown == false || windowTurned)) {
+      if (_shown == false || (ModalRoute.of(context)?.isCurrent ?? true)) {
+        _focusText();
+      }
+    }
     _shown = shown;
   }
+
+  /// Whether this page's window was the key one when it last looked.
+  bool? _windowKey;
 
   /// Hands the text the keys after the frame, without the soft keyboard: see
   /// [didChangeDependencies]. Never while the rich text hides it.

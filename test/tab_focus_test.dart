@@ -370,4 +370,51 @@ void main() {
       expect(terminalOf(manager).hasFocus, isFalse);
     },
   );
+
+  testWidgets('a window turning key gives the keys to the file tab it shows', (
+    tester,
+  ) async {
+    final managerB = SessionManager()
+      ..open(_host('host-2'), transport: (_, _) => _Shell());
+    addTearDown(managerB.closeAll);
+    for (final session in [...manager.sessions, ...managerB.sessions]) {
+      await session.connect(secrets: _NoSecrets());
+    }
+    manager.openFile(manager.sessions.first.id, '/home/me/notes.txt');
+    Widget windows({required bool aKey}) => Row(
+      textDirection: TextDirection.ltr,
+      children: [
+        for (final (m, key) in [(manager, aKey), (managerB, !aKey)])
+          Expanded(
+            child: WindowKey(
+              isKey: key,
+              child: MaterialApp(
+                home: TabsShell(
+                  repository: HostRepository(_NoSecrets()),
+                  secrets: _NoSecrets(),
+                  sessions: m,
+                  onOpenHost: (_) async {},
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+    Future<void> pumpWindows({required bool aKey}) async {
+      await tester.pumpWidget(windows(aKey: aKey));
+      await tester.pumpAndSettle();
+    }
+
+    bool inEditor() =>
+        FocusManager.instance.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<CodeEditor>() !=
+        null;
+
+    await pumpWindows(aKey: true);
+    expect(inEditor(), isTrue);
+    await pumpWindows(aKey: false);
+    expect(inEditor(), isFalse);
+    await pumpWindows(aKey: true);
+    expect(inEditor(), isTrue);
+  });
 }
