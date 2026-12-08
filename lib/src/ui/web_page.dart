@@ -7,6 +7,7 @@ import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../files/html_site.dart';
+import '../windows/windows.dart' show WindowKey;
 import 'terminal_page.dart' show openUrl;
 import 'tui.dart';
 
@@ -270,6 +271,9 @@ class _WebPageState extends State<WebPage> {
   /// its first look.
   bool? _shown;
 
+  /// Whether this page's window was the key one when it last looked.
+  bool? _windowKey;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -280,7 +284,13 @@ class _WebPageState extends State<WebPage> {
     // ponytail: Flutter's focus only. Android gives the view its own focus on
     // a tap, and keys reach the page once it has that.
     final shown = Visibility.of(context);
-    if (shown && _shown == false) {
+    // Its window turning key too: Flutter keeps one focus for every window.
+    final key = WindowKey.of(context);
+    final windowTurned = key && _windowKey == false;
+    _windowKey = key;
+    if (shown &&
+        (_shown == false ||
+            (windowTurned && (ModalRoute.of(context)?.isCurrent ?? true)))) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _viewFocus.descendants
