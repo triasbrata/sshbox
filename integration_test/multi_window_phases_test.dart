@@ -1376,6 +1376,14 @@ Future<void> _cyType(WidgetTester tester, String key) async {
   await tester.pump(const Duration(milliseconds: 700));
 }
 
+/// The key window's position, as accessibility lists the front window first.
+Future<String> _cyFront() async {
+  const script = 'tell application "System Events" to tell process "Jeansh" '
+      'to get position of window 1';
+  final r = await Process.run('osascript', ['-e', script]);
+  return '${r.stdout}'.trim().replaceAll(' ', '');
+}
+
 Future<String> _cyWindowMenu() async {
   const script = 'tell application "System Events" to tell process "Jeansh" '
       'to get name of every menu item of menu 1 of menu bar item "Window" '
@@ -1421,6 +1429,9 @@ Future<void> _cycle(WidgetTester tester) async {
   await _xdo(['key', 'cmd+grave']);
   await tester.pump(const Duration(milliseconds: 800));
   await _cyType(tester, 'x');
+  final front = await _cyFront();
+  _trace('cy1: front window after cmd+` at $front (A is at $_aX,$_aY)');
+  expect(front, '$_aX,$_aY', reason: 'cmd+` did not bring A to the front');
   _trace('cy1: after cmd+`: A x=${_cyCount(a, 'x')} z=${_cyCount(a, 'z')}, '
       'B x=${_cyCount(b, 'x')} z=${_cyCount(b, 'z')}; ${await macDump()}');
   expect(_cyCount(a, 'x'), 2, reason: 'cmd+` did not make A key');
