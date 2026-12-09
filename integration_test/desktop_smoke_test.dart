@@ -3532,7 +3532,13 @@ touch '${done.path}'
         kind: PointerDeviceKind.mouse,
         buttons: kSecondaryMouseButton,
       );
-      await _pick(tester, 'Group with…');
+      await _until(
+        tester,
+        () => find.text('Group with…').evaluate().isNotEmpty,
+        "the tab's menu to offer Group with…",
+      );
+      await tester.tap(find.text('Group with…').first);
+      await tester.pumpAndSettle();
       await _until(
         tester,
         () =>
