@@ -1047,3 +1047,9 @@ on-a-mac-and-cycle-through-jeansh-s-windows:
   by: integration_test/multi_window_phases_test.dart, test/cycle_windows_chord_test.dart, test/windows_app_test.dart
   platforms: macos
   why: "macOS phase cy1 with real CGEvent keys green (run 47968439138): one window swallows cmd+` and cmd+shift+`, a plain backtick types, the Window menu lists both entries, cmd+` makes the other window front and typing lands there, cmd+shift+` goes back, a click moves typing; red with the focus hook off (47968462963). Three or more windows and a file or web tab are not covered"
+
+with-a-claude-code-session-running-in-each-of:
+  guard: e2e-desktop
+  by: integration_test/multi_window_phases_test.dart, tools/e2e_focus_tui.py
+  platforms: macos
+  why: "macOS phase fc1 with real CGEvent clicks and keys green (run 48225280370): two windows each running a busy stand-in with Claude Code's terminal modes; one click in the other window, one click on its tab strip, cmd+` and cmd+shift+` each put the next letter in that window's program alone; red with the terminal ignoring a window turning key (48225947567). Three or more windows, a file or web tab, Linux and Windows are not covered"
