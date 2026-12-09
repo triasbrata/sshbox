@@ -1041,3 +1041,9 @@ settings-is-a-list-of-sections-with-a:
   by: .maestro/settings_nav.yaml, tools/e2e_android.sh, integration_test/desktop_smoke_test.dart, test/settings_nav_test.dart
   platforms: linux, windows, macos
   why: "Android settings_nav (list, a section, ← BACK, the system back, no match, a search that scrolls to the setting, the saved section) green (47785693013) and red under the system-back and scroll mutations (47788706984, 47788516098, 47788607749); the desktop 'settings nav:' test green on Linux with real keys (47787845416), Windows (47788446639) and macOS (47788456906), red under the scroll and anchor mutations on Linux (47788505617, 47788596543). An Android tablet is not covered"
+
+on-a-mac-and-cycle-through-jeansh-s-windows:
+  guard: e2e-desktop
+  by: integration_test/multi_window_phases_test.dart, test/cycle_windows_chord_test.dart, test/windows_app_test.dart
+  platforms: macos
+  why: "macOS phase cy1 with real CGEvent keys green (run 47968439138): one window swallows cmd+` and cmd+shift+`, a plain backtick types, the Window menu lists both entries, cmd+` makes the other window front and typing lands there, cmd+shift+` goes back, a click moves typing; red with the focus hook off (47968462963). Three or more windows and a file or web tab are not covered"

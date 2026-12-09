@@ -692,6 +692,20 @@ class WindowSet extends ChangeNotifier {
   /// or running over it. Only the deciding is in turn; what is left to do
   /// afterwards, the settle, the tabs, the saving and the runner, is not, so
   /// one that is slow holds up no other.
+  /// Brings the next window in front, in the order they were opened, the
+  /// one after the key window and round to the first; [reverse] the one
+  /// before. With one window there is nothing to bring and nothing happens.
+  Future<void> cycle({bool reverse = false}) async {
+    final all = windows;
+    if (all.length < 2) return;
+    final at = all.indexWhere((window) => window.id == _focused);
+    final from = at < 0 ? 0 : at;
+    final target = all[(from + (reverse ? -1 : 1)) % all.length];
+    _focused = target.id;
+    notifyListeners();
+    await backend.activate(target.id);
+  }
+
   Future<void> closeWindow(AppWindow window) {
     _log('closeWindow asked id=${window.id} view=${window.viewId}');
     final decided = _turn.then((_) => _decide(window));

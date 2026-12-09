@@ -116,3 +116,25 @@ bool closeChord(
       ? meta && !control
       : control && shift && !meta;
 }
+
+/// Whether a key is the one ⌘` names: the key left of 1 on a Mac, by where it
+/// sits as well as what it types, so a layout that puts the backtick
+/// elsewhere still has the system's chord on it.
+bool isCycleKey(LogicalKeyboardKey logical, PhysicalKeyboardKey physical) =>
+    physical == PhysicalKeyboardKey.backquote ||
+    logical == LogicalKeyboardKey.backquote ||
+    logical == LogicalKeyboardKey.tilde;
+
+/// The window-cycling chord, on a Mac alone: ⌘` is the next window (false),
+/// ⌘⇧` the previous (true), null for anything else. Ctrl and Option with ⌘
+/// are not it, and a terminal hears a plain backtick.
+bool? cycleWindowsChord({
+  required bool control,
+  required bool shift,
+  required bool alt,
+  required bool meta,
+  required TargetPlatform platform,
+}) {
+  if (platform != TargetPlatform.macOS || !meta || control || alt) return null;
+  return shift;
+}

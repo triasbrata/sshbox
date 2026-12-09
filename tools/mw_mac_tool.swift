@@ -149,7 +149,7 @@ case "key":
   ]
   let keys: [String: CGKeyCode] = [
     "a": 0, "c": 8, "n": 45, "v": 9, "w": 13, "x": 7, "y": 16, "z": 6, "equal": 24, "minus": 27,
-    "return": 36, "tab": 48, "escape": 53,
+    "return": 36, "tab": 48, "escape": 53, "grave": 50,
     "left": 123, "right": 124, "down": 125, "up": 126,
   ]
   let source = CGEventSource(stateID: .hidSystemState)
