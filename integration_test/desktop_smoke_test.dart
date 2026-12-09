@@ -3524,7 +3524,8 @@ touch '${done.path}'
       (w) =>
           w is Tooltip &&
           (w.message ?? '').startsWith('Close ') &&
-          w.message != 'Close split',
+          w.message != 'Close split' &&
+          w.message != 'Close pane',
     );
     Future<void> groupLoneWithAnother() async {
       // The pane's own menu, as the right-click test above does it.
@@ -3631,7 +3632,8 @@ touch '${done.path}'
           (w) =>
               w is Tooltip &&
               (w.message ?? '').startsWith('Close ') &&
-              w.message != 'Close split',
+              w.message != 'Close split' &&
+              w.message != 'Close pane',
         ),
         findsNothing,
         reason: 'a member of the split has a chip and a × of its own',
