@@ -1047,3 +1047,9 @@ on-a-mac-and-cycle-through-jeansh-s-windows:
   by: integration_test/multi_window_phases_test.dart, test/cycle_windows_chord_test.dart, test/windows_app_test.dart
   platforms: macos
   why: "macOS phase cy1 with real CGEvent keys green (run 47968439138): one window swallows cmd+` and cmd+shift+`, a plain backtick types, the Window menu lists both entries, cmd+` makes the other window front and typing lands there, cmd+shift+` goes back, a click moves typing; red with the focus hook off (47968462963). Three or more windows and a file or web tab are not covered"
+
+split-view-as-one-tab-chip-and-a-panes:
+  guard: e2e-desktop
+  by: integration_test/desktop_smoke_test.dart, integration_test/pane_close_move_test.dart, tools/e2e_android.sh, .maestro/pane_chrome.yaml, test/split_view_test.dart
+  platforms: linux, macos
+  why: "real pointer on the real build: 'a split of three is one chip, and a pane keeps one faint icon until the pointer comes' and \"a split chip's × closes the whole split\" green on Linux (run 48226266163) and macOS (48226270892), red on Linux under 'collapsed default back to always shown' (48224806003); Android pane_chrome covers the tap on the faint icon. Not covered: Windows, the Ask-before-closing confirm, the side list"
