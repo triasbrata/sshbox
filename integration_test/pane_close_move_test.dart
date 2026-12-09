@@ -762,7 +762,8 @@ Future<void> _p5(WidgetTester tester) async {
     'a group of two shells, each pane with a handle',
   );
   await tester.pump(const Duration(seconds: 2));
-  expect(_tabCloses, findsNWidgets(2));
+  // #451: a group is one chip with one × for the whole split, which this finder counts once.
+  expect(_tabCloses, findsOneWidget);
   _trace('p5: two tabs shown as a group of two panes');
 
   // Negative: the first pane cannot move left.

@@ -3521,7 +3521,10 @@ touch '${done.path}'
   // pointer is moved and clicked by xdotool, CoreGraphics or the Win32 mouse.
   Future<void> splitOfThree(WidgetTester tester) async {
     final lone = find.byWidgetPredicate(
-      (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
+      (w) =>
+          w is Tooltip &&
+          (w.message ?? '').startsWith('Close ') &&
+          w.message != 'Close split',
     );
     Future<void> groupLoneWithAnother() async {
       // The pane's own menu, as the right-click test above does it.
@@ -3625,7 +3628,10 @@ touch '${done.path}'
       expect(find.byKey(const ValueKey('split close')), findsOneWidget);
       expect(
         find.byWidgetPredicate(
-          (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
+          (w) =>
+              w is Tooltip &&
+              (w.message ?? '').startsWith('Close ') &&
+              w.message != 'Close split',
         ),
         findsNothing,
         reason: 'a member of the split has a chip and a × of its own',
