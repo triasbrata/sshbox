@@ -507,7 +507,7 @@ void main() {
       final follow = Timer.periodic(const Duration(milliseconds: 200), (_) {
         final wins = appLog.current
             .split('\n')
-            .where((l) => l.contains('win:') && !l.contains('multi-window:'))
+            .where((l) => (l.contains('win:') || l.contains('focus:')) && !l.contains('multi-window:'))
             .toList();
         for (final line in wins.skip(seen)) {
           _trace('live app log: $line');
@@ -578,7 +578,7 @@ void main() {
         // What the app's own log says of every close, from the click on.
         final wins = appLog.current
             .split('\n')
-            .where((l) => l.contains('win:'))
+            .where((l) => l.contains('win:') || l.contains('focus:'))
             .toList();
         for (final line in wins.skip(wins.length > 80 ? wins.length - 80 : 0)) {
           _trace('app log: $line');
