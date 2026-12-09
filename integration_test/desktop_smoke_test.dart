@@ -3725,6 +3725,7 @@ touch '${done.path}'
         'the split to dissolve around the one pane left',
       );
       expect(find.byType(TerminalView), findsOneWidget);
+      binding.shouldPropagateDevicePointerEvents = false;
       await _closeTabs(tester);
     },
   );
@@ -3753,6 +3754,7 @@ touch '${done.path}'
             find.byTooltip('Tab group').evaluate().isEmpty,
         'every pane of the split to close',
       );
+      binding.shouldPropagateDevicePointerEvents = false;
     },
   );
 
