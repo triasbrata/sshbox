@@ -3572,7 +3572,12 @@ touch '${done.path}'
       () => find.byTooltip('Tab group').evaluate().isNotEmpty,
       'a first group',
     );
-    expect(lone.evaluate().length, 1, reason: 'one tab left on its own');
+    expect(
+      lone.evaluate().length,
+      1,
+      reason:
+          'one tab left on its own: ${find.byType(Tooltip).evaluate().map((e) => (e.widget as Tooltip).message).toList()} groups ${find.byTooltip('Tab group').evaluate().length} terminals ${find.byType(TerminalView).evaluate().length}',
+    );
     // The lone tab shown, its own pane's menu moves it into the group.
     await tester.tap(
       find.ancestor(of: lone.first, matching: find.byType(InkWell)).first,
