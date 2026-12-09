@@ -1444,6 +1444,7 @@ class _PaneViewState extends State<_PaneView> with WidgetsBindingObserver {
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     FocusManager.instance.removeListener(_onFocusMoved);
     WidgetsBinding.instance.removeObserver(this);
+    _turns?.removeListener(_onTurn);
     _clickTimer?.cancel();
     _focusNode.dispose();
     _scrollController.dispose();
@@ -2157,11 +2158,44 @@ class _PaneViewState extends State<_PaneView> with WidgetsBindingObserver {
       });
     }
     _windowKey = key;
+    final holder = WindowKey.maybeOf(context);
+    if (holder?.turns != _turns) {
+      _turns?.removeListener(_onTurn);
+      _turns = holder?.turns;
+      _turns?.addListener(_onTurn);
+      _liveKey = holder?.isKeyNow?.call() ?? key;
+    }
   }
 
   /// Whether this page's window was the key one when it last looked; null
   /// until its first look.
   bool? _windowKey;
+
+  Listenable? _turns;
+  bool _liveKey = true;
+
+  /// The window set heard a window turn key. The rebuild that tells this page
+  /// through [WindowKey.of] waits for a frame, which the e2e saw come three
+  /// seconds late with a busy program in the other window, and the letter
+  /// typed in between went to that window. So the typing comes here at once.
+  void _onTurn() {
+    final now = WindowKey.maybeOf(context)?.isKeyNow?.call() ?? true;
+    if (now == _liveKey) return;
+    _liveKey = now;
+    if (!now || !mounted || _shown != true || !widget.focused) return;
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    final held = _focusNode.hasFocus;
+    if (!held) {
+      _focusNode.requestFocus();
+      _focusNode.consumeKeyboardToken();
+      FocusManager.instance.applyFocusChangesIfNeeded();
+    }
+    appLog.add(
+      'focus: window turned key (heard), the terminal '
+      '${held ? 'already had' : 'took'} the typing, now '
+      '${_focusNode.hasFocus}',
+    );
+  }
 
   /// The engine handing this page's view the focus — what a click in its
   /// window does, besides making it key — moves the framework's focus to
