@@ -2179,22 +2179,34 @@ class _PaneViewState extends State<_PaneView> with WidgetsBindingObserver {
   /// seconds late with a busy program in the other window, and the letter
   /// typed in between went to that window. So the typing comes here at once.
   void _onTurn() {
-    final now = WindowKey.maybeOf(context)?.isKeyNow?.call() ?? true;
-    if (now == _liveKey) return;
-    _liveKey = now;
-    if (!now || !mounted || _shown != true || !widget.focused) return;
-    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
-    final held = _focusNode.hasFocus;
-    if (!held) {
-      _focusNode.requestFocus();
-      _focusNode.consumeKeyboardToken();
-      FocusManager.instance.applyFocusChangesIfNeeded();
+    try {
+      final now = WindowKey.maybeOf(context)?.isKeyNow?.call() ?? true;
+      final route = mounted
+          ? (ModalRoute.of(context)?.isCurrent ?? true)
+          : null;
+      appLog.add(
+        'focus: pane heard a turn: key $now (was $_liveKey), mounted $mounted, '
+        'shown $_shown, focused ${widget.focused}, route current $route, '
+        'has focus ${_focusNode.hasFocus}',
+      );
+      if (now == _liveKey) return;
+      _liveKey = now;
+      if (!now || !mounted || _shown != true || !widget.focused) return;
+      if (route != true) return;
+      if (!_focusNode.hasFocus) {
+        _focusNode.requestFocus();
+        _focusNode.consumeKeyboardToken();
+        FocusManager.instance.applyFocusChangesIfNeeded();
+      }
+      appLog.add(
+        'focus: the terminal now has the typing: ${_focusNode.hasFocus}',
+      );
+      // Whatever still waits for a frame gets one now, not after the next
+      // paint of a busy program.
+      WidgetsBinding.instance.scheduleFrame();
+    } catch (error) {
+      appLog.add('focus: turn handler failed: ${error.runtimeType}');
     }
-    appLog.add(
-      'focus: window turned key (heard), the terminal '
-      '${held ? 'already had' : 'took'} the typing, now '
-      '${_focusNode.hasFocus}',
-    );
   }
 
   /// The engine handing this page's view the focus — what a click in its

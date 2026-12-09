@@ -511,6 +511,63 @@ void main() {
   );
 
   testWidgets(
+    'two windows: the one heard turning key has the typing at once, with '
+    'no frame between, and the other has lost it',
+    (tester) async {
+      final managerB = SessionManager()
+        ..open(_host('host-2'), transport: (_, _) => _Shell());
+      addTearDown(managerB.closeAll);
+      for (final session in [...manager.sessions, ...managerB.sessions]) {
+        await session.connect(secrets: _NoSecrets());
+      }
+      final turns = ChangeNotifier();
+      addTearDown(turns.dispose);
+      var keyIs = 'B';
+      await tester.pumpWidget(
+        Row(
+          textDirection: TextDirection.ltr,
+          children: [
+            for (final (name, m) in [('A', manager), ('B', managerB)])
+              Expanded(
+                child: WindowKey(
+                  isKey: keyIs == name,
+                  turns: turns,
+                  isKeyNow: () => keyIs == name,
+                  child: MaterialApp(
+                    home: TabsShell(
+                      repository: HostRepository(_NoSecrets()),
+                      secrets: _NoSecrets(),
+                      sessions: m,
+                      onOpenHost: (_) async {},
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      FocusNode of(SessionManager m) => tester
+          .widget<TerminalView>(
+            find.descendant(
+              of: find.byWidgetPredicate(
+                (w) => w is TabsShell && w.sessions == m,
+              ),
+              matching: find.byType(TerminalView, skipOffstage: false),
+            ),
+          )
+          .focusNode!;
+      expect(of(managerB).hasFocus, isTrue);
+      keyIs = 'A';
+      // ignore: invalid_use_of_protected_member
+      turns.notifyListeners();
+      expect(of(manager).hasFocus, isTrue);
+      expect(of(managerB).hasFocus, isFalse);
+    },
+  );
+
+  testWidgets(
     'the engine saying another view lost its focus, after this window turned '
     'key, leaves the typing in the terminal',
     (tester) async {
