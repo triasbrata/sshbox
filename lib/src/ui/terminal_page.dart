@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show FileSystemEntity, FileSystemEntityType, Platform;
+import 'dart:ui' show ViewFocusEvent, ViewFocusState;
 
 import 'package:desktop_drop/desktop_drop.dart';
 
@@ -1355,7 +1356,7 @@ class _PaneView extends StatefulWidget {
   State<_PaneView> createState() => _PaneViewState();
 }
 
-class _PaneViewState extends State<_PaneView> {
+class _PaneViewState extends State<_PaneView> with WidgetsBindingObserver {
   /// Shared with the terminal view below it, which is what holds focus.
   final _focusNode = FocusNode();
   final _scrollController = ScrollController();
@@ -1382,6 +1383,7 @@ class _PaneViewState extends State<_PaneView> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _followFocus());
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
     FocusManager.instance.addListener(_onFocusMoved);
+    WidgetsBinding.instance.addObserver(this);
     // Before the view's own, which it would otherwise put there itself: see
     // [_programCopied].
     widget.terminal.onClipboardStore = _programCopied;
@@ -1441,6 +1443,7 @@ class _PaneViewState extends State<_PaneView> {
     _unwatchWheel(widget.terminal);
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     FocusManager.instance.removeListener(_onFocusMoved);
+    WidgetsBinding.instance.removeObserver(this);
     _clickTimer?.cancel();
     _focusNode.dispose();
     _scrollController.dispose();
@@ -2144,7 +2147,12 @@ class _PaneViewState extends State<_PaneView> {
     if (key && _windowKey == false && shown) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) {
+          final held = _focusNode.hasFocus;
           _followFocus(keyboard: false);
+          appLog.add(
+            'focus: window turned key, the terminal '
+            '${held ? 'already had' : 'asked for'} the typing',
+          );
         }
       });
     }
@@ -2154,6 +2162,33 @@ class _PaneViewState extends State<_PaneView> {
   /// Whether this page's window was the key one when it last looked; null
   /// until its first look.
   bool? _windowKey;
+
+  /// The engine handing this page's view the focus — what a click in its
+  /// window does, besides making it key — moves the framework's focus to
+  /// whatever the view finds first, or parks it on the view's scope. Typing
+  /// has to come back to this terminal after that, or it lands wherever the
+  /// focus went, or in the window the user just left.
+  @override
+  void didChangeViewFocus(ViewFocusEvent event) {
+    if (event.state != ViewFocusState.focused || !mounted) return;
+    if (event.viewId != View.maybeOf(context)?.viewId) return;
+    final before = FocusManager.instance.primaryFocus;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _shown != true) return;
+      final took =
+          !_focusNode.hasFocus &&
+          widget.focused &&
+          WindowKey.of(context) &&
+          (ModalRoute.of(context)?.isCurrent ?? true);
+      appLog.add(
+        'focus: view ${event.viewId} focused (${event.direction.name}), '
+        'was on ${before?.debugLabel ?? before.runtimeType}, '
+        '${took ? 'the terminal takes it back' : 'the terminal has it or '
+                  'leaves it'}',
+      );
+      if (took) _followFocus(keyboard: false);
+    });
+  }
 
   /// Typing goes wherever Flutter's focus is, and the key bar wherever
   /// tmux's is: the two are kept on the same pane. Without [keyboard] the
