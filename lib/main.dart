@@ -9,6 +9,7 @@ import 'src/telemetry/telemetry.dart';
 import 'src/ui/image_cache_limit.dart';
 import 'src/ui/onboarding_page.dart';
 import 'src/ui/right_click.dart';
+import 'src/ui/settings_index.dart';
 import 'src/ui/settings_page.dart';
 import 'src/ui/tab_order.dart';
 import 'src/ui/text_size.dart';
@@ -43,8 +44,11 @@ Future<void> main() async {
   await copyOnSelect.load();
   await clipboardWrite.load();
   await askBeforeClosing.load();
+  await closeKeepsTmux.load();
+  await tmuxSessionLimit.load();
   await localOpenCommand.load();
   await linkModifier.load();
+  await settingsSection.load();
   // Before the first frame, so a lock that is on starts locked.
   await appLock.load();
   // Likewise, so the first tab is never drawn under the Mac's window buttons.

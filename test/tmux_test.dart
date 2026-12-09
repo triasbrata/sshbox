@@ -102,9 +102,11 @@ void main() {
         command,
         contains(
           'update-environment " LC_SSHBOX_NOTIFY_URL '
-          'LC_SSHBOX_NOTIFY_SECRET FORCE_HYPERLINK"',
+          'FORCE_HYPERLINK"',
         ),
       );
+      // The direct secret is a file on the host, never a variable tmux keeps.
+      expect(command, isNot(contains('NOTIFY_SECRET')));
       // The secret for jeansh is never an environment variable.
       expect(command, isNot(contains('OPEN_SECRET')));
       // Nor the push key, which is a file on the host.

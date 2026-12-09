@@ -257,10 +257,12 @@ class _TrustAll extends KnownHostStore {
     HostProfile host,
     String address,
     String fingerprint,
-    Future<bool> Function(HostKeyCheck check)? confirm,
-  ) async =>
+    Future<bool> Function(HostKeyCheck check)? confirm, {
+    String keyType = KnownHostStore.legacyType,
+  }) async =>
       true;
 
   @override
-  Future<String?> pinnedKey(String host, int port) async => null;
+  Future<String?> pinnedKey(String host, int port, {String? keyType}) async =>
+      null;
 }

@@ -548,7 +548,7 @@ class TmuxSession {
       r'"$t" show -gv update-environment 2>/dev/null | tr "\n" " " | '
       'grep -q "FORCE_HYPERLINK" || '
       r'set -- set -ga update-environment " LC_SSHBOX_NOTIFY_URL '
-      r'LC_SSHBOX_NOTIFY_SECRET FORCE_HYPERLINK" '
+      r'FORCE_HYPERLINK" '
       '\\;; ${PaneRecord.prune}'
       'export FORCE_HYPERLINK=1; '
       r'exec "$t" -u -C "$@" '
@@ -560,6 +560,13 @@ class TmuxSession {
   static String exists(String name) =>
       "sh -c '$_findTmux"
       r'"$t" has-session -t "=$1" 2>/dev/null && echo yes || echo no'
+      "' sh ${quoteArgument(name)}";
+
+  /// What the host runs to end the session called [name] and say nothing:
+  /// the Resume list's way to clear one away. `=` makes the name exact.
+  static String end(String name) =>
+      "sh -c '$_findTmux"
+      r'"$t" kill-session -t "=$1" 2>&1'
       "' sh ${quoteArgument(name)}";
 
   /// What the host runs to list every tmux session it has, a line each, for

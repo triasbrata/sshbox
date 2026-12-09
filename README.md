@@ -821,10 +821,22 @@ FCM, no relay, no internet: it works while the session is open, in the
 background too. Nothing listens on the phone.
 
 ```sh
-curl --connect-timeout 2 -m 5 "$LC_SSHBOX_NOTIFY_URL" \
-  -H "Authorization: Bearer $LC_SSHBOX_NOTIFY_SECRET" \
-  --data-urlencode "title=Build" \
-  --data-urlencode "body=build done"
+jeansh notify Build "build done"
+```
+
+`jeansh notify` is the easy way. To call it by hand, the secret is a line in
+`~/.config/jeansh/notify-secret` (private, `0600`), one line per connection,
+`<port> <secret>`, the port being the one in `$LC_SSHBOX_NOTIFY_URL`. It is
+a file rather than a variable because a variable travels on: `ssh` with
+`SendEnv LC_*` hands it to the next server, and tmux keeps it.
+
+```sh
+port=${LC_SSHBOX_NOTIFY_URL#http://127.0.0.1:}; port=${port%%/*}
+secret=$(while read -r p s; do [ "$p" = "$port" ] && echo "$s"; done \
+  <~/.config/jeansh/notify-secret)
+printf 'header = "Authorization: Bearer %s"\n' "$secret" |
+  curl -K - --connect-timeout 2 -m 5 "$LC_SSHBOX_NOTIFY_URL" \
+    --data-urlencode "title=Build" --data-urlencode "body=build done"
 ```
 
 Only `POST /v1/send` is answered, with the connection's secret as its bearer
@@ -915,10 +927,7 @@ The two together, the direct way first:
 
 ```sh
 notify() {
-  curl -fsS --connect-timeout 2 -m 5 "$LC_SSHBOX_NOTIFY_URL" \
-    -H "Authorization: Bearer $LC_SSHBOX_NOTIFY_SECRET" \
-    --data-urlencode "title=$1" --data-urlencode "body=$2" >/dev/null ||
-  relay_notify "$1" "$2" >/dev/null
+  jeansh notify "$1" "$2"
 }
 
 # then, at the end of something slow:
@@ -930,11 +939,14 @@ Jeansh passes these with every shell it opens, plain or tmux:
 | Variable | Holds |
 | --- | --- |
 | `LC_SSHBOX_NOTIFY_URL` | `http://127.0.0.1:<port>/v1/send`, the port the host listens on for this connection |
-| `LC_SSHBOX_NOTIFY_SECRET` | this connection's own secret, 32 random bytes in base64url |
 | `LC_SSHBOX_HYPERLINKS` | `1`: this terminal opens OSC 8 hyperlinks — see [Links in the terminal](#links-in-the-terminal) |
 
-The first two only when the host listens for us, and the last always. The
-host's relay key is a file, not a variable: see **One key per host** above.
+The first only when the host listens for us, and the last always. The host's
+relay key and each connection's secret are files, not variables: see **One
+key per host** above, and `~/.config/jeansh/notify-secret` for the direct way.
+An older Jeansh sent the secret as `LC_SSHBOX_NOTIFY_SECRET`; a `jeansh`
+command installed then still reads it if it is set, and a script of your own
+that used it should read the file instead.
 
 **The server has to accept them.** OpenSSH takes only the variables its
 `AcceptEnv` lists. Debian, Ubuntu and macOS ship `AcceptEnv LANG LC_*`, which

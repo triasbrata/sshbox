@@ -12,6 +12,7 @@ env:
     visible: '(?s).*${HOST_LABEL}.*\n.*'
     timeout: 15000
 - tapOn: "Settings"
+- tapOn: "Keyboard, .*"
 - scrollUntilVisible:
     element:
       text: "Ask before closing"
@@ -20,4 +21,5 @@ env:
 - takeScreenshot: close-ask-before
 - tapOn: "Ask before closing"
 - takeScreenshot: close-ask-after
+- back
 - back

@@ -1,0 +1,104 @@
+# #451: a pane's drag handle and × rest as one faint icon (⠿), and a finger
+# opens them with a tap on that icon: Close pane and the handle's hint appear;
+# a tap elsewhere, in the pane's own content, folds them again. At rest
+# neither is on the screen. Two tmux panes, as .maestro/pane_menu_a makes them;
+# the tab is closed and the host's tmux turned off at the end, as pane_menu_d
+# does.
+appId: cloud.brata.terminal
+env:
+  HOST_LABEL: "WSL via"
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 15000
+
+- tapOn: "Show menu"
+- tapOn: "Edit"
+- extendedWaitUntil:
+    visible: "Edit host"
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      text: "Use tmux"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Use tmux"
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 15000
+
+- tapOn: '(?s).*${HOST_LABEL}.*\n.*'
+- tapOn:
+    text: "Trust"
+    optional: true
+- extendedWaitUntil:
+    visible: "Upload a file to /tmp"
+    timeout: 30000
+
+# One pane has no chrome at all.
+- assertNotVisible: "⠿"
+
+- longPressOn: "(?s)${HOST_LABEL}.*"
+- tapOn: "Split right"
+# Two panes: each carries its faint icon.
+- extendedWaitUntil:
+    visible: "⠿"
+    timeout: 30000
+- assertVisible:
+    text: "⠿"
+    index: 1
+
+# At rest: the faint icon only. Negative: no × and no handle's hint.
+- assertNotVisible: "Close pane"
+- assertNotVisible: "Drag to move this pane"
+- takeScreenshot: pane-chrome-rest
+
+# A tap on the icon opens the buttons.
+- tapOn:
+    text: "⠿"
+    index: 0
+- extendedWaitUntil:
+    visible: "Close pane"
+    timeout: 5000
+- takeScreenshot: pane-chrome-open
+
+# A tap elsewhere, on the other pane's text area, folds them.
+- tapOn:
+    point: "30%,50%"
+- extendedWaitUntil:
+    notVisible: "Close pane"
+    timeout: 5000
+- assertVisible: "⠿"
+
+# Opened again and left alone, they fold by themselves after about four seconds.
+- tapOn:
+    text: "⠿"
+    index: 0
+- extendedWaitUntil:
+    visible: "Close pane"
+    timeout: 5000
+- extendedWaitUntil:
+    notVisible: "Close pane"
+    timeout: 12000
+
+# The tab closed, which ends its tmux session, and the host as it was.
+- tapOn: "Close ${HOST_LABEL}.*"
+- tapOn: "Show menu"
+- tapOn: "Edit"
+- extendedWaitUntil:
+    visible: "Edit host"
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      text: "Use tmux"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Use tmux"
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 15000

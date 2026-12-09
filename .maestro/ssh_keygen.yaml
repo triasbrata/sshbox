@@ -1,0 +1,92 @@
+# Edit session: a key made in the app, put on the host and tried (#434).
+#
+# From a connected shell tab's long-press menu, Edit session… opens the host's
+# editor with a way to set up a key: Generate makes an Ed25519 key, Install on
+# this host adds it to ~/.ssh/authorized_keys over the password's own
+# connection, and Test signs in with the key alone. Installing the same key a
+# second time changes nothing. What is on the host (modes, how many lines the
+# key made) is the runner's to read (tools/e2e_android.sh ssh_keygen); the
+# flow asserts what is on screen.
+appId: cloud.brata.terminal
+env:
+  HOST_LABEL: "WSL via"
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 15000
+- tapOn: '(?s).*${HOST_LABEL}.*\n.*'
+- tapOn:
+    text: "Trust"
+    optional: true
+- extendedWaitUntil:
+    visible: "Upload a file to /tmp"
+    timeout: 30000
+
+# The shell's tab carries the host's name; its menu has Edit session….
+- longPressOn: "(?s)${HOST_LABEL}.*"
+- tapOn: "Edit session…"
+- extendedWaitUntil:
+    visible: "Edit host"
+    timeout: 10000
+
+# A connected tab offers the key; nothing is made yet.
+- assertNotVisible: "Install on this host"
+- scrollUntilVisible:
+    element:
+      text: "Set up a key instead"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Set up a key instead"
+- extendedWaitUntil:
+    visible: "Generate"
+    timeout: 10000
+- tapOn: "Generate"
+# The panel is below the fold, and the key takes a moment to make.
+- scrollUntilVisible:
+    element:
+      text: "Install on this host"
+    direction: DOWN
+    centerElement: true
+    timeout: 90000
+- assertVisible: "(?s)ssh-ed25519 .*"
+- assertVisible: "(?s)SHA256:.*"
+- tapOn: "Install on this host"
+# Its toast is up for four seconds, which Maestro's polling can miss; the
+# offer to test that follows it is what shows the install went through, and
+# the runner reads the host.
+
+# The offer to prove it: Test signs in with the key alone.
+- extendedWaitUntil:
+    visible: "Test"
+    timeout: 30000
+- tapOn: "Test"
+# Its toast is as brief; sshd's own log of a public key login is the runner's
+# proof that the key signed in. The Install button reads Working… while the
+# test runs, so the next step waits for it to come back.
+
+# Installing the same key again adds nothing, and says so.
+- scrollUntilVisible:
+    element:
+      text: "Install on this host"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Install on this host"
+- extendedWaitUntil:
+    visible: "Sign in with this key now\\?"
+    timeout: 30000
+- tapOn: "Cancel"
+
+# Leave the editor WITHOUT saving: a saved host would sign in with the key
+# from now on, and the runner takes the key off the host afterwards, so every
+# flow after this one would find a host that no longer lets it in.
+- pressKey: Back
+- extendedWaitUntil:
+    visible: "Upload a file to /tmp"
+    timeout: 10000
+- tapOn: "(?s)Close .*"
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 10000

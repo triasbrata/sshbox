@@ -466,7 +466,7 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(1000, 3000));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     tabPosition.value = TabPosition.top;
-    await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+    await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'tabs')));
     await tester.pumpAndSettle();
     for (
       var i = 0;

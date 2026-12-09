@@ -57,8 +57,9 @@ Each shell also gets four environment variables:
 
 - `LC_SSHBOX_KEY`: that host's notification key;
 - `LC_SSHBOX_HOST_ID`: the id of the saved host;
-- `LC_SSHBOX_NOTIFY_URL` and `LC_SSHBOX_NOTIFY_SECRET`: for notifications
-  straight down that connection.
+- `LC_SSHBOX_NOTIFY_URL`: for notifications straight down that connection. Its
+  secret is written to a private file on the host
+  (`~/.config/jeansh/notify-secret`), not sent as a variable.
 
 Those servers are yours, or ones you choose. We never receive what goes to
 them.

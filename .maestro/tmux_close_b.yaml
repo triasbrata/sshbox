@@ -1,0 +1,90 @@
+# #447, second half, the negatives: End the session is picked and the limit is
+# 0; the same tmux host, with a session already running on it, says nothing
+# about how many it has; and ✕ ends the tab's own session, with no "Left … running"
+# toast. Then the settings and the host's tmux go back as they were (limit 5,
+# tmux off). tools/e2e_android.sh's tmux_close asks the host after this flow.
+appId: cloud.brata.terminal
+env:
+  HOST_LABEL: "WSL via"
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 15000
+
+- tapOn: "Settings"
+- tapOn: "tmux sessions, .*"
+- scrollUntilVisible:
+    element: "(?i)closing a tmux tab"
+    direction: DOWN
+    timeout: 30000
+- tapOn: "(?i)end the session"
+- scrollUntilVisible:
+    element: "(?i)remind me when a computer has more than"
+    direction: DOWN
+    timeout: 30000
+- tapOn:
+    text: "[0-9]+"
+    below: "(?i)remind me when a computer has more than"
+- eraseText
+- inputText: "0"
+- pressKey: Enter
+- back
+- back
+
+- tapOn: '(?s).*${HOST_LABEL}.*\n.*'
+- tapOn:
+    text: "Trust"
+    optional: true
+# A tab restored from the first half can find its session ended by the
+# block's cleanup; the sheet then offers a new one, which is what this flow
+# wants to close.
+- tapOn:
+    text: "(?i)start a new session"
+    optional: true
+- extendedWaitUntil:
+    visible: "Upload a file to /tmp"
+    timeout: 30000
+# Time for a reminder to show, if one would.
+- tapOn:
+    text: "never-shown-pause"
+    optional: true
+- tapOn:
+    text: "never-shown-pause"
+    optional: true
+- assertNotVisible: "(?s).*tmux sessions running.*"
+- takeScreenshot: tmux-close-no-reminder
+
+- tapOn: "Close ${HOST_LABEL}.*"
+- assertNotVisible: "(?s).*Left sshbox-.*"
+- takeScreenshot: tmux-close-ended
+
+# The limit back to 5, and the host as it was: tmux off.
+- tapOn: "Settings"
+- tapOn: "tmux sessions, .*"
+- scrollUntilVisible:
+    element: "(?i)remind me when a computer has more than"
+    direction: DOWN
+    timeout: 30000
+- tapOn:
+    text: "[0-9]+"
+    below: "(?i)remind me when a computer has more than"
+- eraseText
+- inputText: "5"
+- pressKey: Enter
+- back
+- back
+- tapOn: "Show menu"
+- tapOn: "Edit"
+- extendedWaitUntil:
+    visible: "Edit host"
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      text: "Use tmux"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Use tmux"
+- tapOn: "Save"

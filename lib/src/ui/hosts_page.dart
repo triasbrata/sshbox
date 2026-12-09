@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../data/host_repository.dart';
+import '../data/known_host_store.dart';
 import '../data/secret_store.dart';
 import '../db/db_session.dart';
 import '../models/host_profile.dart';
@@ -195,8 +196,44 @@ class _HostsPageState extends State<HostsPage> {
     // no host from now on either way, and waits to be revoked until the
     // relay confirms.
     unawaited(widget.sessions.notifyKeys?.revoke(host.id));
-    await widget.repository.delete(host.id);
+    final remaining = await widget.repository.delete(host.id);
+    await _offerToForgetKeys(host, remaining);
     await _reload();
+  }
+
+  /// A deleted host leaves its trusted host keys behind, which would warn
+  /// the day a new host takes the address; says so and offers to forget
+  /// them. Keys a saved host still uses are not offered.
+  Future<void> _offerToForgetKeys(
+    HostProfile host,
+    List<HostProfile> remaining,
+  ) async {
+    final store = KnownHostStore();
+    final pins = [
+      for (final pin in await store.pinsFor(host))
+        if (!remaining.any(
+          (other) =>
+              other.port == pin.port && other.addresses.contains(pin.host),
+        ))
+          pin,
+    ];
+    if (pins.isEmpty || !mounted) return;
+    final addresses = {for (final pin in pins) pin.host}.join(', ');
+    final forget = await showTuiConfirmDialog(
+      context,
+      title: 'known host',
+      message: 'Forget its host key too?',
+      detail:
+          'The key of $addresses is still trusted. Forgetting it makes a '
+          'new host at that address ask again; keeping it warns you if '
+          'whatever answers there ever shows a different key.',
+      confirmLabel: 'Forget',
+      cancelLabel: 'Keep',
+    );
+    if (forget != true) return;
+    for (final pin in {for (final pin in pins) (pin.host, pin.port)}) {
+      await store.forget(pin.$1, pin.$2);
+    }
   }
 
   /// The database editor, for a new one or [existing].

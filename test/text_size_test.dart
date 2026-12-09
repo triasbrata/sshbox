@@ -13,6 +13,7 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/key_bar.dart';
+import 'package:sshbox/src/ui/settings_index.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/text_size.dart';
@@ -192,7 +193,7 @@ void main() {
       'size, as the e2e flow makes, sets the largest UI size', (tester) async {
     await tester.binding.setSurfaceSize(const Size(360, 1400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+    await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'terminal')));
     final slider = find.bySemanticsLabel('Set the UI text size');
     await tester.ensureVisible(slider);
     await tester.pumpAndSettle();
@@ -209,7 +210,7 @@ void main() {
     final semantics = tester.ensureSemantics();
     await tester.binding.setSurfaceSize(const Size(360, 1400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+    await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'terminal')));
     expect(find.bySemanticsLabel('Set the UI text size'), findsOneWidget);
     final slider = find.byWidgetPredicate(
       (w) => w is Semantics && w.properties.slider == true,
@@ -438,11 +439,17 @@ void main() {
 
     testWidgets('Ctrl with the wheel over a scrollable list zooms and does '
         'not scroll it', (tester) async {
+      // The terminal's section is the one long enough to scroll.
+      settingsSection.value = 'terminal';
+      addTearDown(() => settingsSection.value = null);
       await _start(tester, _Box(), const Size(800, 400));
       await tester.tap(find.byTooltip('Settings'));
       await _settle(tester);
       final list = find
-          .byType(Scrollable)
+          .descendant(
+            of: find.byKey(const ValueKey('settings-scroll:terminal')),
+            matching: find.byType(Scrollable),
+          )
           .evaluate()
           .map((e) => (e as StatefulElement).state as ScrollableState)
           .firstWhere((s) => s.position.maxScrollExtent > 0);

@@ -56,6 +56,7 @@ tmux_mouse_reattach	270
 pane_menu	200
 tab_strip	150
 close_ask	90
+settings_nav	60
 text_size_home	46
 soft_backspace	33
 editor_save	90
@@ -65,3 +66,4 @@ md_rich_caret	240
 md_rich_speed	300
 host_resume	150
 pane_chrome	120
+ssh_keygen	120

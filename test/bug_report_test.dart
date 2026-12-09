@@ -149,7 +149,7 @@ void main() {
   group('the switch in Settings', () {
     Future<void> settings(WidgetTester tester) async {
       await tester.pumpWidget(
-        const MaterialApp(home: ToastLayer(child: SettingsPage())),
+        const MaterialApp(home: ToastLayer(child: SettingsPage(initialSection: 'privacy'))),
       );
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(

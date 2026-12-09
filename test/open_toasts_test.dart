@@ -254,7 +254,7 @@ void main() {
       addTearDown(() => tester.binding.setSurfaceSize(null));
       Directory('${home.path}/.local/bin').createSync(recursive: true);
       File('${home.path}/.local/bin/jeansh').writeAsStringSync('mine');
-      await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+      await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'terminal')));
       await tester.pump(const Duration(milliseconds: 300));
 
       final toggle = findTuiSwitch('Add the jeansh command to this computer');

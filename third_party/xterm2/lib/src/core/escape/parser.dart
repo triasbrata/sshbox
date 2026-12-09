@@ -1776,10 +1776,10 @@ class EscapeParser {
       case 19: // Report Screen Size (in characters)
       // Disabled as these can a security risk.
       case 20: // Get Icon Title
-        return;
       case 21: // Get Terminal Title
-        if (_csi.params.length != 1) return;
-        handler.reportTitle();
+        // Jeansh: answered nowhere. The title is whatever a program wrote
+        // with OSC 0 or 2, so reporting it types that text into the shell
+        // as input: the old xterm title-injection hole.
         return;
       case 22: // Push Terminal Title
         if (_csi.params.length > 3) return;

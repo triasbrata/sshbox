@@ -1555,9 +1555,7 @@ class _PaneViewState extends State<_PaneView> {
         // One question at a time: a program that copies in a loop would
         // otherwise stack a dialog for every line.
         if (_askingCopy) return;
-        unawaited(
-          _askProgramCopy(widget.hostId, widget.hostName, text, bytes),
-        );
+        unawaited(_askProgramCopy(widget.hostId, widget.hostName, text, bytes));
     }
   }
 
@@ -2138,7 +2136,24 @@ class _PaneViewState extends State<_PaneView> {
       );
     }
     _shown = shown;
+    // Flutter keeps one focus for every window: when this window becomes the
+    // key one, typing has to come here, or it goes on landing in the
+    // terminal of the window the user just left. Not over a dialog or menu
+    // of this window, which hold the focus on purpose.
+    final key = WindowKey.of(context);
+    if (key && _windowKey == false && shown) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) {
+          _followFocus(keyboard: false);
+        }
+      });
+    }
+    _windowKey = key;
   }
+
+  /// Whether this page's window was the key one when it last looked; null
+  /// until its first look.
+  bool? _windowKey;
 
   /// Typing goes wherever Flutter's focus is, and the key bar wherever
   /// tmux's is: the two are kept on the same pane. Without [keyboard] the

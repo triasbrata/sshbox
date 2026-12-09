@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:re_editor/re_editor.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/data/draft_store.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/files/file_browser.dart';
@@ -73,6 +76,8 @@ void main() {
   late _Shell shell;
 
   setUp(() {
+    // Drafts live in the secret store, which has no platform side here.
+    DraftStore.shared = DraftStore(InMemorySecretStore());
     SharedPreferences.setMockInitialValues({});
     manager = SessionManager();
     shell = _Shell();
@@ -117,17 +122,20 @@ void main() {
       .widget<TerminalView>(find.byType(TerminalView, skipOffstage: false))
       .focusNode!;
 
-  testWidgets('the tab strip and its page fit a 490 by 450 window, and a window '
-      'as small as a strip', (tester) async {
-    for (final size in const [Size(490, 450), Size(490, 60)]) {
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      await pumpTabs(tester);
-      await tester.pump(const Duration(seconds: 1));
-      expect(tester.takeException(), isNull, reason: '$size');
-    }
-  });
+  testWidgets(
+    'the tab strip and its page fit a 490 by 450 window, and a window '
+    'as small as a strip',
+    (tester) async {
+      for (final size in const [Size(490, 450), Size(490, 60)]) {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await pumpTabs(tester);
+        await tester.pump(const Duration(seconds: 1));
+        expect(tester.takeException(), isNull, reason: '$size');
+      }
+    },
+  );
 
   testWidgets('hardware arrows reach the shell as its cursor keys', (
     tester,
@@ -156,8 +164,9 @@ void main() {
   ) async {
     await pumpTabs(tester);
     await openFile(tester);
-    final editor = tester.widget<CodeEditor>(find.byType(CodeEditor)).controller!
-      ..selection = const CodeLineSelection.collapsed(index: 0, offset: 0);
+    final editor =
+        tester.widget<CodeEditor>(find.byType(CodeEditor)).controller!
+          ..selection = const CodeLineSelection.collapsed(index: 0, offset: 0);
     await tester.pump();
 
     // A letter the shell would have sent on, and an arrow only the editor
@@ -198,10 +207,7 @@ void main() {
 
     await tester.tap(find.byIcon(Icons.description_outlined));
     await tester.pumpAndSettle();
-    expect(
-      FocusManager.instance.primaryFocus?.debugLabel,
-      'file editor text',
-    );
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'file editor text');
 
     expect(
       tester.testTextInput.log.map((call) => call.method),
@@ -282,5 +288,133 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(page(), same(before));
+  });
+
+  testWidgets(
+    'the window that becomes the key one takes the typing, and a dialog of '
+    'it keeps the focus',
+    (tester) async {
+      final managerB = SessionManager()
+        ..open(_host('host-2'), transport: (_, _) => _Shell());
+      addTearDown(managerB.closeAll);
+      for (final session in [...manager.sessions, ...managerB.sessions]) {
+        await session.connect(secrets: _NoSecrets());
+      }
+      final navA = GlobalKey<NavigatorState>();
+      Widget windows({required bool aKey}) => Row(
+        textDirection: TextDirection.ltr,
+        children: [
+          for (final (m, key, nav) in [
+            (manager, aKey, navA),
+            (managerB, !aKey, null),
+          ])
+            Expanded(
+              child: WindowKey(
+                isKey: key,
+                child: MaterialApp(
+                  navigatorKey: nav,
+                  home: TabsShell(
+                    repository: HostRepository(_NoSecrets()),
+                    secrets: _NoSecrets(),
+                    sessions: m,
+                    onOpenHost: (_) async {},
+                  ),
+                ),
+              ),
+            ),
+        ],
+      );
+      Future<void> pumpWindows({required bool aKey}) async {
+        await tester.pumpWidget(windows(aKey: aKey));
+        await tester.pump();
+        await tester.pump();
+      }
+
+      FocusNode terminalOf(SessionManager m) => tester
+          .widget<TerminalView>(
+            find.descendant(
+              of: find.byWidgetPredicate(
+                (w) => w is TabsShell && w.sessions == m,
+              ),
+              matching: find.byType(TerminalView, skipOffstage: false),
+            ),
+          )
+          .focusNode!;
+
+      // B is the key window: the typing is there.
+      await pumpWindows(aKey: false);
+      expect(terminalOf(managerB).hasFocus, isTrue);
+
+      // A becomes the key one: the typing goes there.
+      await pumpWindows(aKey: true);
+      expect(terminalOf(manager).hasFocus, isTrue);
+      expect(terminalOf(managerB).hasFocus, isFalse);
+
+      // And back.
+      await pumpWindows(aKey: false);
+      expect(terminalOf(managerB).hasFocus, isTrue);
+      expect(terminalOf(manager).hasFocus, isFalse);
+
+      // A dialog open in A: A becoming the key one does not put its
+      // terminal's focus over the dialog's page.
+      await pumpWindows(aKey: true);
+      unawaited(
+        showDialog<void>(
+          context: tester.element(find.byType(TabsShell).first),
+          builder: (_) => const Text('asking'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await pumpWindows(aKey: false);
+      await pumpWindows(aKey: true);
+      expect(terminalOf(manager).hasFocus, isFalse);
+    },
+  );
+
+  testWidgets('a window turning key gives the keys to the file tab it shows', (
+    tester,
+  ) async {
+    final managerB = SessionManager()
+      ..open(_host('host-2'), transport: (_, _) => _Shell());
+    addTearDown(managerB.closeAll);
+    for (final session in [...manager.sessions, ...managerB.sessions]) {
+      await session.connect(secrets: _NoSecrets());
+    }
+    manager.openFile(manager.sessions.first.id, '/home/me/notes.txt');
+    Widget windows({required bool aKey}) => Row(
+      textDirection: TextDirection.ltr,
+      children: [
+        for (final (m, key) in [(manager, aKey), (managerB, !aKey)])
+          Expanded(
+            child: WindowKey(
+              isKey: key,
+              child: MaterialApp(
+                home: TabsShell(
+                  repository: HostRepository(_NoSecrets()),
+                  secrets: _NoSecrets(),
+                  sessions: m,
+                  onOpenHost: (_) async {},
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+    Future<void> pumpWindows({required bool aKey}) async {
+      await tester.pumpWidget(windows(aKey: aKey));
+      await tester.pumpAndSettle();
+    }
+
+    bool inEditor() =>
+        FocusManager.instance.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<CodeEditor>() !=
+        null;
+
+    await pumpWindows(aKey: true);
+    expect(inEditor(), isTrue);
+    await pumpWindows(aKey: false);
+    expect(inEditor(), isFalse);
+    await pumpWindows(aKey: true);
+    expect(inEditor(), isTrue);
   });
 }
