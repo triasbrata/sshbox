@@ -2189,10 +2189,21 @@ class _PaneViewState extends State<_PaneView> with WidgetsBindingObserver {
         'shown $_shown, focused ${widget.focused}, route current $route, '
         'has focus ${_focusNode.hasFocus}',
       );
-      if (now == _liveKey) return;
+      // Whenever the window is key and this terminal lacks the typing, not
+      // only on a false-to-true edge: the e2e saw a pane that had missed its
+      // window losing key, and so never saw it turn.
       _liveKey = now;
       if (!now || !mounted || _shown != true || !widget.focused) return;
       if (route != true) return;
+      // A text field of this window that holds the typing keeps it.
+      final primary = FocusManager.instance.primaryFocus?.context;
+      if (primary != null &&
+          primary.mounted &&
+          View.maybeOf(primary)?.viewId == View.maybeOf(context)?.viewId &&
+          (primary.widget is EditableText ||
+              primary.findAncestorWidgetOfExactType<EditableText>() != null)) {
+        return;
+      }
       if (!_focusNode.hasFocus) {
         _focusNode.requestFocus();
         _focusNode.consumeKeyboardToken();
