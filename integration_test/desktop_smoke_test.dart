@@ -3524,21 +3524,13 @@ touch '${done.path}'
       (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
     );
     Future<void> groupLoneWithAnother() async {
-      final chip = find
-          .ancestor(of: lone.first, matching: find.byType(InkWell))
-          .first;
+      // The pane's own menu, as the right-click test above does it.
       await tester.tapAt(
-        tester.getCenter(chip),
+        tester.getCenter(find.byType(TerminalView).first),
         kind: PointerDeviceKind.mouse,
         buttons: kSecondaryMouseButton,
       );
-      await _until(
-        tester,
-        () => find.text('Group with…').evaluate().isNotEmpty,
-        "the tab's menu to offer Group with…",
-      );
-      await tester.tap(find.text('Group with…').first);
-      await tester.pumpAndSettle();
+      await _pick(tester, 'Move into a group…');
       await _until(
         tester,
         () =>
