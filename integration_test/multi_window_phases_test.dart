@@ -507,7 +507,7 @@ void main() {
       final follow = Timer.periodic(const Duration(milliseconds: 200), (_) {
         final wins = appLog.current
             .split('\n')
-            .where((l) => l.contains('win:') && !l.contains('multi-window:'))
+            .where((l) => (l.contains('win:') || l.contains('focus:')) && !l.contains('multi-window:'))
             .toList();
         for (final line in wins.skip(seen)) {
           _trace('live app log: $line');
@@ -578,7 +578,7 @@ void main() {
         // What the app's own log says of every close, from the click on.
         final wins = appLog.current
             .split('\n')
-            .where((l) => l.contains('win:'))
+            .where((l) => l.contains('win:') || l.contains('focus:'))
             .toList();
         for (final line in wins.skip(wins.length > 80 ? wins.length - 80 : 0)) {
           _trace('app log: $line');
@@ -655,6 +655,8 @@ Future<void> _runPhase(WidgetTester tester) async {
       await _mButtons(tester);
     case 'cy1':
       await _cycle(tester);
+    case 'fc1':
+      await _focusClaude(tester);
     case 'mv1':
       await _mvTwoWindows(tester);
     case 'mvr':
@@ -3205,4 +3207,119 @@ Future<void> _wDrop(WidgetTester tester) async {
     reason: 'the second window got the file dropped on the first',
   );
   _trace('wdrop: a file dropped on the first window reached its shell alone');
+}
+
+/// A busy full-screen program in each window (tools/e2e_focus_tui.py, which
+/// redraws every 100 ms with Claude Code's terminal modes on), and where
+/// typing lands after ONE real click or a cycle key. The program appends what
+/// it is typed to a log of its own, so the log says which window's program
+/// heard a letter. The clicks are raw CGEvents with nothing done first to
+/// bring the window forward.
+int _fcHeard(File log, String letter) {
+  if (!log.existsSync()) return 0;
+  return log
+      .readAsLinesSync()
+      .where((l) => l == "'$letter'" || l == '"$letter"')
+      .length;
+}
+
+Future<void> _fcProgram(
+  WidgetTester tester,
+  String xid,
+  int view,
+  File log,
+) async {
+  await _click(tester, xid, view, await _first(tester, _card, view, 'the card'));
+  await _until(tester, () => _in(_tabClose, view).length == 1, 'a shell tab');
+  TerminalView term() =>
+      _in(find.byType(TerminalView), view).first.widget as TerminalView;
+  await _until(
+    tester,
+    () => _in(find.byType(TerminalView), view).isNotEmpty && _drew(term()),
+    'the shell to draw its prompt',
+  );
+  final tui = '${Directory.current.path}/tools/e2e_focus_tui.py';
+  term().terminal.textInput('python3 $tui ${log.path}');
+  term().terminal.keyInput(TerminalKey.enter);
+  await _until(tester, () => log.existsSync(), 'the program to start');
+  await tester.pump(const Duration(milliseconds: 800));
+}
+
+/// One real click at [x], [y] (points inside the window) of window [xid].
+Future<void> _fcClick(String xid, int view, double x, double y) async {
+  final v = PlatformDispatcher.instance.view(id: view)!;
+  await macClick(xid, x, y, v.physicalSize.height / v.devicePixelRatio);
+  await Future<void>.delayed(const Duration(milliseconds: 900));
+}
+
+Future<void> _focusClaude(WidgetTester tester) async {
+  if (!Platform.isMacOS) {
+    _trace('fc1: macOS only');
+    return;
+  }
+  final logA = File('${_dir.path}/jeansh-e2e-focus-a.log');
+  final logB = File('${_dir.path}/jeansh-e2e-focus-b.log');
+  for (final f in [logA, logB]) {
+    if (f.existsSync()) f.deleteSync();
+  }
+  final ids = await _windowsAre(tester, 1);
+  final a = _views().single;
+  await _fcProgram(tester, ids[0], a, logA);
+  await _newWindow(tester, ids[0], 2);
+  final both = await _windows();
+  final b = _views().firstWhere((v) => v != a);
+  await _fcProgram(tester, both[1], b, logB);
+  String heard() => 'A x=${_fcHeard(logA, 'x')} B x=${_fcHeard(logB, 'x')}';
+  Future<void> typeX() async {
+    await _xdo(['key', 'x']);
+    await tester.pump(const Duration(milliseconds: 700));
+  }
+
+  // B is key: its program hears the letter.
+  await typeX();
+  _trace('fc1: B key, typed x: ${heard()}');
+  expect(_fcHeard(logB, 'x'), 1, reason: 'B did not hear its own letter');
+  expect(_fcHeard(logA, 'x'), 0);
+
+  // One real click in A's terminal area: A is key, the next letter is A's.
+  final ra = (await macRect(both[0])).split(' ').map(int.parse).toList();
+  await _fcClick(both[0], a, ra[2] / 2, ra[3] / 2);
+  final front1 = await _cyFront();
+  await typeX();
+  _trace('fc1: one click in A: front $front1, ${heard()}');
+  // Diagnostic only: a second letter 5 s later, where does it land? It says
+  // whether the focus was merely late or never moved.
+  await tester.pump(const Duration(seconds: 5));
+  await _xdo(['key', 'y']);
+  await tester.pump(const Duration(milliseconds: 700));
+  _trace('fc1: diagnostic, y typed 5 s after the click: '
+      'A y=${_fcHeard(logA, 'y')} B y=${_fcHeard(logB, 'y')}, front ${await _cyFront()}');
+  expect(front1, '$_aX,$_aY', reason: 'one click did not make A key');
+  expect(_fcHeard(logA, 'x'), 1, reason: 'the letter after one click in A was not A\'s');
+  expect(_fcHeard(logB, 'x'), 1, reason: 'the letter went to B');
+
+  // One click on B's tab strip, empty space at the right of the tabs.
+  final rb = (await macRect(both[1])).split(' ').map(int.parse).toList();
+  await _fcClick(both[1], b, rb[2] - 90.0, 14);
+  final front2 = await _cyFront();
+  await typeX();
+  _trace('fc1: one click on B\'s strip: front $front2, ${heard()}');
+  expect(front2, '$_bX,$_bY', reason: 'a click on B\'s strip did not make B key');
+  expect(_fcHeard(logB, 'x'), 2, reason: 'the letter after a strip click was not B\'s');
+  expect(_fcHeard(logA, 'x'), 1);
+
+  // cmd+` from B to A, cmd+shift+` back.
+  await _xdo(['key', 'cmd+grave']);
+  await tester.pump(const Duration(milliseconds: 800));
+  await typeX();
+  _trace('fc1: after cmd+`: ${heard()}');
+  expect(_fcHeard(logA, 'x'), 2, reason: 'cmd+` did not move typing to A');
+  expect(_fcHeard(logB, 'x'), 2);
+  await _xdo(['key', 'cmd+shift+grave']);
+  await tester.pump(const Duration(milliseconds: 800));
+  await typeX();
+  _trace('fc1: after cmd+shift+`: ${heard()}');
+  expect(_fcHeard(logB, 'x'), 3, reason: 'cmd+shift+` did not move typing to B');
+  expect(_fcHeard(logA, 'x'), 2);
+  _trace('fc1: A log ${logA.readAsStringSync()} B log ${logB.readAsStringSync()}');
 }

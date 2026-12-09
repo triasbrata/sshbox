@@ -23,9 +23,25 @@ import '../ui/tab_groups.dart';
 /// [WindowKey.of] first. With no [WindowKey] above, a single window or a test,
 /// it is always true.
 class WindowKey extends InheritedWidget {
-  const WindowKey({super.key, required this.isKey, required super.child});
+  const WindowKey({
+    super.key,
+    required this.isKey,
+    required super.child,
+    this.turns,
+    this.isKeyNow,
+  });
 
   final bool isKey;
+
+  /// Notifies the moment the window set hears a window turn key, and
+  /// [isKeyNow] answers for this window then. A rebuild, and the frame it
+  /// waits for, can come seconds later; a page that has to take the typing
+  /// listens here instead.
+  final Listenable? turns;
+  final bool Function()? isKeyNow;
+
+  static WindowKey? maybeOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<WindowKey>();
 
   static bool of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<WindowKey>()?.isKey ?? true;
@@ -665,6 +681,7 @@ class WindowSet extends ChangeNotifier {
       case WindowFocused(:final id):
         if (_windows.containsKey(id)) {
           _focused = id;
+          _log('window $id turned key (heard)');
           notifyListeners();
         }
       case WindowMoved(:final id, :final frame):

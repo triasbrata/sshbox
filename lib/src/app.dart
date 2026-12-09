@@ -1130,6 +1130,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
           // ContentText.
           builder: (context, child) => WindowKey(
             isKey: _windowSet.focused == window,
+            turns: _windowSet,
+            isKeyNow: () => _windowSet.focused == window,
             child: UiZoomWheel(
               onZoom: _zoom,
               child: MediaQuery(

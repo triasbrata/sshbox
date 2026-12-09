@@ -48,7 +48,7 @@ on:
       only:
         description: Run every job, or one of them alone
         type: choice
-        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape, windows-block, windows-buttons, windows-ssh, macos-drop, linux-2fa, android-2fa, android-link, android-lock, macos-lock, macos-paths, linux-mw, linux-menu, windows-menu, linux-strip, linux-names, macos-names, macos-cycle, linux-detach, windows-folder, linux-settings-nav, windows-settings-nav, macos-settings-nav]
+        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape, windows-block, windows-buttons, windows-ssh, macos-drop, linux-2fa, android-2fa, android-link, android-lock, macos-lock, macos-paths, linux-mw, linux-menu, windows-menu, linux-strip, linux-names, macos-names, macos-cycle, macos-focus, linux-detach, windows-folder, linux-settings-nav, windows-settings-nav, macos-settings-nav]
         default: all
       plain_name:
         description: Linux desktop only, a hand run - run just the smoke tests whose name contains this
@@ -2076,6 +2076,38 @@ jobs:
         env:
           E2E_MW_ONLY: "1"
           E2E_MW_PHASES: "cy1"
+        run: |
+          feed=http://127.0.0.1:47719
+          tools/e2e_desktop.sh macos \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
+
+
+  # macOS: two windows each running a busy full-screen program with Claude
+  # Code's terminal modes; one real click, or cmd+`, and typing lands in the
+  # window that became key. Report-only.
+  desktop-macos-focus:
+    if: ${{ inputs.only == 'macos-focus' }}
+    runs-on: macos-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - run: brew install tmux
+        timeout-minutes: 5
+
+      - name: Drive typing between two windows
+        timeout-minutes: 20
+        env:
+          E2E_MW_ONLY: "1"
+          E2E_MW_PHASES: "fc1"
         run: |
           feed=http://127.0.0.1:47719
           tools/e2e_desktop.sh macos \
