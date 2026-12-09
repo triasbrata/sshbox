@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:ui' show ViewFocusDirection, ViewFocusEvent, ViewFocusState;
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -370,6 +372,127 @@ void main() {
       expect(terminalOf(manager).hasFocus, isFalse);
     },
   );
+
+  for (final flipFirst in [false, true]) {
+    testWidgets(
+      'one click in a window whose shell reads the mouse takes the typing '
+      '(${flipFirst ? 'the window turns key first' : 'the click comes first'})',
+      (tester) async {
+        final managerB = SessionManager()
+          ..open(_host('host-2'), transport: (_, _) => _Shell());
+        addTearDown(managerB.closeAll);
+        for (final session in [...manager.sessions, ...managerB.sessions]) {
+          await session.connect(secrets: _NoSecrets());
+        }
+        Widget windows({required bool aKey}) => Row(
+          textDirection: TextDirection.ltr,
+          children: [
+            for (final (m, key) in [(manager, aKey), (managerB, !aKey)])
+              Expanded(
+                child: WindowKey(
+                  isKey: key,
+                  child: MaterialApp(
+                    home: TabsShell(
+                      repository: HostRepository(_NoSecrets()),
+                      secrets: _NoSecrets(),
+                      sessions: m,
+                      onOpenHost: (_) async {},
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+        Finder viewOf(SessionManager m) => find.descendant(
+          of: find.byWidgetPredicate((w) => w is TabsShell && w.sessions == m),
+          matching: find.byType(TerminalView, skipOffstage: false),
+        );
+        FocusNode nodeOf(SessionManager m) =>
+            tester.widget<TerminalView>(viewOf(m)).focusNode!;
+
+        Future<void> pumpWindows({required bool aKey}) async {
+          await tester.pumpWidget(windows(aKey: aKey));
+          await tester.pump();
+          await tester.pump();
+        }
+
+        await pumpWindows(aKey: false);
+        // Both shells run a program that reads the mouse and wants to hear
+        // about focus.
+        for (final m in [manager, managerB]) {
+          tester
+              .widget<TerminalView>(viewOf(m))
+              .terminal
+              .write('\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?1004h');
+        }
+        await tester.pump();
+        expect(nodeOf(managerB).hasFocus, isTrue);
+
+        final at = tester.getCenter(viewOf(manager));
+        final mouse = await tester.startGesture(
+          at,
+          kind: PointerDeviceKind.mouse,
+        );
+        if (flipFirst) await pumpWindows(aKey: true);
+        await tester.pump(const Duration(milliseconds: 50));
+        await mouse.up();
+        await tester.pump(const Duration(milliseconds: 400));
+        if (!flipFirst) await pumpWindows(aKey: true);
+        await tester.pump(const Duration(milliseconds: 400));
+
+        expect(nodeOf(manager).hasFocus, isTrue);
+        expect(nodeOf(managerB).hasFocus, isFalse);
+      },
+    );
+  }
+
+  testWidgets(
+    'the engine saying another view lost its focus, after this window turned '
+    'key, leaves the typing in the terminal',
+    (tester) async {
+      await pumpTabs(tester);
+      expect(terminal(tester).hasFocus, isTrue);
+      // The window before this one resigns: the engine parks the focus.
+      tester.binding.handleViewFocusChanged(
+        ViewFocusEvent(
+          viewId: tester.view.viewId + 1,
+          state: ViewFocusState.unfocused,
+          direction: ViewFocusDirection.undefined,
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(terminal(tester).hasFocus, isTrue);
+    },
+  );
+
+  // The engine tells the framework which view has the focus, and a view told
+  // it has it parks the focus on its own scope: after the window turned key
+  // and the terminal took the typing, that parking leaves no one with it.
+  for (final direction in [
+    ViewFocusDirection.undefined,
+    ViewFocusDirection.forward,
+  ]) {
+    testWidgets(
+      'the engine handing the view its focus ($direction) leaves the typing '
+      'in the terminal',
+      (tester) async {
+        await pumpTabs(tester);
+        expect(terminal(tester).hasFocus, isTrue);
+        final view = tester.view;
+        tester.binding.handleViewFocusChanged(
+          ViewFocusEvent(
+            viewId: view.viewId,
+            state: ViewFocusState.focused,
+            direction: direction,
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(terminal(tester).hasFocus, isTrue);
+      },
+    );
+  }
 
   testWidgets('a window turning key gives the keys to the file tab it shows', (
     tester,
