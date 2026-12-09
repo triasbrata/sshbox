@@ -31,6 +31,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/main.dart' as app;
 import 'package:sshbox/src/telemetry/app_log.dart' show appLog;
 import 'package:sshbox/src/ui/settings_page.dart' show localTmux;
+import 'package:sshbox/src/ui/pane_chrome.dart' show PaneChrome;
 import 'package:sshbox/src/ui/termul/tui_button.dart' show TuiButton;
 import 'package:xterm2/xterm.dart';
 
@@ -58,6 +59,11 @@ void main() {
     'pane close and move $_phase',
     skip: _phase.isEmpty || !(Platform.isLinux || Platform.isMacOS),
     (tester) async {
+      // These phases look at every pane's handle and ×; since #451 those rest
+      // as one faint icon until the pointer comes, so they are kept open here
+      // (the new split test covers the collapsed rest and the hover).
+      PaneChrome.debugAlwaysExpanded = true;
+      addTearDown(() => PaneChrome.debugAlwaysExpanded = false);
       try {
         switch (_phase) {
           case 'p1':

@@ -3581,7 +3581,30 @@ touch '${done.path}'
       'a first group',
     );
     expect(lone.evaluate().length, 1, reason: 'one tab left on its own');
-    await groupLoneWithAnother();
+    // The lone tab shown, its own pane's menu moves it into the group.
+    await tester.tap(
+      find.ancestor(of: lone.first, matching: find.byType(InkWell)).first,
+    );
+    await tester.pumpAndSettle();
+    await _until(
+      tester,
+      () => find.byType(TerminalView).evaluate().length == 1,
+      'the lone tab on show',
+    );
+    await tester.tapAt(
+      tester.getCenter(find.byType(TerminalView)),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await _pick(tester, 'Move into a group…');
+    await _until(
+      tester,
+      () => _kind('SimpleDialogOption', 'TuiSheetOption').evaluate().isNotEmpty,
+      'the group to move into',
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.tap(_kind('SimpleDialogOption', 'TuiSheetOption').first);
+    await tester.pumpAndSettle();
     await _until(
       tester,
       () => find.byType(TerminalView).evaluate().length == 3,
