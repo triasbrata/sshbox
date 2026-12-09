@@ -48,7 +48,7 @@ on:
       only:
         description: Run every job, or one of them alone
         type: choice
-        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape, windows-block, windows-buttons, windows-ssh, macos-drop, linux-2fa, android-2fa, android-link, android-lock, macos-lock, macos-paths]
+        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape, windows-block, windows-buttons, windows-ssh, macos-drop, linux-2fa, android-2fa, android-link, android-lock, macos-lock, macos-paths, linux-mw, linux-menu, windows-menu, linux-strip, linux-names, macos-names, macos-cycle, linux-detach, windows-folder, linux-settings-nav, windows-settings-nav, macos-settings-nav]
         default: all
       plain_name:
         description: Linux desktop only, a hand run - run just the smoke tests whose name contains this
@@ -603,6 +603,8 @@ jobs:
       - name: Drive the desktop build
         timeout-minutes: 32
         env:
+          # The several-windows phases are the job desktop-mw.
+          E2E_NO_MW: "1"
           E2E_SHOTS: ${{ runner.temp }}/shots
           JEANSH_E2E_SHARD: ${{ matrix.shard }}/2
           # A hand run's plain_name narrows the smoke tests to those whose name
@@ -980,6 +982,49 @@ jobs:
             --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
             --dart-define=JEANSH_VERSION=1.0.0+1
 
+  # Linux, the several-windows phases (#344, #353): a job of its own beside the
+  # smoke shards, so neither step's ceiling grows with them. Real X input under
+  # openbox, one phase a process. Report-only.
+  desktop-mw:
+    if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'linux-desktop' || inputs.only == 'linux-mw' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 50
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Set the version
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          sed -i.orig "s/^version: .*/version: $VERSION/" pubspec.yaml && rm pubspec.yaml.orig
+
+      - name: Install the Linux build and Xvfb
+        timeout-minutes: 10
+        uses: ./.github/actions/apt-install
+        with:
+          args: >-
+            -yq --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev
+            liblzma-dev libstdc++-12-dev libsecret-1-dev xvfb dbus-x11 gnome-keyring
+            tmux xclip dunst xdotool python3-gi gir1.2-gtk-3.0 openbox x11-utils ffmpeg
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: Drive the several-windows phases
+        timeout-minutes: 32
+        env:
+          E2E_MW_ONLY: "1"
+        run: |
+          feed=http://127.0.0.1:47719
+          tools/e2e_desktop.sh linux \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
+
   # Linux, closing and moving panes (#385): a job of its own beside the smoke
   # shards, so neither ceiling grows. A Local shell in tmux, real X input from
   # xdotool under a window manager, tmux asked what it holds. Report-only.
@@ -1205,6 +1250,67 @@ jobs:
       - name: Drive the path links
         timeout-minutes: 25
         run: tools/e2e_desktop.sh linux --name 'a path (with escaped|printed with bare)'
+
+  # #448, one menu at a time, with the OS's own pointer under openbox.
+  # Report-only; dispatch only=linux-menu (windows-menu is the same on Windows).
+  desktop-menu:
+    if: ${{ inputs.only == 'linux-menu' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Set the version
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          sed -i.orig "s/^version: .*/version: $VERSION/" pubspec.yaml && rm pubspec.yaml.orig
+
+      - name: Install the Linux build and Xvfb
+        timeout-minutes: 10
+        uses: ./.github/actions/apt-install
+        with:
+          args: >-
+            -yq clang cmake ninja-build pkg-config libgtk-3-dev
+            liblzma-dev libstdc++-12-dev libsecret-1-dev xvfb dbus-x11 gnome-keyring
+            tmux xclip dunst xdotool openbox x11-utils
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: Drive the menus
+        timeout-minutes: 25
+        run: tools/e2e_desktop.sh linux --name 'one menu is open at a time'
+
+  desktop-windows-menu:
+    if: ${{ inputs.only == 'windows-menu' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: Drive the menus
+        timeout-minutes: 15
+        run: |
+          feed=http://127.0.0.1:47719
+          tools/e2e_desktop.sh windows \
+            --name 'one menu is open at a time' \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
 
   # Linux, Move to window… (#411): two windows under openbox, the live shell
   # handed over, saved, and moved to a new window. Report-only.
@@ -1839,6 +1945,276 @@ jobs:
         run: |
           feed=http://127.0.0.1:47719
           tools/e2e_desktop.sh windows \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
+
+
+  # #449, tab tags and renaming, the strip phases g1..g4 alone, real X input.
+  # E2E_STRIP_PHASES names the phases; empty is g1 to g4. Report-only.
+  desktop-strip-tags:
+    if: ${{ inputs.only == 'linux-strip' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Set the version
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          sed -i.orig "s/^version: .*/version: $VERSION/" pubspec.yaml && rm pubspec.yaml.orig
+
+      - name: Install the Linux build and Xvfb
+        timeout-minutes: 10
+        uses: ./.github/actions/apt-install
+        with:
+          args: >-
+            -yq --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev
+            liblzma-dev libstdc++-12-dev libsecret-1-dev xvfb dbus-x11 gnome-keyring
+            tmux xclip dunst xdotool openbox x11-utils
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: Drive the tab tags
+        timeout-minutes: 25
+        env:
+          E2E_STRIP_ONLY: "1"
+          E2E_STRIP_PHASES: "n1 n2"
+        run: tools/e2e_desktop.sh linux
+
+
+  # #449, tab names and the pane menu's tag entries, real input: a Linux
+  # desktop and a Mac, the one test 'tab names:'. Report-only.
+  desktop-names:
+    if: ${{ inputs.only == 'linux-names' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Set the version
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          sed -i.orig "s/^version: .*/version: $VERSION/" pubspec.yaml && rm pubspec.yaml.orig
+
+      - name: Install the Linux build and Xvfb
+        timeout-minutes: 10
+        uses: ./.github/actions/apt-install
+        with:
+          args: >-
+            -yq --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev
+            liblzma-dev libstdc++-12-dev libsecret-1-dev xvfb dbus-x11 gnome-keyring
+            tmux xclip dunst xdotool openbox x11-utils
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: Drive the tab names
+        timeout-minutes: 25
+        run: tools/e2e_desktop.sh linux --name 'tab names:'
+
+
+  desktop-macos-names:
+    if: ${{ inputs.only == 'macos-names' }}
+    runs-on: macos-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: Drive the tab names
+        timeout-minutes: 20
+        run: |
+          feed=http://127.0.0.1:47719
+          tools/e2e_desktop.sh macos \
+            --name 'tab names:' \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
+
+
+  # #463, macOS: cmd+` and cmd+shift+` cycle through the windows, real CGEvent
+  # keys, the window that is key read from what is typed. Report-only.
+  desktop-macos-cycle:
+    if: ${{ inputs.only == 'macos-cycle' }}
+    runs-on: macos-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - run: brew install tmux
+        timeout-minutes: 5
+
+      - name: Drive the window cycling
+        timeout-minutes: 20
+        env:
+          E2E_MW_ONLY: "1"
+          E2E_MW_PHASES: "cy1"
+        run: |
+          feed=http://127.0.0.1:47719
+          tools/e2e_desktop.sh macos \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
+
+
+  # #447, closing a tmux tab by keeping its session, and the reminder, on a
+  # Local shell in tmux against the run's own tmux server. Report-only.
+  desktop-detach:
+    if: ${{ inputs.only == 'linux-detach' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Set the version
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          sed -i.orig "s/^version: .*/version: $VERSION/" pubspec.yaml && rm pubspec.yaml.orig
+
+      - name: Install the Linux build and Xvfb
+        timeout-minutes: 10
+        uses: ./.github/actions/apt-install
+        with:
+          args: >-
+            -yq clang cmake ninja-build pkg-config libgtk-3-dev
+            liblzma-dev libstdc++-12-dev libsecret-1-dev xvfb dbus-x11 gnome-keyring
+            tmux xclip dunst xdotool openbox x11-utils
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: Drive closing a tmux tab
+        timeout-minutes: 25
+        run: tools/e2e_desktop.sh linux --name 'tmux close:'
+
+
+
+  # Windows folder download (#431 L8): the names a Windows disk cannot hold,
+  # skipped with a reason each, on the runner's real NTFS. Report-only;
+  # dispatch only=windows-folder.
+  desktop-windows-folder:
+    if: ${{ inputs.only == 'windows-folder' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+      - name: Folder download on Windows
+        timeout-minutes: 12
+        run: flutter test test/folder_download_test.dart --plain-name "on Windows" --reporter expanded
+
+
+  # #450, Settings as a list of sections with a search, real input: the one
+  # test 'settings nav:' on a Linux desktop, a Windows one and a Mac.
+  # Report-only.
+  desktop-settings-nav:
+    if: ${{ inputs.only == 'linux-settings-nav' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Install the Linux build and Xvfb
+        timeout-minutes: 10
+        uses: ./.github/actions/apt-install
+        with:
+          args: >-
+            -yq --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev
+            liblzma-dev libstdc++-12-dev libsecret-1-dev xvfb dbus-x11 gnome-keyring
+            tmux xclip dunst xdotool openbox x11-utils
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: Drive Settings
+        timeout-minutes: 25
+        run: tools/e2e_desktop.sh linux --name 'settings nav:'
+
+
+  desktop-windows-settings-nav:
+    if: ${{ inputs.only == 'windows-settings-nav' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: Drive Settings
+        timeout-minutes: 15
+        run: |
+          feed=http://127.0.0.1:47719
+          tools/e2e_desktop.sh windows \
+            --name 'settings nav:' \
+            --dart-define=JEANSH_UPDATE_HOST=$feed \
+            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
+            --dart-define=JEANSH_VERSION=1.0.0+1
+
+
+  desktop-macos-settings-nav:
+    if: ${{ inputs.only == 'macos-settings-nav' }}
+    runs-on: macos-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: Drive Settings
+        timeout-minutes: 20
+        run: |
+          feed=http://127.0.0.1:47719
+          tools/e2e_desktop.sh macos \
+            --name 'settings nav:' \
             --dart-define=JEANSH_UPDATE_HOST=$feed \
             --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
             --dart-define=JEANSH_VERSION=1.0.0+1

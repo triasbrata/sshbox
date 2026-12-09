@@ -484,7 +484,9 @@ class _DownloadRow extends StatelessWidget {
         children: [
           SizedBox(width: 16, height: 16, child: TuiSpinner()),
           SizedBox(width: 12),
-          TuiText('Installing — Jeansh restarts when it is in place.'),
+          Expanded(
+            child: TuiText('Installing — Jeansh restarts when it is in place.'),
+          ),
         ],
       ),
       DownloadPhase.ready when d.handOver == null => row(

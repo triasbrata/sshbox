@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../session/session_manager.dart';
 import '../telemetry/app_log.dart';
+import '../session/tab_tag.dart';
 import '../ui/tab_groups.dart';
 
 /// Whether the window a widget is in is the one the user is in, the key
@@ -359,8 +360,24 @@ class TabMove {
     this.sessionIds = const [],
     this.databases = const [],
     this.groups = const [],
+    this.titles = const {},
+    this.tags = const [],
+    this.tagged = const {},
+    this.keys = const [],
     this.show,
   });
+
+  /// The stable keys of the tabs that move, which the window they leave
+  /// forgets the titles and tags of.
+  final List<String> keys;
+
+  /// The titles the user gave the tabs that move, by stable key.
+  final Map<String, String> titles;
+
+  /// The tags that move whole, every tab of them moving, and their tabs by
+  /// stable key. A tab whose tag stays behind leaves it.
+  final List<TabTag> tags;
+  final Map<String, String> tagged;
 
   /// The shells that move, with every tab hanging off each.
   final List<int> sessionIds;
@@ -602,6 +619,12 @@ class WindowSet extends ChangeNotifier {
       from.sessions.closeDb(tab);
       target.sessions.adoptDb(tab);
     }
+    from.sessions.forgetTabs(move.keys);
+    target.sessions.adoptTabState(
+      titles: move.titles,
+      tags: move.tags,
+      tagged: move.tagged,
+    );
     from.groups.forget([for (final g in move.groups) ...g.ids]);
     for (final group in move.groups) {
       target.groups.adopt(group);
@@ -669,6 +692,20 @@ class WindowSet extends ChangeNotifier {
   /// or running over it. Only the deciding is in turn; what is left to do
   /// afterwards, the settle, the tabs, the saving and the runner, is not, so
   /// one that is slow holds up no other.
+  /// Brings the next window in front, in the order they were opened, the
+  /// one after the key window and round to the first; [reverse] the one
+  /// before. With one window there is nothing to bring and nothing happens.
+  Future<void> cycle({bool reverse = false}) async {
+    final all = windows;
+    if (all.length < 2) return;
+    final at = all.indexWhere((window) => window.id == _focused);
+    final from = at < 0 ? 0 : at;
+    final target = all[(from + (reverse ? -1 : 1)) % all.length];
+    _focused = target.id;
+    notifyListeners();
+    await backend.activate(target.id);
+  }
+
   Future<void> closeWindow(AppWindow window) {
     _log('closeWindow asked id=${window.id} view=${window.viewId}');
     final decided = _turn.then((_) => _decide(window));

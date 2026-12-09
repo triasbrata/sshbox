@@ -90,7 +90,7 @@ Future<FolderPlan> planFolder(
 
 /// Reserved device names on Windows, whatever extension follows them.
 final _windowsDevice = RegExp(
-  r'^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\..*)?$',
+  r'^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(?:\..*)?$',
   caseSensitive: false,
 );
 

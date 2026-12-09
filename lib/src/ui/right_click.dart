@@ -168,10 +168,14 @@ class TabActions {
     this.closePane,
     this.move = const {},
     this.editSession,
+    this.addToTag,
+    this.removeFromTag,
+    this.renameTab,
     required this.close,
     this.restart,
     this.duplicate,
     this.detach,
+    this.closeKeepRunning,
     this.attach,
     this.record,
   });
@@ -198,10 +202,19 @@ class TabActions {
   /// absent or null.
   final Map<PaneDirection, VoidCallback?> move;
   final VoidCallback? editSession;
+
+  /// Tab tags: put the tab in one, take it out, and give it a title.
+  final VoidCallback? addToTag;
+  final VoidCallback? removeFromTag;
+  final VoidCallback? renameTab;
   final VoidCallback close;
   final VoidCallback? restart;
   final VoidCallback? duplicate;
   final VoidCallback? detach;
+
+  /// Close the tab and leave its tmux session running: the same act as
+  /// [detach], named for what it does to the tab.
+  final VoidCallback? closeKeepRunning;
   final VoidCallback? attach;
   final VoidCallback? record;
 }

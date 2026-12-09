@@ -17,14 +17,11 @@ import '../security/app_lock.dart';
 import '../windows/windows.dart' show WindowKey;
 import '../chat/claude_chat.dart';
 import '../chat/picture_draft.dart';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../files/file_browser.dart'
-    show
-        FileBrowser,
-        FileBrowserException,
-        FileBrowserFault,
-        RemoteEntryKind;
+    show FileBrowser, FileBrowserException, FileBrowserFault, RemoteEntryKind;
 import '../files/transfers.dart';
 import '../platform.dart';
 import '../session/local_transport.dart' show localHostId;
@@ -180,20 +177,28 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         : AsyncSnapshot.withData(ConnectionState.waiting, had);
     _asking = true;
     unawaited(
-      agents.whenComplete(() => _asking = false).then((rows) {
-        if (!mounted) return;
-        rows.forEach(_note);
-        _stale.value = false;
-        _listing.value = AsyncSnapshot.withData(ConnectionState.done, rows);
-      }, onError: (Object error) {
-        if (mounted) {
-          _stale.value = false;
-          _listing.value = AsyncSnapshot.withError(
-            ConnectionState.done,
-            error,
-          );
-        }
-      }),
+      agents
+          .whenComplete(() => _asking = false)
+          .then(
+            (rows) {
+              if (!mounted) return;
+              rows.forEach(_note);
+              _stale.value = false;
+              _listing.value = AsyncSnapshot.withData(
+                ConnectionState.done,
+                rows,
+              );
+            },
+            onError: (Object error) {
+              if (mounted) {
+                _stale.value = false;
+                _listing.value = AsyncSnapshot.withError(
+                  ConnectionState.done,
+                  error,
+                );
+              }
+            },
+          ),
     );
   }
 
@@ -236,6 +241,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// Completes when the page goes: a list it asked for is no longer waited
   /// for, the chat staying with the session.
   final _gone = Completer<void>();
+
   /// Whether the last layout had the sidebar beside the chat, not a drawer.
   bool _sidebarWide = false;
 
@@ -751,9 +757,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// chat has turned read-only.
   void _typePath(String path) {
     _typeText(
-      path.contains(RegExp(r'\s'))
-          ? '"${path.replaceAll('"', r'\"')}"'
-          : path,
+      path.contains(RegExp(r'\s')) ? '"${path.replaceAll('"', r'\"')}"' : path,
     );
   }
 
@@ -848,9 +852,24 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         }
       });
     }
+    // This window becoming the key one: typing comes to its box, as Flutter
+    // keeps one focus for every window. Not over a dialog of this window.
+    final key = WindowKey.of(context);
+    if (isDesktop && shown && key && _windowKey == false) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            Visibility.of(context) &&
+            (ModalRoute.of(context)?.isCurrent ?? true)) {
+          _inputFocus.requestFocus();
+        }
+      });
+    }
+    _windowKey = key;
     _shown = shown;
     _reportSeen();
   }
+
+  bool? _windowKey;
 
   bool _appFront = true;
 
@@ -1455,11 +1474,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     return Stack(
       fit: StackFit.expand,
       children: [
-        Visibility(
-          visible: _subs.isEmpty,
-          maintainState: true,
-          child: session,
-        ),
+        Visibility(visible: _subs.isEmpty, maintainState: true, child: session),
         for (final (i, level) in _subs.indexed)
           Visibility(
             key: ObjectKey(level),
@@ -1566,57 +1581,64 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               Positioned.fill(
                 child: entries.isEmpty
                     ? _Empty(
-                  session: widget.session,
-                  // Beside a sidebar already showing them, a button to show
-                  // them would do nothing.
-                  onPickSession: sidebar ? null : () => _showSessions(wide),
-                )
-              : NotificationListener<ScrollMetricsNotification>(
-                  onNotification: _onScrollMetrics,
-                  child: NotificationListener<ScrollNotification>(
-                  onNotification: _onScrollUpdate,
-                  child: CustomScrollView(
-                  // A list of its own for each session picked. The rows a
-                  // lazy list has built keep where they were laid out, and
-                  // another session's rows, of other heights, drawn into
-                  // them put what a session was left at somewhere else.
-                  key: ValueKey(chat.pickedFrom),
-                  controller: _scroll,
-                  center: _opened,
-                  slivers: [
-                    // Above [_opened], slivers grow upwards: the nearest to it
-                    // is the list of earlier turns, newest of them first, and
-                    // over them what says there are more.
-                    if (chat.hasEarlier)
-                      SliverToBoxAdapter(
-                        child: _Earlier(chat: chat, onLoad: _loadEarlier),
+                        session: widget.session,
+                        // Beside a sidebar already showing them, a button to show
+                        // them would do nothing.
+                        onPickSession: sidebar
+                            ? null
+                            : () => _showSessions(wide),
+                      )
+                    : NotificationListener<ScrollMetricsNotification>(
+                        onNotification: _onScrollMetrics,
+                        child: NotificationListener<ScrollNotification>(
+                          onNotification: _onScrollUpdate,
+                          child: CustomScrollView(
+                            // A list of its own for each session picked. The rows a
+                            // lazy list has built keep where they were laid out, and
+                            // another session's rows, of other heights, drawn into
+                            // them put what a session was left at somewhere else.
+                            key: ValueKey(chat.pickedFrom),
+                            controller: _scroll,
+                            center: _opened,
+                            slivers: [
+                              // Above [_opened], slivers grow upwards: the nearest to it
+                              // is the list of earlier turns, newest of them first, and
+                              // over them what says there are more.
+                              if (chat.hasEarlier)
+                                SliverToBoxAdapter(
+                                  child: _Earlier(
+                                    chat: chat,
+                                    onLoad: _loadEarlier,
+                                  ),
+                                ),
+                              SliverPadding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
+                                sliver: SliverList.builder(
+                                  itemCount: chat.earlier,
+                                  itemBuilder: (context, index) =>
+                                      _entry(entries[chat.earlier - 1 - index]),
+                                ),
+                              ),
+                              SliverPadding(
+                                key: _opened,
+                                padding: EdgeInsets.fromLTRB(
+                                  12,
+                                  chat.hasEarlier || chat.earlier > 0 ? 0 : 12,
+                                  12,
+                                  4,
+                                ),
+                                sliver: SliverList.builder(
+                                  itemCount: entries.length - chat.earlier,
+                                  itemBuilder: (context, index) =>
+                                      _entry(entries[chat.earlier + index]),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
-                    SliverPadding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      sliver: SliverList.builder(
-                        itemCount: chat.earlier,
-                        itemBuilder: (context, index) =>
-                            _entry(entries[chat.earlier - 1 - index]),
-                      ),
-                    ),
-                    SliverPadding(
-                      key: _opened,
-                      padding: EdgeInsets.fromLTRB(
-                        12,
-                        chat.hasEarlier || chat.earlier > 0 ? 0 : 12,
-                        12,
-                        4,
-                      ),
-                      sliver: SliverList.builder(
-                        itemCount: entries.length - chat.earlier,
-                        itemBuilder: (context, index) =>
-                            _entry(entries[chat.earlier + index]),
-                      ),
-                    ),
-                  ],
-                ),
-                ),
-                ),
               ),
               // Over the list's own corner, so it covers neither the working
               // line nor the box, which sit below the list.
@@ -1902,87 +1924,88 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 Semantics(
                   container: true,
                   child: Actions(
-                  actions: {PasteTextIntent: _PictureOrText(_pastePicture)},
-                  child: TextField(
-                    contextMenuBuilder: _contextMenu,
-                    contentInsertionConfiguration:
-                        ContentInsertionConfiguration(
-                          allowedMimeTypes: const [
-                            'image/png',
-                            'image/jpeg',
-                            'image/gif',
-                            'image/webp',
-                          ],
-                          onContentInserted: (content) =>
-                              unawaited(_inserted(content)),
+                    actions: {PasteTextIntent: _PictureOrText(_pastePicture)},
+                    child: TextField(
+                      contextMenuBuilder: _contextMenu,
+                      contentInsertionConfiguration:
+                          ContentInsertionConfiguration(
+                            allowedMimeTypes: const [
+                              'image/png',
+                              'image/jpeg',
+                              'image/gif',
+                              'image/webp',
+                            ],
+                            onContentInserted: (content) =>
+                                unawaited(_inserted(content)),
+                          ),
+                      controller: _input,
+                      focusNode: _inputFocus,
+                      // Gboard's own Enter sends too when Enter is what sends.
+                      textInputAction: chatEnterSends.value
+                          ? TextInputAction.send
+                          : null,
+                      onSubmitted: (_) {
+                        // Not while the list of commands is open: a half-typed
+                        // /com is a pick still being made.
+                        if (_sendable && !_menuOpen.value) _send();
+                      },
+                      // Shut only for a session that cannot be typed into at
+                      // all. A box shut for a moment between turns drops keys
+                      // and loses the focus, so what is typed then went
+                      // nowhere; the text waits instead, and [open] gates only
+                      // Send.
+                      enabled: !readOnly,
+                      minLines: 1,
+                      // Room for a short code block before it scrolls.
+                      maxLines: 8,
+                      keyboardType: TextInputType.multiline,
+                      textCapitalization: TextCapitalization.sentences,
+                      // termul's TuiInput look — its ❯ prompt in the accent — on
+                      // a field that takes several lines and can be shut, which
+                      // TuiInput does not.
+                      decoration: InputDecoration(
+                        isDense: true,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        disabledBorder: InputBorder.none,
+                        filled: false,
+                        contentPadding: const EdgeInsets.symmetric(vertical: 6),
+                        // One line, cut: at a large text size on a phone a hint
+                        // that wraps grows the box past the room the keyboard
+                        // leaves.
+                        hintMaxLines: 1,
+                        prefixText: '❯ ',
+                        prefixStyle: TextStyle(
+                          fontFamily: TermulFonts.mono,
+                          color: TermulThemeData.of(context).palette.accent,
                         ),
-                    controller: _input,
-                    focusNode: _inputFocus,
-                    // Gboard's own Enter sends too when Enter is what sends.
-                    textInputAction: chatEnterSends.value
-                        ? TextInputAction.send
-                        : null,
-                    onSubmitted: (_) {
-                      // Not while the list of commands is open: a half-typed
-                      // /com is a pick still being made.
-                      if (_sendable && !_menuOpen.value) _send();
-                    },
-                    // Shut only for a session that cannot be typed into at
-                    // all. A box shut for a moment between turns drops keys
-                    // and loses the focus, so what is typed then went
-                    // nowhere; the text waits instead, and [open] gates only
-                    // Send.
-                    enabled: !readOnly,
-                    minLines: 1,
-                    // Room for a short code block before it scrolls.
-                    maxLines: 8,
-                    keyboardType: TextInputType.multiline,
-                    textCapitalization: TextCapitalization.sentences,
-                    // termul's TuiInput look — its ❯ prompt in the accent — on
-                    // a field that takes several lines and can be shut, which
-                    // TuiInput does not.
-                    decoration: InputDecoration(
-                      isDense: true,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      disabledBorder: InputBorder.none,
-                      filled: false,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 6),
-                      // One line, cut: at a large text size on a phone a hint
-                      // that wraps grows the box past the room the keyboard
-                      // leaves.
-                      hintMaxLines: 1,
-                      prefixText: '❯ ',
-                      prefixStyle: TextStyle(
-                        fontFamily: TermulFonts.mono,
-                        color: TermulThemeData.of(context).palette.accent,
+                        hintText: readOnly
+                            ? 'Read-only: “${watching.name}” cannot be typed into '
+                                  'from here'
+                            : watching != null
+                            ? 'Message “${watching.name}”…'
+                            : composing
+                            ? 'Start a new chat…'
+                            : chat.waitingForTranscript
+                            ? 'Waiting for the session to write anything…'
+                            : chat.ready
+                            ? 'Ask Claude…'
+                            : connected
+                            ? 'Starting Claude on the host…'
+                            : 'Connect this session first',
                       ),
-                      hintText: readOnly
-                          ? 'Read-only: “${watching.name}” cannot be typed into '
-                                'from here'
-                          : watching != null
-                          ? 'Message “${watching.name}”…'
-                          : composing
-                          ? 'Start a new chat…'
-                          : chat.waitingForTranscript
-                          ? 'Waiting for the session to write anything…'
-                          : chat.ready
-                          ? 'Ask Claude…'
-                          : connected
-                          ? 'Starting Claude on the host…'
-                          : 'Connect this session first',
+                      // A token deleted takes its card with it.
+                      onChanged: (_) => setState(() {
+                        final synced = _draft.sync(
+                          _input.value,
+                          _chat.nextPicture,
+                        );
+                        if (synced != _input.value) _input.value = synced;
+                      }),
                     ),
-                    // A token deleted takes its card with it.
-                    onChanged: (_) => setState(() {
-                      final synced = _draft.sync(
-                        _input.value,
-                        _chat.nextPicture,
-                      );
-                      if (synced != _input.value) _input.value = synced;
-                    }),
                   ),
-                )),
+                ),
                 Row(
                   children: [
                     IconButton(
@@ -2292,7 +2315,8 @@ class _Empty extends StatelessWidget {
               FittedBox(
                 fit: BoxFit.scaleDown,
                 child: TuiButton(
-                  label: 'Sessions on this host', logName: 'Sessions on this host',
+                  label: 'Sessions on this host',
+                  logName: 'Sessions on this host',
                   prefix: '▸',
                   variant: TuiButtonVariant.ghost,
                   onPressed: show,
@@ -2353,9 +2377,8 @@ Widget _drawEntry(
     compacted: compacted,
     onTapLink: onTapLink,
   ),
-  final ChatQuestion q => question == null
-      ? const SizedBox.shrink()
-      : question(q),
+  final ChatQuestion q =>
+    question == null ? const SizedBox.shrink() : question(q),
 };
 
 /// One level of sub-agent views over a chat: the view's own chat, and what the
@@ -2407,7 +2430,8 @@ class _SubAgentPageState extends State<_SubAgentView>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _resumed = WidgetsBinding.instance.lifecycleState != AppLifecycleState.paused &&
+    _resumed =
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.paused &&
         WidgetsBinding.instance.lifecycleState != AppLifecycleState.hidden &&
         WidgetsBinding.instance.lifecycleState != AppLifecycleState.inactive;
     _chat.addListener(_onChanged);
@@ -2417,9 +2441,8 @@ class _SubAgentPageState extends State<_SubAgentView>
   /// Shown only when this is the level on top, its tab is in front — a hidden
   /// tab turns its tickers off — and the app is: otherwise the host is not
   /// asked for anything, and it is asked once at once when it is shown again.
-  void _report() => _chat.setSubVisible(
-    _resumed && TickerMode.valuesOf(context).enabled,
-  );
+  void _report() =>
+      _chat.setSubVisible(_resumed && TickerMode.valuesOf(context).enabled);
 
   @override
   void didChangeDependencies() {
@@ -2447,7 +2470,8 @@ class _SubAgentPageState extends State<_SubAgentView>
     if (!mounted) return;
     final grew = _chat.entries.length != _drawn;
     _drawn = _chat.entries.length;
-    final following = !_scroll.hasClients ||
+    final following =
+        !_scroll.hasClients ||
         _scroll.position.maxScrollExtent - _scroll.position.pixels <= 2;
     setState(() {});
     // Live: what it adds is followed while the reader is at the end, and left
@@ -2503,21 +2527,21 @@ class _SubAgentPageState extends State<_SubAgentView>
                             : 'Back to $crumb',
                         excludeSemantics: true,
                         child: InkWell(
-                        onTap: i == crumbs.length - 1
-                            ? null
-                            : () => widget.onBackTo(i),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          child: Text(
-                            crumb,
-                            maxLines: 1,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontWeight: i == crumbs.length - 1
-                                  ? FontWeight.w600
-                                  : null,
+                          onTap: i == crumbs.length - 1
+                              ? null
+                              : () => widget.onBackTo(i),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            child: Text(
+                              crumb,
+                              maxLines: 1,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: i == crumbs.length - 1
+                                    ? FontWeight.w600
+                                    : null,
+                              ),
                             ),
                           ),
-                        ),
                         ),
                       ),
                     ],
@@ -2547,7 +2571,8 @@ class _SubAgentPageState extends State<_SubAgentView>
                             ),
                           );
                         }
-                        final entry = entries[index - (chat.hasEarlier ? 1 : 0)];
+                        final entry =
+                            entries[index - (chat.hasEarlier ? 1 : 0)];
                         return _drawEntry(
                           entry,
                           chat: chat,
@@ -2702,15 +2727,22 @@ class _Bubble extends StatelessWidget {
           child: Wrap(
             spacing: 8,
             children: [
-              TuiButton(label: 'Retry', logName: 'Retry', prefix: '↻', onPressed: onRetry),
+              TuiButton(
+                label: 'Retry',
+                logName: 'Retry',
+                prefix: '↻',
+                onPressed: onRetry,
+              ),
               if (onChooseFolder != null)
                 TuiButton(
-                  label: 'Choose another folder', logName: 'Choose another folder',
+                  label: 'Choose another folder',
+                  logName: 'Choose another folder',
                   variant: TuiButtonVariant.ghost,
                   onPressed: onChooseFolder,
                 ),
               TuiButton(
-                label: 'Remove', logName: 'Remove',
+                label: 'Remove',
+                logName: 'Remove',
                 variant: TuiButtonVariant.ghost,
                 onPressed: onRemove,
               ),
@@ -3121,17 +3153,17 @@ class _ToolRowState extends State<_ToolRow> {
                           if (_ToolRow._resultTree(run) case final tree?)
                             _ToolInput._tree(context, 'result', tree)
                           else
-                          _block(
-                            context,
-                            'result',
-                            SelectableText(
-                              _ToolRow._unquoted(result),
-                              style: mono.copyWith(
-                                color: run.failed ? p.red : null,
+                            _block(
+                              context,
+                              'result',
+                              SelectableText(
+                                _ToolRow._unquoted(result),
+                                style: mono.copyWith(
+                                  color: run.failed ? p.red : null,
+                                ),
                               ),
+                              copy: _ToolRow._unquoted(result),
                             ),
-                            copy: _ToolRow._unquoted(result),
-                          ),
                         ],
                       ],
                     ),
@@ -3626,9 +3658,7 @@ class _JumpToLatest extends StatelessWidget {
   Widget build(BuildContext context) => Semantics(
     container: true,
     button: true,
-    label: arrived > 0
-        ? 'Jump to latest, $arrived new'
-        : 'Jump to latest',
+    label: arrived > 0 ? 'Jump to latest, $arrived new' : 'Jump to latest',
     excludeSemantics: true,
     child: TuiButton(
       label: arrived > 0 ? 'Latest · $arrived new' : 'Latest',
@@ -3657,8 +3687,10 @@ class _Checklist extends StatelessWidget {
     final done = chat.tasksDone;
     // The ones in progress first, then the pending, shown in task order.
     final shown = {
-      ...[...open.where((t) => t.inProgress), ...open.where((t) => !t.inProgress)]
-          .take(_lines),
+      ...[
+        ...open.where((t) => t.inProgress),
+        ...open.where((t) => !t.inProgress),
+      ].take(_lines),
     };
     // Counted for what they are: more than the lines hold of the ones in
     // progress is possible too.
@@ -3693,12 +3725,7 @@ class _Checklist extends StatelessWidget {
           // As Claude Code's view heads its list: 19 tasks (11 done, 3 in
           // progress, 5 open), the empty counts left out.
           line(
-            '${chat.tasksTotal} ${chat.tasksTotal == 1 ? 'task' : 'tasks'} (${[
-              if (done > 0) '$done done',
-              if (chat.tasksInProgress > 0)
-                '${chat.tasksInProgress} in progress',
-              if (chat.tasksPending > 0) '${chat.tasksPending} open',
-            ].join(', ')})',
+            '${chat.tasksTotal} ${chat.tasksTotal == 1 ? 'task' : 'tasks'} (${[if (done > 0) '$done done', if (chat.tasksInProgress > 0) '${chat.tasksInProgress} in progress', if (chat.tasksPending > 0) '${chat.tasksPending} open'].join(', ')})',
             tone: TuiTextTone.muted,
           ),
           for (final (i, task) in open.where(shown.contains).indexed)
@@ -4316,7 +4343,12 @@ class _FolderPickerState extends State<_FolderPicker> {
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-        child: TuiText(label, size: 12, maxLines: 1, overflow: TextOverflow.ellipsis),
+        child: TuiText(
+          label,
+          size: 12,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
       ),
     );
     final up = _at == '/'
@@ -4329,11 +4361,16 @@ class _FolderPickerState extends State<_FolderPicker> {
       maxWidth: 440,
       actions: [
         TuiButton(
-          label: 'Cancel', logName: 'Cancel',
+          label: 'Cancel',
+          logName: 'Cancel',
           variant: TuiButtonVariant.ghost,
           onPressed: () => Navigator.pop(context),
         ),
-        TuiButton(label: 'Use this folder', logName: 'Use this folder', onPressed: _use),
+        TuiButton(
+          label: 'Use this folder',
+          logName: 'Use this folder',
+          onPressed: _use,
+        ),
       ],
       child: SizedBox(
         height: 340,
@@ -4365,7 +4402,11 @@ class _FolderPickerState extends State<_FolderPicker> {
               child: ListView(
                 children: [
                   if (widget.recent.isNotEmpty) ...[
-                    const TuiText('Earlier sessions ran in', size: 11, tone: TuiTextTone.dim),
+                    const TuiText(
+                      'Earlier sessions ran in',
+                      size: 11,
+                      tone: TuiTextTone.dim,
+                    ),
                     for (final folder in widget.recent)
                       row(folder, () => Navigator.pop(context, folder)),
                     const SizedBox(height: 8),
@@ -4552,9 +4593,18 @@ class _SessionRail extends StatelessWidget {
         ? snapshot.error
         : null;
     final rows = snapshot.data ?? const <ClaudeAgent>[];
-    final pinned = [for (final a in rows) if (a.pinned) a];
-    final running = [for (final a in rows) if (!a.pinned && a.live) a];
-    final finished = [for (final a in rows) if (!a.pinned && !a.live) a];
+    final pinned = [
+      for (final a in rows)
+        if (a.pinned) a,
+    ];
+    final running = [
+      for (final a in rows)
+        if (!a.pinned && a.live) a,
+    ];
+    final finished = [
+      for (final a in rows)
+        if (!a.pinned && !a.live) a,
+    ];
     final groups = [
       for (final g in [pinned, running, finished])
         if (g.isNotEmpty) g,
@@ -4667,10 +4717,7 @@ class _UsagePopup extends StatelessWidget {
             children: [
               if (used != null && used.recounting) ...[
                 row('Context  compacted', bold: true),
-                row(
-                  'Counted again at the next reply',
-                  tone: TuiTextTone.dim,
-                ),
+                row('Counted again at the next reply', tone: TuiTextTone.dim),
                 if (used.model != null) row(used.model!, tone: TuiTextTone.dim),
                 const SizedBox(height: 6),
               ] else if (used != null) ...[
@@ -4868,14 +4915,12 @@ class _SessionList extends StatelessWidget {
     return TuiChatSessionStatus.done;
   }
 
-  static String _statusLabel(ClaudeAgent agent) =>
-      switch (statusOf(agent)) {
-        TuiChatSessionStatus.working => 'Working',
-        TuiChatSessionStatus.waiting =>
-          'Waiting for ${agent.waitingText ?? 'you'}',
-        TuiChatSessionStatus.done => agent.live ? 'Done, idle' : 'Finished',
-        TuiChatSessionStatus.stopped => 'Stopped',
-      };
+  static String _statusLabel(ClaudeAgent agent) => switch (statusOf(agent)) {
+    TuiChatSessionStatus.working => 'Working',
+    TuiChatSessionStatus.waiting => 'Waiting for ${agent.waitingText ?? 'you'}',
+    TuiChatSessionStatus.done => agent.live ? 'Done, idle' : 'Finished',
+    TuiChatSessionStatus.stopped => 'Stopped',
+  };
 
   /// As the page last asked for them; null before the session first came
   /// up.
@@ -4949,7 +4994,8 @@ class _SessionList extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.all(8),
             child: TuiButton(
-              label: 'The list may be out of date: it could not be '
+              label:
+                  'The list may be out of date: it could not be '
                   'refreshed. Tap to try again.',
               logName: 'Refresh stale sessions',
               prefix: '⚠',

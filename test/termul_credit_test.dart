@@ -41,7 +41,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final launcher = _Launcher();
     UrlLauncherPlatform.instance = launcher;
-    await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+    await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'about')));
     await tester.pumpAndSettle();
 
     final credit = find.bySemanticsLabel(

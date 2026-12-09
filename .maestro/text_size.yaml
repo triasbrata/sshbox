@@ -18,6 +18,7 @@ env:
 - takeScreenshot: text-size-home-default
 
 - tapOn: "Settings"
+- tapOn: "Terminal, .*"
 - scrollUntilVisible:
     element:
       text: "Set the UI text size"
@@ -43,9 +44,11 @@ env:
 # Settings still scrolls to its end and comes back.
 - scrollUntilVisible:
     element:
-      text: "(?i)about.*"
+      text: "(?i)programs may copy.*"
     direction: DOWN
     timeout: 30000
+# The section page, then the list, then Home.
+- back
 - back
 
 # Home at the largest size: the card still there, and still a way in.

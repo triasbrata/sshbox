@@ -668,4 +668,65 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
   );
+
+  group('cycling windows with the backtick', () {
+    Future<void> chord(
+      WidgetTester tester, {
+      bool shift = false,
+      bool control = false,
+    }) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      if (control) {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      }
+      await tester.sendKeyEvent(
+        LogicalKeyboardKey.backquote,
+        physicalKey: PhysicalKeyboardKey.backquote,
+      );
+      if (control) await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await _settle(tester);
+    }
+
+    Future<_Runner> twoWindows(WidgetTester tester) async {
+      final runner = await _start(tester, _Shell());
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await _settle(tester);
+      runner.say.add(const WindowOpened(1, 1));
+      await _settle(tester);
+      runner.activated.clear();
+      return runner;
+    }
+
+    testWidgets('⌘` brings the next window in front, ⌘⇧` the one before', (
+      tester,
+    ) async {
+      final runner = await twoWindows(tester);
+      runner.say.add(const WindowFocused(1));
+      await _settle(tester);
+      await chord(tester);
+      expect(runner.activated, [0]);
+      runner.say.add(const WindowFocused(0));
+      await _settle(tester);
+      await chord(tester, shift: true);
+      expect(runner.activated, [0, 1]);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets(
+      'with one window it does nothing, and Ctrl with it is not the chord',
+      (tester) async {
+        final runner = await _start(tester, _Shell());
+        await chord(tester);
+        expect(runner.activated, isEmpty);
+        final two = await twoWindows(tester);
+        await chord(tester, control: true);
+        expect(two.activated, isEmpty);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+  });
 }

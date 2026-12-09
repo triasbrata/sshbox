@@ -31,6 +31,11 @@ class AppDelegate: FlutterAppDelegate {
   @IBAction func zoomOut(_ sender: Any?) { menu("zoomOut") }
   @IBAction func zoomReset(_ sender: Any?) { menu("zoomReset") }
 
+  /// Window › Cycle Through Windows (⌘`) and its reverse (⌘⇧`). Dart takes
+  /// the keys first, so a click is what lands here; it knows the windows.
+  @IBAction func cycleWindows(_ sender: Any?) { menu("cycleWindows") }
+  @IBAction func cycleWindowsBack(_ sender: Any?) { menu("cycleWindowsBack") }
+
   private func menu(_ method: String) {
     // The engine's, which every window shares: the first window may be gone.
     guard

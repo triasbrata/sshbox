@@ -703,6 +703,43 @@ void main() {
       await tester.pumpAndSettle(const Duration(seconds: 5));
     }, variant: TargetPlatformVariant({TargetPlatform.windows}));
 
+    // #431 L8, on the Windows job's real NTFS (e2e.yml, windows-folder): a
+    // Linux host's names that Windows cannot hold are skipped with a reason
+    // each and nothing of them reaches the disk. Written down, `a:b` would be a
+    // hidden stream of `a`, CON and NUL a device, and `x.` the file `x`.
+    testWidgets('on Windows, names Windows cannot hold are skipped with their '
+        'reasons and leave nothing on the disk', (tester) async {
+      final target = dest();
+      useFakeSaveDialog(null).directory = target.path;
+      final browser = FakeFileBrowser()
+        ..putBinary('/home/me/dev/CON', [1])
+        ..putBinary('/home/me/dev/nul.txt', [2])
+        ..putBinary('/home/me/dev/a:b', [3])
+        ..putBinary('/home/me/dev/x.', [4])
+        ..putBinary('/home/me/dev/ok.bin', [5]);
+      await _pump(tester, browser);
+      await run(tester);
+
+      final names = Directory('${target.path}/dev')
+          .listSync()
+          .map((e) => e.path.split(RegExp(r'[\\/]')).last)
+          .toSet();
+      expect(names, {'main.dart', 'ok.bin'}, reason: 'something else was made');
+      expect(File('${target.path}/dev/ok.bin').readAsBytesSync(), [5]);
+      for (final skipped in [
+        'CON (a name Windows keeps for a device)',
+        'nul.txt (a name Windows keeps for a device)',
+        'a:b (a character Windows does not allow)',
+        'x. (Windows drops its last dot or space)',
+      ]) {
+        expect(find.textContaining(skipped), findsOneWidget, reason: skipped);
+      }
+      expect(transfers.items.first.note, '2 files, 0 failed, 4 skipped');
+      expect(find.text('Saved dev'), findsNothing);
+      await tester.tap(find.bySemanticsLabel('OK'));
+      await tester.pumpAndSettle(const Duration(seconds: 5));
+    }, variant: TargetPlatformVariant({TargetPlatform.windows}));
+
     testWidgets('on Linux, the same names all come down', (tester) async {
       final target = dest();
       useFakeSaveDialog(null).directory = target.path;

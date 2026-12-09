@@ -37,3 +37,11 @@ recently unpacked lines are packed again as newer ones are read.
 `Terminal.write` and after a reflow. Measured at 10000 lines of typical output:
 80 columns 19.5 MB to 0.55 MB, 120 columns 19.5 to 0.62, 250 columns 39.1 to 0.92.
 Tests: test/xterm_line_pack_test.dart. Not in upstream xterm2.
+
+## CSI 21 t is not answered
+
+`CSI 21 t` (report window title) is ignored, as `20 t` already was. The title is
+what a program set with OSC 0 or 2, and the report writes it to the program's
+input, so a file shown with `cat` could put text, a command and a newline
+among them, at the shell's prompt. Tests: test/terminal_title_report_test.dart.
+Not in upstream xterm2.

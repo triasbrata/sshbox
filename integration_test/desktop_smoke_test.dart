@@ -25,7 +25,14 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart'
-    show DropdownButton, IconButton, Icons, InkWell, TextField, Tooltip;
+    show
+        DropdownButton,
+        IconButton,
+        Icons,
+        InkWell,
+        ListTile,
+        TextField,
+        Tooltip;
 import 'package:flutter/rendering.dart'
     show OffsetLayer, RenderParagraph, SemanticsBinding;
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
@@ -35,7 +42,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/main.dart' as app;
 import 'package:sshbox/src/chat/claude_chat.dart' show ChatNotice, ChatSaid;
+import 'package:sshbox/src/data/draft_store.dart' show DraftStore;
 import 'package:sshbox/src/data/host_repository.dart';
+import 'package:sshbox/src/data/known_host_store.dart' show KnownHostStore;
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/files/file_browser.dart'
     show FileBrowser, RemoteEntry, RemoteEntryKind;
@@ -73,17 +82,24 @@ import 'package:sshbox/src/ui/termul/tui_checkbox.dart' show TuiCheckbox;
 import 'package:sshbox/src/ui/termul/tui_toast.dart' show TuiToastCard;
 import 'package:sshbox/src/ui/termul/tui_code_editor.dart' show TuiFindBar;
 import 'package:sshbox/src/ui/termul/tui_dialog.dart' show TuiDialog;
+import 'package:sshbox/src/ui/settings_index.dart' show settingsSection;
+import 'package:sshbox/src/ui/termul/termul_theme.dart' show TermulThemeData;
+import 'package:sshbox/src/ui/termul/tui_input.dart' show TuiInput;
+import 'package:sshbox/src/ui/termul/tui_side_list.dart' show TuiSideList;
 import 'package:sshbox/src/ui/settings_page.dart'
     show
         SettingsPage,
         ClipboardWrite,
         clipboardWrite,
         localOpenCommand,
+        closeKeepsTmux,
         localTmux,
+        tmuxSessionLimit,
         maxFontSize,
         terminalFonts,
         terminalSettings;
 import 'package:sshbox/src/ui/termul/tui_slider.dart' show TuiSlider;
+import 'package:sshbox/src/ui/termul/tui_button.dart' show TuiButton;
 import 'package:sshbox/src/ui/termul/tui_switch.dart' show TuiSwitch;
 import 'package:sshbox/src/ui/text_size.dart';
 import 'package:re_editor/re_editor.dart' show CodeEditor;
@@ -414,18 +430,33 @@ Future<void> _pick(WidgetTester tester, String item) async {
 /// Settings, opened from Home and slid all the way in. Scrolled sooner, a
 /// drag lands on what Home still shows beneath it — its tab strip is a list
 /// too, and first in the tree.
-Future<void> _settings(WidgetTester tester) async {
+///
+/// A wide window opens the section last used, so [section] is set first: the
+/// settings a test goes for are in it as soon as the page is up.
+Future<void> _settings(
+  WidgetTester tester, [
+  String section = 'terminal',
+]) async {
+  await settingsSection.choose(section);
   await tester.tap(find.byTooltip('Settings'));
   // Waited for, not assumed after a fixed time: on 22.04's runner Settings
   // was not on screen yet 600 ms after the tap.
   await _until(
     tester,
-    () =>
-        find.text('LOOK · TERMINAL · KEYBOARD · PRIVACY').evaluate().isNotEmpty,
+    () => find.byType(SettingsPage).evaluate().isNotEmpty,
     'Settings to open',
   );
   await tester.pump(const Duration(milliseconds: 600));
 }
+
+/// The scroll of one Settings section, which the page holds apart from its
+/// list of sections.
+Finder _settingsScroll(String section) => find
+    .descendant(
+      of: find.byKey(ValueKey('settings-scroll:$section')),
+      matching: find.byType(Scrollable),
+    )
+    .first;
 
 /// Back from Settings to Home, and Settings all the way gone. Home's card is
 /// found while Settings is still sliding out over it, and a tap on it then
@@ -820,25 +851,37 @@ final _winSshSkip = !Platform.isWindows
     : null;
 
 /// A tab on the job's own sshd, connected and showing a prompt.
-Future<TerminalView> _winSshTab(WidgetTester tester) async {
+Future<TerminalView> _winSshTab(WidgetTester tester) =>
+    _sshTab(tester, id: 'e2e-ssh-win', label: 'e2e sshd');
+
+/// [_winSshTab] under any id and label, on any platform whose job has the sshd
+/// (SSH_USER and SSH_PASSWORD): the host saved with its password, its card
+/// tapped, the host key trusted.
+Future<TerminalView> _sshTab(
+  WidgetTester tester, {
+  required String id,
+  required String label,
+  bool password = true,
+}) async {
   final user = Platform.environment['SSH_USER']!;
-  final password = Platform.environment['SSH_PASSWORD']!;
+  final secret = Platform.environment['SSH_PASSWORD']!;
   final secrets = KeystoreSecretStore();
   final hosts = HostRepository(secrets);
-  const id = 'e2e-ssh-win';
-  await secrets
-      .write(SecretKeys.password(id), password)
-      .timeout(
-        const Duration(seconds: 30),
-        onTimeout: () => fail('the credential store never took the password'),
-      );
+  if (password) {
+    await secrets
+        .write(SecretKeys.password(id), secret)
+        .timeout(
+          const Duration(seconds: 30),
+          onTimeout: () => fail('the credential store never took the password'),
+        );
+  }
   await hosts.upsert(
-    HostProfile(id: id, label: 'e2e sshd', host: '127.0.0.1', username: user),
+    HostProfile(id: id, label: label, host: '127.0.0.1', username: user),
   );
   addTearDown(() => hosts.delete(id));
   await _launch(tester);
   await _closeTabs(tester);
-  await tester.tap(_homeCard('e2e sshd'));
+  await tester.tap(_homeCard(label));
   TerminalView? view() => find
       .byType(TerminalView)
       .evaluate()
@@ -2308,6 +2351,85 @@ Future<void> _killSshboxTmux() async {
   }
 }
 
+/// Every session on this run's private tmux server, by name (#447).
+Future<List<String>> _tmuxNames() async {
+  final listed = await Process.run('tmux', [
+    'list-sessions',
+    '-F',
+    '#{session_name}',
+  ]);
+  return '${listed.stdout}'.split('\n').where((n) => n.isNotEmpty).toList();
+}
+
+/// The sessions Jeansh made, by name.
+Future<List<String>> _sshboxNames() async => [
+  for (final name in await _tmuxNames())
+    if (name.startsWith('sshbox-')) name,
+];
+
+/// Sessions of a user's own, made by hand on the run's tmux server.
+Future<void> _tmuxMake(List<String> names) async {
+  for (final name in names) {
+    // A server just killed by the test before can still be going down.
+    ProcessResult? made;
+    for (var i = 0; i < 8; i++) {
+      final logs = Directory.systemTemp.createTempSync('tmuxlog');
+      made = await Process.run(
+        'sh',
+        [
+          '-c',
+          'exec tmux -vv -f /dev/null new-session -d -s "\$1" -x 80 -y 24 '
+              '</dev/null; true',
+          'sh',
+          name,
+        ],
+        environment: {'TERM': 'xterm-256color'},
+        workingDirectory: logs.path,
+      );
+      if (made.exitCode != 0) {
+        for (final f in logs.listSync().whereType<File>()) {
+          final lines = f.readAsLinesSync();
+          debugPrint(
+            'tmux log ${f.uri.pathSegments.last}: '
+            '${lines.skip(lines.length > 25 ? lines.length - 25 : 0).join(" | ")}',
+          );
+        }
+      }
+      if (made.exitCode == 0) break;
+      debugPrint(
+        'tmux new-session $name try $i: ${made.exitCode} ${made.stderr}; '
+        'TERM=${Platform.environment['TERM']} '
+        'TMUX_TMPDIR=${Platform.environment['TMUX_TMPDIR']} '
+        'sockets: ${Process.runSync('sh', ['-c', 'ls -la \$TMUX_TMPDIR/tmux-*/ 2>&1; tmux -V; tail -n 12 /tmux-server-*.log 2>&1 | cut -c1-160; ps -eo pid,args | grep "[t]mux" | cut -c1-120']).stdout}',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 750));
+    }
+    expect(made!.exitCode, 0, reason: 'tmux new-session $name: ${made.stderr}');
+  }
+}
+
+/// This run's tmux server gone, with whatever a test left on it.
+Future<void> _tmuxEnd() async {
+  await Process.run('tmux', ['kill-server']);
+  await Future<void>.delayed(const Duration(seconds: 1));
+}
+
+/// Whether text reading [part] shows at any moment of the next [within],
+/// looked for every 100 ms: a toast lives a second.
+Future<bool> _toastSeen(
+  WidgetTester tester,
+  String part, {
+  Duration within = const Duration(seconds: 2),
+}) async {
+  final end = DateTime.now().add(within);
+  while (true) {
+    if (_textHas(part).evaluate().isNotEmpty) return true;
+    if (DateTime.now().isAfter(end)) return false;
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await tester.pump();
+  }
+}
+
 /// What the one pane of this run's private tmux server is running in the
 /// foreground, as tmux names it: `bash`, `cat`.
 Future<String> _paneCommand() async {
@@ -2599,15 +2721,11 @@ void main() {
     await _shot(tester, 'desktop-terminal-default');
     await _closeTabs(tester);
 
-    await _settings(tester);
+    await _settings(tester, 'terminal');
     await _shot(tester, 'desktop-settings-default');
-    // Settings' own list: Home's tab strip under it is a list too.
-    final page = find
-        .descendant(
-          of: find.byType(SettingsPage),
-          matching: find.byType(Scrollable),
-        )
-        .first;
+    // The Terminal section's own scroll: Home's tab strip under it is a list
+    // too.
+    final page = _settingsScroll('terminal');
     await tester.scrollUntilVisible(
       _label('UI text size'),
       300,
@@ -2627,7 +2745,11 @@ void main() {
     await _shot(tester, 'desktop-settings-largest');
 
     // Settings to its end at that size.
-    await tester.scrollUntilVisible(_label('About'), 300, scrollable: page);
+    await tester.scrollUntilVisible(
+      _label('Programs may copy to the clipboard'),
+      300,
+      scrollable: page,
+    );
     await tester.pumpAndSettle();
     await _backHome(tester);
     expect(
@@ -2681,6 +2803,7 @@ void main() {
   ) async {
     await _launch(tester);
 
+    await settingsSection.choose('updates');
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle(_settleStep);
 
@@ -2696,13 +2819,14 @@ void main() {
     await tester.scrollUntilVisible(
       _label('Check for updates'),
       300,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: _settingsScroll('updates'),
     );
     await tester.pumpAndSettle();
 
     // Desktop only: Android updates through Play, so this section is not built
     // there at all.
-    expect(_label('Updates'), findsOneWidget);
+    // The list's row and the section's own heading both say it.
+    expect(_label('Updates'), findsWidgets);
     expect(_label('Check for updates'), findsOneWidget);
 
     // With no JEANSH_UPDATE_HOST baked in — which is every build until the
@@ -3604,6 +3728,571 @@ touch '${done.path}'
         withOne,
         reason: 'a host saved with no password made an entry',
       );
+    },
+  );
+
+  // #434, Linux: Set up a key on a connected SSH tab, as a person does it.
+  // Right-click the tab, Edit session…, Set up a key instead, Generate: the
+  // panel shows the ssh-ed25519 line and its SHA256 fingerprint; Install on this
+  // host puts the line in the host's ~/.ssh/authorized_keys (the job's own sshd,
+  // StrictModes on, the directory and file made loose beforehand so sshd would
+  // refuse them as they are): ~/.ssh comes out 0700 and the file 0600, Test
+  // signs in with the key alone, Save keeps it, and with the password gone the
+  // host still connects. The negatives: installing again says the host already
+  // trusts the key and the file is as it was; two passphrases that differ make
+  // no key; the Home card's Edit has no Set up a key instead and its key panel
+  // no Install. Mutations: the dedupe off gives a second line; no chmod leaves
+  // sshd refusing the key at Test.
+  _test(
+    'a key made in Edit session is installed on the host, tested, saved and '
+    'signs in alone',
+    skip: !Platform.isLinux
+        ? 'the private sshd and its authorized_keys are the Linux job\'s'
+        : Platform.environment['CI'] != 'true' ||
+              (Platform.environment['SSH_USER'] ?? '').isEmpty ||
+              (Platform.environment['SSH_PASSWORD'] ?? '').isEmpty
+        ? 'needs the job\'s own sshd and its throwaway user'
+        : null,
+    (tester) async {
+      final user = Platform.environment['SSH_USER']!;
+      Future<String> asUser(String script) async {
+        final r = await Process.run('sudo', [
+          '-H',
+          '-u',
+          user,
+          'sh',
+          '-c',
+          script,
+        ]);
+        expect(r.exitCode, 0, reason: '$script: ${r.stderr}');
+        return '${r.stdout}'.trim();
+      }
+
+      // Loose, as a careless setup leaves them: sshd's StrictModes refuses a
+      // world-writable authorized_keys and directory.
+      await asUser(
+        r'rm -rf "$HOME/.ssh"; mkdir -m 777 "$HOME/.ssh"; '
+        r': > "$HOME/.ssh/authorized_keys"; chmod 666 "$HOME/.ssh/authorized_keys"',
+      );
+      addTearDown(() => asUser(r'rm -rf "$HOME/.ssh"'));
+      const id = 'e2e-keygen';
+      final secrets = KeystoreSecretStore();
+      final view = await _sshTab(tester, id: id, label: 'e2e keygen');
+      expect(view.terminal.buffer.lines.length, greaterThan(0));
+
+      Future<void> editSession() async {
+        // Edit session… is in the terminal pane's own menu, a right-click in it.
+        await tester.tapAt(
+          tester.getCenter(find.byType(TerminalView).first),
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        await _pick(tester, 'Edit session…');
+        await _until(
+          tester,
+          () => _label('Sign-in').evaluate().isNotEmpty,
+          "the session's editor",
+        );
+      }
+
+      Future<void> toast(String text) => _until(
+        tester,
+        () => find.textContaining(text).evaluate().isNotEmpty,
+        'a toast saying "$text"',
+        timeout: const Duration(seconds: 30),
+      );
+
+      await editSession();
+      // The connected tab offers the key; nothing is made yet.
+      expect(_label('Install on this host'), findsNothing);
+      await tester.ensureVisible(_label('Set up a key instead'));
+      await tester.tap(_label('Set up a key instead'));
+      await _until(
+        tester,
+        () => _label('Generate').evaluate().isNotEmpty,
+        'the key generator',
+      );
+
+      // Negative: two passphrases that differ make no key.
+      final fields = find.byWidgetPredicate(
+        (w) => w is EditableText && w.obscureText,
+      );
+      await _until(
+        tester,
+        () => fields.evaluate().length >= 2,
+        'the passphrase fields',
+      );
+      await tester.enterText(fields.at(0), 'one');
+      await tester.enterText(fields.at(1), 'two');
+      await tester.tap(_label('Generate'));
+      await _until(
+        tester,
+        () => find
+            .textContaining('The two passphrases differ')
+            .evaluate()
+            .isNotEmpty,
+        'the passphrase mismatch to be said',
+      );
+      expect(find.byKey(const ValueKey('public-key-line')), findsNothing);
+      await tester.enterText(fields.at(0), '');
+      await tester.enterText(fields.at(1), '');
+
+      // Positive: Ed25519 is the default.
+      await tester.tap(_label('Generate'));
+      final lineFinder = find.byKey(const ValueKey('public-key-line'));
+      await _until(
+        tester,
+        () => lineFinder.evaluate().isNotEmpty,
+        'the public key panel',
+        timeout: const Duration(seconds: 60),
+      );
+      String panelLine() =>
+          (lineFinder.evaluate().first.widget as dynamic).data as String;
+      final line = panelLine();
+      expect(line, startsWith('ssh-ed25519 '));
+      final fingerprint =
+          (find
+                          .byKey(const ValueKey('public-key-fingerprint'))
+                          .evaluate()
+                          .first
+                          .widget
+                      as dynamic)
+                  .data
+              as String;
+      expect(fingerprint, startsWith('SHA256:'));
+
+      await tester.ensureVisible(_label('Install on this host'));
+      await tester.tap(_label('Install on this host'));
+      await toast('Key added');
+      expect(
+        await asUser(r'stat -c "%a" "$HOME/.ssh" "$HOME/.ssh/authorized_keys"'),
+        '700\n600',
+        reason: '~/.ssh and authorized_keys were not put right',
+      );
+      final keys = await asUser(r'cat "$HOME/.ssh/authorized_keys"');
+      expect(keys.split('\n').where((l) => l == line), hasLength(1));
+
+      // The offer to prove it: Test signs in with the key alone.
+      await _until(
+        tester,
+        () => _label('Test').evaluate().isNotEmpty,
+        'the offer to test the key',
+        timeout: const Duration(seconds: 30),
+      );
+      await tester.tap(_label('Test'));
+      await toast('Signed in with the key');
+
+      // Negative: installing again changes nothing.
+      final before = await asUser(r'sha256sum "$HOME/.ssh/authorized_keys"');
+      await tester.ensureVisible(_label('Install on this host'));
+      await tester.tap(_label('Install on this host'));
+      await toast('already trusts that key');
+      expect(await asUser(r'sha256sum "$HOME/.ssh/authorized_keys"'), before);
+      // The second offer to test is not wanted.
+      await _until(
+        tester,
+        () => _label('Cancel').evaluate().isNotEmpty,
+        'the second offer',
+      );
+      await tester.tap(_label('Cancel'));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(panelLine(), line, reason: 'a key was made anew');
+
+      // Save keeps the key, and with the password gone the host still opens.
+      await tester.ensureVisible(_label('Save'));
+      await tester.tap(_label('Save'));
+      await _until(
+        tester,
+        () => _label('Save').evaluate().isEmpty,
+        'the editor to close',
+      );
+      await secrets.write(SecretKeys.password(id), null);
+      await _closeTabs(tester);
+      await tester.tap(_homeCard('e2e keygen'));
+      TerminalView? shown() => find
+          .byType(TerminalView)
+          .evaluate()
+          .map((e) => e.widget as TerminalView)
+          .where((v) => v.focusNode?.hasFocus ?? false)
+          .firstOrNull;
+      await _until(
+        tester,
+        () {
+          if (_label('Trust').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust'));
+            return false;
+          }
+          final v = shown();
+          return v != null && _text(v).isNotEmpty;
+        },
+        'the host to connect with the key alone',
+        timeout: const Duration(seconds: 70),
+      );
+
+      // Negative: from Home's own Edit there is no connection to install on.
+      await _closeTabs(tester);
+      await tester.tapAt(
+        tester.getCenter(_homeCard('e2e keygen')),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await _pick(tester, 'Edit');
+      await _until(
+        tester,
+        () => _label('Generate key').evaluate().isNotEmpty,
+        "Home's editor",
+      );
+      expect(_label('Set up a key instead'), findsNothing);
+      await tester.ensureVisible(_label('Generate key'));
+      await tester.tap(_label('Generate key'));
+      await _until(
+        tester,
+        () => _label('Generate').evaluate().isNotEmpty,
+        'the generator',
+      );
+      await tester.tap(_label('Generate'));
+      await _until(
+        tester,
+        () => lineFinder.evaluate().isNotEmpty,
+        "Home's key panel",
+        timeout: const Duration(seconds: 60),
+      );
+      expect(_label('Copy public key'), findsOneWidget);
+      expect(_label('Install on this host'), findsNothing);
+    },
+  );
+
+  // #431 L2: CSI 21 t asks a terminal to report its window title, and the reply
+  // goes to the program as input, so a title a program set with OSC 2 comes back
+  // as keystrokes (xterm's old title-injection hole). The terminal no longer
+  // answers it; CSI 18 t, the text-area size, still does. A 2x2 in a Local shell
+  // with the tty raw and a program reading what the terminal sends: after a title
+  // is set and 21 t asked, nothing is read (the title is not typed), and after
+  // 18 t the size report is read. Mutation: the 21 t reply restored.
+  _test(
+    'CSI 21 t is not answered, so a window title is never typed back, and CSI '
+    '18 t still reports the size',
+    skip: Platform.isWindows ? _powershell : null,
+    (tester) async {
+      await _launch(tester);
+      final view = await _localShell(tester);
+      final dir = _shortScratch();
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final title = 'TITLE-$stamp-INJECT';
+      final read21 = File('${dir.path}/r21');
+      final read18 = File('${dir.path}/r18');
+      final done = File('${dir.path}/done');
+      // Raw and silent, so what the terminal sends back lands in a file and
+      // nothing else does. A reply comes a frame or so after the request (a
+      // first try that read at once saw the title come back in the NEXT read),
+      // so it is waited for before reading what is there.
+      _run(
+        view,
+        "stty raw -echo; printf '\\033]2;$title\\007'; "
+        "printf '\\033[21t'; sleep 2; timeout 1 cat > ${read21.path}; "
+        "printf '\\033[18t'; sleep 2; timeout 1 cat > ${read18.path}; "
+        'stty sane; : > ${done.path}',
+      );
+      await _until(
+        tester,
+        () => done.existsSync(),
+        'the shell to have asked and listened twice',
+        timeout: const Duration(seconds: 40),
+      );
+      final got21 = read21.readAsBytesSync();
+      final got18 = utf8.decode(read18.readAsBytesSync(), allowMalformed: true);
+      expect(
+        utf8.decode(got21, allowMalformed: true),
+        isNot(contains(title)),
+        reason: 'the window title was typed back as input',
+      );
+      expect(got21, isEmpty, reason: 'CSI 21 t was answered');
+      expect(
+        RegExp(r'\x1b\[8;\d+;\d+t').hasMatch(got18),
+        isTrue,
+        reason: 'CSI 18 t was not answered with the size: ${jsonEncode(got18)}',
+      );
+      await _closeTabs(tester);
+    },
+  );
+
+  // #431 M1: an unsaved edit of a host's file is a copy of what may be a
+  // secret (.env, authorized_keys), so it is kept in the Secret Service, one
+  // secret a host, and never in plain preferences; a host's deletion purges it.
+  // A 2x2 on a Local shell's file tab: a file opened and not touched keeps no
+  // draft (negative), an edit makes one in the Secret Service two seconds on
+  // and none in preferences (positive), and the edit undone removes it. And a
+  // saved host: its draft is gone with the host, another host's stays.
+  // Mutations: a copy of the draft also written to preferences fails the
+  // positive; a host purge that leaves the draft fails the last.
+  _test(
+    'an unsaved edit is a draft in the Secret Service and never in '
+    'preferences, and a host\'s deletion removes its drafts',
+    skip: Platform.isWindows ? _powershell : null,
+    (tester) async {
+      final secrets = KeystoreSecretStore();
+      Future<String> held(String hostId) async =>
+          await secrets.read(SecretKeys.drafts(hostId)) ?? '';
+      Future<List<String>> plainDrafts() async => [
+        for (final k in (await SharedPreferences.getInstance()).getKeys())
+          if (k.startsWith(DraftStore.legacyPrefix)) k,
+      ];
+
+      final k = await _EditorSave.start(tester, 'draft-test.txt');
+      // Negative: opened and not touched, no draft however long it waits.
+      await tester.pump(const Duration(seconds: 4));
+      expect(await held('local'), isNot(contains(k.name)));
+
+      // Positive: an edit is a draft in the Secret Service.
+      k.code().controller!.text = k.edited;
+      await tester.pump(const Duration(milliseconds: 300));
+      await _until(
+        tester,
+        () async => (await held('local')).contains(_EditorSave.mark),
+        'the edit to be kept as a draft in the Secret Service',
+        timeout: const Duration(seconds: 30),
+      );
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      expect(await plainDrafts(), isEmpty, reason: 'a draft in preferences');
+      expect(
+        prefs.getKeys().any(
+          (key) => '${prefs.get(key)}'.contains(_EditorSave.mark),
+        ),
+        isFalse,
+        reason: 'the edit is in plain preferences',
+      );
+
+      // The edit undone: the draft goes.
+      k.code().controller!.text = k.initial;
+      await tester.pump(const Duration(milliseconds: 300));
+      await _until(
+        tester,
+        () async => !(await held('local')).contains(_EditorSave.mark),
+        'an undone edit to leave no draft',
+        timeout: const Duration(seconds: 30),
+      );
+      await _closeTabs(tester);
+
+      // A host's deletion removes its drafts, and only its own.
+      final hosts = HostRepository(secrets);
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final gone = 'e2e-draft-gone-$stamp';
+      final kept = 'e2e-draft-kept-$stamp';
+      for (final id in [gone, kept]) {
+        await hosts.upsert(
+          HostProfile(id: id, label: id, host: '127.0.0.1', username: 'x'),
+        );
+        await DraftStore.shared.write('$id:/etc/x', (
+          text: 'draft-of-$id',
+          modified: 1,
+          size: 12,
+        ));
+      }
+      addTearDown(() => hosts.delete(kept));
+      expect(await held(gone), contains('draft-of-$gone'));
+      await hosts.delete(gone);
+      expect(await held(gone), isEmpty, reason: 'the draft outlived its host');
+      expect(await held(kept), contains('draft-of-$kept'));
+    },
+  );
+
+  // #431 L6: Known hosts imports a pasted known_hosts, and a deleted host
+  // offers to forget its key. Against the job's own sshd, under the name
+  // `localhost` so no other test's pin of 127.0.0.1 is touched. A 2x2:
+  //  - the sshd's own key imported (from ssh-keyscan) lets a saved host connect
+  //    with no Trust prompt (positive);
+  //  - a different key imported for the address makes the host ask Replace key,
+  //    and no terminal opens (negative), and a different key imported over the
+  //    right one replaces nothing: the host still connects with no prompt;
+  //  - deleting the host asks "Forget its host key too?": Keep leaves the pin,
+  //    Forget removes it.
+  // Mutation: an import that overwrites a pinned key fails the second half.
+  _test(
+    'known_hosts import pins what it says, never overwrites a pin, and a '
+    'deleted host offers to forget its key',
+    skip: !Platform.isLinux
+        ? 'ssh-keyscan and the job\'s own sshd are the Linux job\'s'
+        : Platform.environment['CI'] != 'true' ||
+              (Platform.environment['SSH_USER'] ?? '').isEmpty ||
+              (Platform.environment['SSH_PASSWORD'] ?? '').isEmpty
+        ? 'needs the job\'s own sshd and its throwaway user'
+        : null,
+    (tester) async {
+      final user = Platform.environment['SSH_USER']!;
+      final password = Platform.environment['SSH_PASSWORD']!;
+      const address = 'localhost';
+      final store = KnownHostStore();
+      final secrets = KeystoreSecretStore();
+      final hosts = HostRepository(secrets);
+
+      // The sshd's own key, and one that is not.
+      final scan = await Process.run('ssh-keyscan', ['-t', 'ed25519', '127.0.0.1']);
+      final real = '${scan.stdout}'
+          .split('\n')
+          .where((l) => l.trim().isNotEmpty && !l.startsWith('#'))
+          .map((l) => l.trim().split(RegExp(r'\s+')))
+          .firstWhere((p) => p.length >= 3 && p[1] == 'ssh-ed25519')[2];
+      final dir = _scratch();
+      final made = await Process.run('ssh-keygen', [
+        '-q', '-t', 'ed25519', '-N', '', '-f', '${dir.path}/other', //
+      ]);
+      expect(made.exitCode, 0, reason: 'ssh-keygen: ${made.stderr}');
+      final wrong = File('${dir.path}/other.pub').readAsStringSync().trim().split(' ')[1];
+      expect(wrong, isNot(real));
+      String line(String key) => '$address ssh-ed25519 $key';
+
+      await store.forget(address, 22);
+      addTearDown(() => store.forget(address, 22));
+      const id = 'e2e-known-import';
+      Future<void> saveHost() async {
+        await secrets.write(SecretKeys.password(id), password);
+        await hosts.upsert(
+          HostProfile(id: id, label: 'e2e known', host: address, username: user),
+        );
+      }
+
+      addTearDown(() => hosts.delete(id));
+      await saveHost();
+      await _launch(tester);
+      await _closeTabs(tester);
+
+      // Home's Known hosts, Import, pasted, and the dialog that answers.
+      Future<String> importText(String text) async {
+        await tester.tap(find.byTooltip('Known hosts'));
+        await _until(
+          tester,
+          () => find.byTooltip('Import known_hosts').evaluate().isNotEmpty,
+          'the Known hosts page',
+        );
+        await tester.pump(const Duration(milliseconds: 800));
+        await tester.tap(find.byTooltip('Import known_hosts'));
+        final field = find.byType(EditableText);
+        await _until(tester, () => field.evaluate().isNotEmpty, 'the import box');
+        await tester.enterText(field.last, text);
+        await tester.tap(_label('Import'));
+        await _until(
+          tester,
+          () => _label('Done').evaluate().isNotEmpty,
+          'the import to say what it did',
+        );
+        final said = find
+            .descendant(of: find.byType(TuiDialog), matching: find.byType(Text))
+            .evaluate()
+            .map((e) => (e.widget as Text).data ?? (e.widget as Text).textSpan?.toPlainText() ?? '')
+            .join(' | ');
+        await tester.tap(_label('Done'));
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.tap(find.byTooltip('Back'));
+        await _until(
+          tester,
+          () => find.byTooltip('Known hosts').evaluate().isNotEmpty,
+          'Home again',
+        );
+        return said;
+      }
+
+      Future<String?> pinned() => store.pinnedKey(address, 22, keyType: 'ssh-ed25519');
+
+      // Negative: the wrong key pinned, the host asks to Replace it and opens
+      // no terminal.
+      expect(await importText(line(wrong)), contains('1 key pinned'));
+      expect(await pinned(), isNotNull);
+      await tester.tap(_homeCard('e2e known'));
+      await _until(
+        tester,
+        () => _label('Replace key').evaluate().isNotEmpty,
+        'the host to ask about its changed key',
+        timeout: const Duration(seconds: 60),
+      );
+      expect(_label('Trust'), findsNothing);
+      await tester.tap(_label('Cancel'));
+      await tester.pump(const Duration(seconds: 1));
+      await _closeTabs(tester);
+
+      // An import never replaces the pin: the right key over the wrong one
+      // says so and pins nothing.
+      final over = await importText(line(real));
+      expect(over, contains('Not replaced'));
+      await store.forget(address, 22);
+
+      // Positive: the sshd's own key pinned by an import, no Trust prompt.
+      expect(await importText(line(real)), contains('1 key pinned'));
+      Future<void> connectsWithoutAsking() async {
+        await tester.tap(_homeCard('e2e known'));
+        TerminalView? shown() => find
+            .byType(TerminalView)
+            .evaluate()
+            .map((e) => e.widget as TerminalView)
+            .where((v) => v.focusNode?.hasFocus ?? false)
+            .firstOrNull;
+        await _until(
+          tester,
+          () {
+            expect(_label('Trust'), findsNothing, reason: 'it asked to trust');
+            expect(_label('Replace key'), findsNothing);
+            final v = shown();
+            return v != null && _text(v).isNotEmpty;
+          },
+          'the host to connect with its imported key',
+          timeout: const Duration(seconds: 70),
+        );
+        await _closeTabs(tester);
+      }
+
+      await connectsWithoutAsking();
+
+      // Negative: a different key imported over it replaces nothing.
+      expect(await importText(line(wrong)), contains('Not replaced'));
+      await connectsWithoutAsking();
+
+      // Deleting the host asks about its key: Keep leaves the pin.
+      Future<void> deleteHost(String answer) async {
+        await tester.tapAt(
+          tester.getCenter(_homeCard('e2e known')),
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        await _pick(tester, 'Delete');
+        await _until(
+          tester,
+          () => find.textContaining('Every open session for this host').evaluate().isNotEmpty,
+          'the delete confirmation',
+        );
+        await tester.pump(const Duration(milliseconds: 800));
+        await tester.tap(
+          find.descendant(of: find.byType(TuiDialog), matching: _label('Delete')),
+        );
+        await _until(
+          tester,
+          () => find.textContaining('Forget its host key too?').evaluate().isNotEmpty,
+          'the offer to forget the key',
+        );
+        await tester.tap(_label(answer));
+        await tester.pump(const Duration(seconds: 1));
+      }
+
+      await deleteHost('Keep');
+      expect(await pinned(), isNotNull, reason: 'Keep forgot the key');
+      // The host again, through the editor (Home reads its list as it opens).
+      await tester.tap(_label('Add'));
+      await tester.pump(const Duration(milliseconds: 600));
+      await _pick(tester, 'Host');
+      final plain = find.byWidgetPredicate(
+        (w) => w is EditableText && !w.obscureText,
+      );
+      await _until(tester, () => plain.evaluate().length >= 4, 'the host editor');
+      await tester.enterText(plain.at(0), 'e2e known');
+      await tester.enterText(plain.at(1), address);
+      await tester.enterText(plain.at(3), user);
+      await tester.tap(_label('Save'));
+      await _until(
+        tester,
+        () => _homeCard('e2e known').evaluate().isNotEmpty,
+        'the host to be on Home again',
+      );
+      await deleteHost('Forget');
+      expect(await pinned(), isNull, reason: 'Forget kept the key');
     },
   );
 
@@ -6386,13 +7075,8 @@ touch '${done.path}'
       await terminalSettings.choose(size: 13);
       await _launch(tester);
 
-      await _settings(tester);
-      final page = find
-          .descendant(
-            of: find.byType(SettingsPage),
-            matching: find.byType(Scrollable),
-          )
-          .first;
+      await _settings(tester, 'terminal');
+      final page = _settingsScroll('terminal');
       await tester.scrollUntilVisible(
         _label('Content text size'),
         300,
@@ -6648,6 +7332,520 @@ touch '${done.path}'
         () async => (await sessions()).isEmpty,
         "the session to end with its tab's ✕",
       );
+    },
+  );
+
+  // #447. Closing a tmux tab and the reminder about many sessions, on a Local
+  // shell in tmux against the run's private tmux server (tools/e2e_desktop.sh
+  // gives Linux one through TMUX_TMPDIR): the setting that keeps the session,
+  // every way to close, the reminder and its limit, and the Resume list's
+  // End session. Each step prints a ✅ or ❌ line; a test fails at its end on
+  // any ❌, so one log shows every step.
+  const tmuxSkip =
+      'a Local shell in tmux on the run\'s own tmux server, which '
+      'tools/e2e_desktop.sh gives Linux alone';
+  final tmuxOnly = Platform.isLinux ? null : tmuxSkip;
+
+  Finder closeButtons() => find.byWidgetPredicate(
+    (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
+  );
+
+  /// A right-click on Home's Local shell row and its Resume session… item,
+  /// the list waited for.
+  Future<void> openResume(WidgetTester tester) async {
+    await tester.tapAt(
+      tester.getCenter(_homeCard('Local shell')),
+      buttons: kSecondaryMouseButton,
+      kind: PointerDeviceKind.mouse,
+    );
+    await _pick(tester, 'Resume session…');
+    await _until(
+      tester,
+      () => _label('Resume a tmux session').evaluate().isNotEmpty,
+      'the Resume list',
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+  }
+
+  Future<String> theSshboxSession(WidgetTester tester) async {
+    await _until(
+      tester,
+      () async => (await _sshboxNames()).length == 1,
+      "the Local tab's sshbox- session",
+    );
+    return (await _sshboxNames()).single;
+  }
+
+  void report(List<String> failures, String step, bool ok, String what) {
+    debugPrint('${ok ? '✅' : '❌'} tmux-close $step: $what');
+    if (!ok) failures.add('$step: $what');
+  }
+
+  // Settings carries both controls and saves them: the select to Keep it
+  // running, the limit field to a number, a bad number refused.
+  _test(
+    'tmux close: Settings saves Closing a tmux tab and the limit',
+    skip: tmuxOnly,
+    (tester) async {
+      addTearDown(() => closeKeepsTmux.choose(false));
+      addTearDown(() => tmuxSessionLimit.choose(5));
+      await closeKeepsTmux.choose(false);
+      await tmuxSessionLimit.choose(5);
+      final failures = <String>[];
+      await _launch(tester);
+      await _settings(tester, 'tmux');
+      final scroll = _settingsScroll('tmux');
+      await tester.scrollUntilVisible(
+        _label('Closing a tmux tab'),
+        300,
+        scrollable: scroll,
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      report(
+        failures,
+        '0',
+        closeKeepsTmux.value == false,
+        'the default ends the session',
+      );
+      await tester.ensureVisible(_label('Keep it running'));
+      await tester.tap(_label('Keep it running'));
+      await tester.pump(const Duration(milliseconds: 500));
+      report(
+        failures,
+        '0',
+        closeKeepsTmux.value == true,
+        'picking Keep it running sets it',
+      );
+      final prefs = await SharedPreferences.getInstance();
+      report(
+        failures,
+        '0',
+        prefs.getBool('sshbox.terminal.closeKeepsTmux') == true,
+        'and saves it',
+      );
+      final field = find.widgetWithText(TextField, '5');
+      await tester.scrollUntilVisible(field, 300, scrollable: scroll);
+      report(
+        failures,
+        '0',
+        field.evaluate().isNotEmpty,
+        'the limit field reads the default, 5',
+      );
+      await tester.enterText(field, '2');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump(const Duration(milliseconds: 500));
+      report(
+        failures,
+        '0',
+        tmuxSessionLimit.value == 2,
+        'a 2 in the field sets the limit',
+      );
+      final saved = (await SharedPreferences.getInstance()).getInt(
+        'sshbox.terminal.tmuxSessionLimit',
+      );
+      report(failures, '0', saved == 2, 'and saves it');
+      await tester.enterText(find.widgetWithText(TextField, '2'), 'abc');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump(const Duration(milliseconds: 500));
+      report(
+        failures,
+        '0',
+        tmuxSessionLimit.value == 2,
+        'text that is no number leaves it at 2',
+      );
+      await _backHome(tester);
+      expect(failures, isEmpty, reason: 'tmux close: ${failures.join('; ')}');
+    },
+  );
+
+  // 1 and 2. ✕ with the setting on keeps the session and says so, Resume
+  // lists it; ✕ with the default ends it and says nothing of the kind.
+  _test(
+    'tmux close: ✕ keeps the session on Keep it running and ends it by default',
+    skip: tmuxOnly,
+    (tester) async {
+      addTearDown(_tmuxEnd);
+      addTearDown(() => closeKeepsTmux.choose(false));
+      addTearDown(() => tmuxSessionLimit.choose(5));
+      await tmuxSessionLimit.choose(0);
+      final failures = <String>[];
+      await _launch(tester);
+
+      // 1. Keep it running.
+      await closeKeepsTmux.choose(true);
+      await _localShell(tester, tmux: true);
+      final kept = await theSshboxSession(tester);
+      await tester.tap(closeButtons().first);
+      report(
+        failures,
+        '1',
+        await _toastSeen(tester, 'Left $kept running on'),
+        'the toast says Left $kept running',
+      );
+      await Future<void>.delayed(const Duration(seconds: 2));
+      report(
+        failures,
+        '1',
+        (await _tmuxNames()).contains(kept),
+        'the session is still on the host',
+      );
+      report(
+        failures,
+        '1',
+        closeButtons().evaluate().isEmpty,
+        'and the tab is gone',
+      );
+      await openResume(tester);
+      report(
+        failures,
+        '1',
+        _label(kept).evaluate().isNotEmpty,
+        'Resume session… lists it',
+      );
+      await _escape(tester);
+
+      // 2. The default.
+      await closeKeepsTmux.choose(false);
+      await _localShell(tester, tmux: true);
+      await _until(
+        tester,
+        () async => (await _sshboxNames()).length == 2,
+        'a second sshbox- session',
+      );
+      final second = (await _sshboxNames()).firstWhere((n) => n != kept);
+      await tester.tap(closeButtons().first);
+      report(
+        failures,
+        '2',
+        !await _toastSeen(tester, 'Left sshbox-'),
+        'no Left … running toast',
+      );
+      var gone = false;
+      for (var i = 0; i < 40 && !gone; i++) {
+        gone = !(await _tmuxNames()).contains(second);
+        if (!gone) {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        }
+      }
+      report(failures, '2', gone, 'the session ended with the tab');
+      report(
+        failures,
+        '2',
+        (await _tmuxNames()).contains(kept),
+        'the one kept before is untouched',
+      );
+      expect(failures, isEmpty, reason: 'tmux close: ${failures.join('; ')}');
+    },
+  );
+
+  // 3. The other ways to close: Ctrl+Shift+W and the pane menu's Close tab
+  // keep it on Keep it running; Close and keep running keeps it on End the
+  // session, and Close tab on End ends it.
+  _test('tmux close: every way to close honours the setting', skip: tmuxOnly, (
+    tester,
+  ) async {
+    addTearDown(_tmuxEnd);
+    addTearDown(() => closeKeepsTmux.choose(false));
+    addTearDown(() => tmuxSessionLimit.choose(5));
+    await tmuxSessionLimit.choose(0);
+    final failures = <String>[];
+    await _launch(tester);
+    final binding = IntegrationTestWidgetsFlutterBinding.instance;
+    binding.shouldPropagateDevicePointerEvents = true;
+    addTearDown(() => binding.shouldPropagateDevicePointerEvents = false);
+
+    Future<void> paneMenu(String item) async {
+      final terminal = tester.getCenter(find.byType(TerminalView).first);
+      await _realRightClick(tester, terminal);
+      await _pick(tester, item);
+    }
+
+    Future<void> waitTabGone() => _until(
+      tester,
+      () => closeButtons().evaluate().isEmpty,
+      'the tab to close',
+    );
+    Future<bool> stays(String name) async {
+      await Future<void>.delayed(const Duration(seconds: 2));
+      return (await _tmuxNames()).contains(name);
+    }
+
+    Future<String> open() async {
+      final before = await _sshboxNames();
+      await _localShell(tester, tmux: true);
+      await _until(
+        tester,
+        () async => (await _sshboxNames()).length == before.length + 1,
+        'a new sshbox- session',
+      );
+      return (await _sshboxNames()).firstWhere((n) => !before.contains(n));
+    }
+
+    // Keep it running: the keyboard, and the pane menu's Close tab.
+    await closeKeepsTmux.choose(true);
+    var name = await open();
+    await _xdo(['windowfocus', '--sync', await _window()]);
+    await _xdo(['key', 'ctrl+shift+w']);
+    await waitTabGone();
+    report(
+      failures,
+      '3a',
+      await stays(name),
+      'Ctrl+Shift+W leaves $name running on Keep it running',
+    );
+    name = await open();
+    await paneMenu('Close tab');
+    await waitTabGone();
+    report(
+      failures,
+      '3b',
+      await stays(name),
+      "the pane menu's Close tab leaves $name running on Keep it running",
+    );
+
+    // End the session: Close and keep running keeps, Close tab ends.
+    await closeKeepsTmux.choose(false);
+    name = await open();
+    await paneMenu('Close and keep running');
+    await waitTabGone();
+    report(
+      failures,
+      '3c',
+      await stays(name),
+      'Close and keep running keeps $name though the setting says End',
+    );
+    name = await open();
+    await paneMenu('Close tab');
+    await waitTabGone();
+    await Future<void>.delayed(const Duration(seconds: 2));
+    report(
+      failures,
+      '3d',
+      !(await _tmuxNames()).contains(name),
+      'Close tab ends $name on End the session',
+    );
+    await _xdo(['windowfocus', '--sync', await _window()]);
+    name = await open();
+    await _xdo(['key', 'ctrl+shift+w']);
+    await waitTabGone();
+    await Future<void>.delayed(const Duration(seconds: 2));
+    report(
+      failures,
+      '3d',
+      !(await _tmuxNames()).contains(name),
+      'Ctrl+Shift+W ends $name on End the session',
+    );
+    binding.shouldPropagateDevicePointerEvents = false;
+    expect(failures, isEmpty, reason: 'tmux close: ${failures.join('; ')}');
+  });
+
+  // 4 and 5. The reminder: over the limit it says so once per host per run,
+  // Show them opens the list; at the limit, under it, or off it says nothing.
+  _test(
+    'tmux close: the reminder names the count once, and only over the limit',
+    skip: tmuxOnly,
+    (tester) async {
+      addTearDown(_tmuxEnd);
+      addTearDown(() => closeKeepsTmux.choose(false));
+      addTearDown(() => tmuxSessionLimit.choose(5));
+      await closeKeepsTmux.choose(false);
+      final failures = <String>[];
+      await _launch(tester);
+      await _tmuxMake(['pre-a', 'pre-b']);
+
+      // 5 first, so nothing has been said yet: off, then at the limit.
+      LiveSession.resetReminders();
+      await tmuxSessionLimit.choose(0);
+      await _localShell(tester, tmux: true);
+      await theSshboxSession(tester);
+      report(
+        failures,
+        '5',
+        !await _toastSeen(
+          tester,
+          'tmux sessions running',
+          within: const Duration(seconds: 4),
+        ),
+        'a limit of 0 says nothing with 3 sessions',
+      );
+      LiveSession.resetReminders();
+      await tmuxSessionLimit.choose(3);
+      await _localShell(tester, tmux: true);
+      await theSshboxSession(tester);
+      report(
+        failures,
+        '5',
+        !await _toastSeen(
+          tester,
+          'tmux sessions running',
+          within: const Duration(seconds: 4),
+        ),
+        'a limit of 3 says nothing with 3 sessions',
+      );
+
+      // 4. Limit 2, 3 sessions: said, once.
+      LiveSession.resetReminders();
+      await tmuxSessionLimit.choose(2);
+      await _localShell(tester, tmux: true);
+      await theSshboxSession(tester);
+      report(
+        failures,
+        '4',
+        await _toastSeen(
+          tester,
+          'has 3 tmux sessions running',
+          within: const Duration(seconds: 6),
+        ),
+        'a limit of 2 says "has 3 tmux sessions running"',
+      );
+      report(
+        failures,
+        '4',
+        _label('Show them').evaluate().isNotEmpty,
+        'with Show them',
+      );
+      await tester.tap(_label('Show them'));
+      await _until(
+        tester,
+        () => _label('Resume a tmux session').evaluate().isNotEmpty,
+        'Show them to open the Resume list',
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      report(
+        failures,
+        '4',
+        find.byType(ListTile).evaluate().length == 3,
+        'the list has 3 rows (${find.byType(ListTile).evaluate().length})',
+      );
+      report(
+        failures,
+        '4',
+        _label('pre-a').evaluate().isNotEmpty &&
+            _label('pre-b').evaluate().isNotEmpty,
+        'naming pre-a and pre-b',
+      );
+      await _escape(tester);
+      // The same host again in this run: no second toast.
+      await _closeTabs(tester);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(_homeCard('Local shell'));
+      await _until(
+        tester,
+        () => find.byType(TerminalView).evaluate().isNotEmpty,
+        'the Local shell to open again',
+      );
+      report(
+        failures,
+        '4',
+        !await _toastSeen(
+          tester,
+          'tmux sessions running',
+          within: const Duration(seconds: 5),
+        ),
+        'reconnecting says nothing the second time',
+      );
+      await _closeTabs(tester);
+      expect(failures, isEmpty, reason: 'tmux close: ${failures.join('; ')}');
+    },
+  );
+
+  // 6. The Resume list's End session: Keep it leaves it, End session ends
+  // that one only.
+  _test(
+    'tmux close: End session in the Resume list ends only the one picked',
+    skip: tmuxOnly,
+    (tester) async {
+      addTearDown(_tmuxEnd);
+      addTearDown(() => tmuxSessionLimit.choose(5));
+      await tmuxSessionLimit.choose(0);
+      final failures = <String>[];
+      await _launch(tester);
+      await localTmux.choose(on: true);
+      await _closeTabs(tester);
+      await _tmuxMake(['pre-a', 'pre-b', 'pre-c']);
+      await openResume(tester);
+      Finder endOf(String name) => find.descendant(
+        of: find.ancestor(of: _label(name), matching: find.byType(ListTile)),
+        matching: find.byTooltip('End session'),
+      );
+      final button = find.byWidgetPredicate(
+        (w) => w is TuiButton && w.label.toLowerCase() == 'end session',
+      );
+      report(
+        failures,
+        '6',
+        find.byType(ListTile).evaluate().length == 3,
+        'three rows, each with ✕ (${endOf('pre-b').evaluate().length} on pre-b)',
+      );
+
+      // ✕ then Keep it.
+      await tester.tap(endOf('pre-b'));
+      await _until(
+        tester,
+        () => _label('Keep it').evaluate().isNotEmpty,
+        'the confirm dialog',
+      );
+      report(
+        failures,
+        '6',
+        _textHas('End the tmux session pre-b?').evaluate().isNotEmpty,
+        'the dialog names pre-b',
+      );
+      await tester.tap(_label('Keep it'));
+      await tester.pump(const Duration(milliseconds: 600));
+      await Future<void>.delayed(const Duration(seconds: 2));
+      var names = await _tmuxNames();
+      report(
+        failures,
+        '6a',
+        names.contains('pre-b') && names.length == 3,
+        'Keep it leaves all three: $names',
+      );
+      report(
+        failures,
+        '6a',
+        _label('Keep it').evaluate().isEmpty,
+        'and the dialog is gone',
+      );
+
+      // ✕ then End session.
+      await tester.tap(endOf('pre-b'));
+      await _until(
+        tester,
+        () => button.evaluate().isNotEmpty,
+        'the End session button',
+      );
+      await tester.tap(button);
+      await tester.pump(const Duration(milliseconds: 600));
+      var ended = false;
+      for (var i = 0; i < 40 && !ended; i++) {
+        ended = !(await _tmuxNames()).contains('pre-b');
+        if (!ended) {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        }
+      }
+      names = await _tmuxNames();
+      report(failures, '6b', ended, 'End session ended pre-b');
+      report(
+        failures,
+        '6b',
+        names.contains('pre-a') && names.contains('pre-c'),
+        'pre-a and pre-c remain: $names',
+      );
+      await _until(
+        tester,
+        () => _label('pre-b').evaluate().isEmpty,
+        'pre-b to leave the list',
+      );
+      report(
+        failures,
+        '6b',
+        _label('pre-a').evaluate().isNotEmpty &&
+            _label('pre-c').evaluate().isNotEmpty,
+        'the list shows the other two',
+      );
+      await _escape(tester);
+      expect(failures, isEmpty, reason: 'tmux close: ${failures.join('; ')}');
     },
   );
 
@@ -7873,14 +9071,14 @@ touch '${done.path}'
     }
 
     await _launch(tester);
-    await _settings(tester);
+    await _settings(tester, 'terminal');
     // Not findRichText: that would match the Text.rich and the RichText it
     // draws with, twice over.
     final row = find.textContaining('Installed on this computer');
     await tester.scrollUntilVisible(
       row,
       300,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: _settingsScroll('terminal'),
     );
     await _until(
       tester,
@@ -8001,11 +9199,11 @@ touch '${done.path}'
       final check = _label('Check for updates');
       Future<void> askSettings() async {
         if (check.evaluate().isEmpty) {
-          await _settings(tester);
+          await _settings(tester, 'updates');
           await tester.scrollUntilVisible(
             check,
             300,
-            scrollable: find.byType(Scrollable).first,
+            scrollable: _settingsScroll('updates'),
           );
         }
         await tester.ensureVisible(check);
@@ -8043,11 +9241,11 @@ touch '${done.path}'
         'the dialog to close after a click outside it',
       );
       final going = find.text('Jeansh 9.9.9 is downloading');
-      if (check.evaluate().isEmpty) await _settings(tester);
+      if (check.evaluate().isEmpty) await _settings(tester, 'updates');
       await tester.scrollUntilVisible(
         going,
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: _settingsScroll('updates'),
       );
       expect(going, findsOneWidget);
       expect(_label('Cancel'), findsOneWidget);
@@ -8145,12 +9343,12 @@ touch '${done.path}'
         reason: 'Home does not mark a release that was put off',
       );
 
-      await _settings(tester);
+      await _settings(tester, 'updates');
       final available = _label('Jeansh 9.9.8 is available');
       await tester.scrollUntilVisible(
         available,
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: _settingsScroll('updates'),
       );
       expect(available, findsOneWidget);
       await _backHome(tester);
@@ -8223,7 +9421,7 @@ touch '${done.path}'
       const url = 'https://example.invalid/e2e-link';
 
       await _launch(tester);
-      await _settings(tester);
+      await _settings(tester, 'keyboard');
       final choice = _kind(
         'SegmentedButton<LinkModifier>',
         'TuiSelect<LinkModifier>',
@@ -8231,7 +9429,7 @@ touch '${done.path}'
       await tester.scrollUntilVisible(
         choice,
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: _settingsScroll('keyboard'),
       );
       await tester.ensureVisible(choice);
       await tester.pump(const Duration(milliseconds: 300));
@@ -8366,12 +9564,12 @@ touch '${done.path}'
       await localOpenCommand.choose(false);
       gone();
       await _launch(tester);
-      await _settings(tester);
+      await _settings(tester, 'terminal');
       final label = find.text('Add the jeansh command to this computer');
       await tester.scrollUntilVisible(
         label,
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: _settingsScroll('terminal'),
       );
       await tester.pump(const Duration(seconds: 1));
       expect(target.existsSync(), isFalse, reason: 'written with it off');
@@ -8414,13 +9612,7 @@ touch '${done.path}'
       await _until(
         tester,
         () =>
-            find
-                .text(
-                  'LOOK · TERMINAL · KEYBOARD · PRIVACY',
-                  skipOffstage: false,
-                )
-                .evaluate()
-                .isEmpty &&
+            find.byType(SettingsPage, skipOffstage: false).evaluate().isEmpty &&
             _homeCard('Local shell').evaluate().isNotEmpty,
         'Ctrl+, to close Settings opened by its button, back on Home',
         timeout: const Duration(seconds: 8),
@@ -8461,9 +9653,8 @@ touch '${done.path}'
         await tester.pump(const Duration(milliseconds: 200));
       }
 
-      const title = 'LOOK · TERMINAL · KEYBOARD · PRIVACY';
-      final header = find.text(title);
-      final anySettings = find.text(title, skipOffstage: false);
+      final header = find.byType(SettingsPage);
+      final anySettings = find.byType(SettingsPage, skipOffstage: false);
       // This tab's terminal, by its Terminal: Settings draws one of its own
       // as a font sample.
       final terminal = find.byWidgetPredicate(
@@ -8557,33 +9748,25 @@ touch '${done.path}'
       await terminalBack('after a third and fourth press');
 
       // 2: from a sub-page, one press goes back to the terminal.
+      await settingsSection.choose('keyboard');
       await keys('ctrl+comma');
       await settingsUp('before the sub-page');
       final row = _label('Key bar');
-      // Settings' own list: the Scrollable the header sits in, waited for
-      // and then pinned by its element. Found again by the header, it would
-      // be lost mid-scroll, when the list unbuilds the header it began from.
-      Future<Finder> settingsList() async {
+      // A section's own scroll, waited for.
+      Future<Finder> settingsList(String section) async {
         await _until(
           tester,
-          () => find
-              .ancestor(of: header, matching: find.byType(Scrollable))
-              .evaluate()
-              .isNotEmpty,
+          () => _settingsScroll(section).evaluate().isNotEmpty,
           "Settings' list to be in the tree",
           timeout: slow,
         );
-        final element = find
-            .ancestor(of: header, matching: find.byType(Scrollable))
-            .evaluate()
-            .first;
-        return find.byElementPredicate((e) => identical(e, element));
+        return _settingsScroll(section);
       }
 
       await tester.scrollUntilVisible(
         row,
         300,
-        scrollable: await settingsList(),
+        scrollable: await settingsList('keyboard'),
       );
       await tester.ensureVisible(row);
       await tester.pump(const Duration(milliseconds: 300));
@@ -8610,10 +9793,11 @@ touch '${done.path}'
 
       // 3: with a text field focused, in a dialog over Settings, it closes
       // both and the comma is typed nowhere.
+      await settingsSection.choose('terminal');
       await keys('ctrl+comma');
       await settingsUp('before the font picker');
       final fonts = find.textContaining('Installed on this computer');
-      final fontList = await settingsList();
+      final fontList = await settingsList('terminal');
       // From the top, in case Settings opens where it was left.
       tester.state<ScrollableState>(fontList).position.jumpTo(0);
       await tester.pump(const Duration(milliseconds: 300));
@@ -8728,14 +9912,14 @@ touch '${done.path}'
         findsWidgets,
         reason: 'no toast with the size',
       );
-      await _settings(tester);
+      await _settings(tester, 'terminal');
       final slider = find.byWidgetPredicate(
         (w) => w is Semantics && w.properties.label == 'Set the UI text size',
       );
       await tester.scrollUntilVisible(
         slider,
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: _settingsScroll('terminal'),
       );
       expect(find.text('120%'), findsOneWidget, reason: 'Settings disagrees');
       await _backHome(tester);
@@ -8777,8 +9961,8 @@ touch '${done.path}'
 
       // Over a long list, Settings', Ctrl+wheel zooms and leaves where the
       // list was; a plain wheel would have scrolled it.
-      await _settings(tester);
-      final list = find.byType(Scrollable).first;
+      await _settings(tester, 'terminal');
+      final list = _settingsScroll('terminal');
       await tester.drag(list, const Offset(0, -200));
       await tester.pumpAndSettle();
       final position = tester.state<ScrollableState>(list).position;
@@ -11030,6 +12214,270 @@ touch '${done.path}'
     binding.shouldPropagateDevicePointerEvents = false;
   });
 
+  // #448. One menu at a time: the tab chip's menu, the ⋯ menu and a tab
+  // group's menu used to be open together on Windows, the ⋯ and the strip
+  // sitting above the navigator, whose barrier never saw the press. Every
+  // press here is the OS's own (xdotool, Win32 mouse_event), as a hand's.
+  // Each step prints a ✅ or ❌ line and the test fails at the end on any ❌,
+  // so one log shows every step. A Mac's Help is the native menu bar, outside
+  // Flutter, so it does not run there.
+  _test(
+    'one menu is open at a time: the tab, the ⋯ and a tab group menu',
+    skip: Platform.isMacOS
+        ? "a Mac's Help is the native menu bar, not a menu Flutter draws"
+        : Platform.isLinux &&
+              Process.runSync('sh', ['-c', 'command -v openbox']).exitCode != 0
+        ? 'maximizing wants a window manager, and openbox is not installed'
+        : null,
+    (tester) async {
+      final binding = IntegrationTestWidgetsFlutterBinding.instance;
+      binding.shouldPropagateDevicePointerEvents = true;
+      addTearDown(() => binding.shouldPropagateDevicePointerEvents = false);
+      await _launch(tester);
+      if (Platform.isLinux) {
+        await _window();
+        final wm = await Process.start('openbox', []);
+        addTearDown(wm.kill);
+        await _windowManagerReady(tester);
+      }
+      await _localShell(tester);
+      final failures = <String>[];
+      void check(String step, bool ok, String what) {
+        debugPrint('${ok ? '✅' : '❌'} one-menu $step: $what');
+        if (!ok) failures.add('$step: $what');
+      }
+
+      final close = find.byWidgetPredicate(
+        (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
+      );
+      Offset chip() => tester.getCenter(close.first) - const Offset(40, 0);
+      Future<void> leftClick(Offset local) async {
+        await _osMouse(tester, [
+          'move ${local.dx} ${local.dy}',
+          'down',
+          'sleep 60',
+          'up',
+        ]);
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      Future<void> settle() async {
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 250));
+        }
+      }
+
+      bool shown(String item) => _label(item).evaluate().isNotEmpty;
+      const tabMenu = 'Duplicate session';
+      const helpMenu = 'Zoom in';
+      Future<void> help() async {
+        await leftClick(tester.getCenter(_named('Help')));
+        await settle();
+      }
+
+      Future<void> chipMenu() async {
+        await _realRightClick(tester, chip());
+        await settle();
+      }
+
+      Future<void> groupMenu() async {
+        await _realRightClick(
+          tester,
+          tester.getCenter(find.byTooltip('Tab group')),
+        );
+        await settle();
+      }
+
+      Future<void> none() async {
+        await _escape(tester);
+        await settle();
+      }
+
+      // 0. Help on its own opens only its menu; Escape closes it.
+      await help();
+      check(
+        '0',
+        shown(helpMenu) && !shown(tabMenu),
+        'Help alone opens only its menu',
+      );
+      await none();
+      check('0', !shown(helpMenu), 'Escape closes it');
+
+      // 1. The tab's menu, then ⋯: one menu, the ⋯ one.
+      await chipMenu();
+      check(
+        '1',
+        shown(tabMenu),
+        'a right-click on the tab chip opens its menu',
+      );
+      await help();
+      check('1', shown(helpMenu), 'then ⋯ shows Zoom in');
+      check('1', !shown(tabMenu), 'and the tab menu is gone');
+      await none();
+
+      // 2. ⋯, then the tab's menu: only the tab's.
+      await help();
+      check('2', shown(helpMenu), '⋯ opens its menu first');
+      // The chip sits under the ⋯ menu's barrier, which takes a right-click
+      // as any press and closes the menu: one menu at most, then a second
+      // right-click opens the tab's.
+      await chipMenu();
+      check(
+        '2',
+        !shown(helpMenu),
+        'a right-click on the chip leaves no Zoom in',
+      );
+      check('2', !(shown(tabMenu) && shown(helpMenu)), 'never both menus');
+      if (!shown(tabMenu)) {
+        debugPrint(
+          'one-menu 2: the first right-click only closed ⋯, as a barrier does',
+        );
+        await chipMenu();
+      }
+      check(
+        '2',
+        shown(tabMenu),
+        'a right-click on the chip then shows the tab menu',
+      );
+      check('2', !shown(helpMenu), 'and no Zoom in with it');
+      await none();
+      check(
+        '2',
+        !shown(tabMenu) && !shown(helpMenu),
+        'Escape leaves no menu at all',
+      );
+
+      // 3. An outside click, and Maximize with a menu open.
+      await help();
+      final body = tester.getCenter(find.byType(TerminalView).first);
+      await leftClick(body);
+      await settle();
+      check('3a', !shown(helpMenu), 'a click outside closes the ⋯ menu');
+      await chipMenu();
+      await leftClick(body);
+      await settle();
+      check('3a', !shown(tabMenu), 'a click outside closes the tab menu');
+      await help();
+      final restored = tester.view.physicalSize;
+      await leftClick(tester.getCenter(_named('Maximize')));
+      await _until(
+        tester,
+        () => _named('Restore').evaluate().isNotEmpty,
+        'the Maximize press to maximize the window',
+      );
+      await settle();
+      check(
+        '3b',
+        tester.view.physicalSize != restored,
+        'Maximize maximized the window',
+      );
+      check(
+        '3b',
+        !shown(helpMenu),
+        'with the ⋯ menu open, Maximize leaves no menu',
+      );
+      await help();
+      check('3b', shown(helpMenu), 'the ⋯ menu opens again while maximized');
+      await leftClick(tester.getCenter(_named('Restore')));
+      await _until(
+        tester,
+        () => _named('Maximize').evaluate().isNotEmpty,
+        'Restore to put the window back',
+      );
+      await settle();
+      check(
+        '3b',
+        !shown(helpMenu) && !shown(tabMenu),
+        'with a menu open, Restore leaves none',
+      );
+      await leftClick(tester.getCenter(_named('Maximize')));
+      await _until(
+        tester,
+        () => _named('Restore').evaluate().isNotEmpty,
+        'Maximize again, with no menu open',
+      );
+      await settle();
+      check(
+        '3b',
+        !shown(helpMenu) && !shown(tabMenu),
+        'Maximize with no menu open opens none',
+      );
+      await leftClick(tester.getCenter(_named('Restore')));
+      await _until(
+        tester,
+        () => _named('Maximize').evaluate().isNotEmpty,
+        'Restore after the empty Maximize',
+      );
+      await settle();
+
+      // 4. A tab group's menu, then ⋯: one menu. Two shells in one group.
+      await chipMenu();
+      await _pick(tester, 'Duplicate session');
+      await _until(
+        tester,
+        () => close.evaluate().length == 2,
+        'a second Local shell',
+      );
+      await settle();
+      await chipMenu();
+      await _pick(tester, 'Group with…');
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(_kind('SimpleDialogOption', 'TuiSheetOption').last);
+      await _until(
+        tester,
+        () => find.byTooltip('Tab group').evaluate().isNotEmpty,
+        'the two shells in one group',
+      );
+      await settle();
+      await groupMenu();
+      check(
+        '4',
+        shown('Ungroup'),
+        "a right-click on the group button opens the group's menu",
+      );
+      await help();
+      check('4', shown(helpMenu), 'then ⋯ shows Zoom in');
+      check(
+        '4',
+        !shown('Ungroup') && !shown('Focus group'),
+        'and the group menu is gone',
+      );
+      await none();
+      await help();
+      await groupMenu();
+      check(
+        '4',
+        !shown(helpMenu),
+        'a right-click on the group button leaves no Zoom in',
+      );
+      if (!shown('Ungroup')) await groupMenu();
+      check(
+        '4',
+        shown('Ungroup') && !shown(helpMenu),
+        'a group menu after ⋯ is the only one',
+      );
+      await none();
+      await groupMenu();
+      await chipMenu();
+      check(
+        '4',
+        !(shown(tabMenu) && shown('Ungroup')),
+        'never the tab and group menus together',
+      );
+      if (!shown(tabMenu)) await chipMenu();
+      check(
+        '4',
+        shown(tabMenu) && !shown('Ungroup'),
+        'the tab menu replaces the group menu',
+      );
+      await none();
+
+      binding.shouldPropagateDevicePointerEvents = false;
+      await _closeTabs(tester);
+      expect(failures, isEmpty, reason: 'one menu: ${failures.join('; ')}');
+    },
+  );
+
   // #143: the line chat shows while a watched turn runs, as .maestro's
   // chat_progress checks it on Android, over a Local shell: Working… with its
   // seconds ticking, the tokens and the tool, gone at the turn's end; what a
@@ -13097,6 +14545,384 @@ sequenceDiagram
       }
     },
   );
+
+  // #449: a tab's own name, from the real pointer, on a desktop that has one
+  // (Linux and a Mac). Rename tab… from the chip's menu, an empty title giving
+  // the automatic name back, Cancel changing nothing, a double-click on a chip
+  // asking for the new name while a single click and two clicks on different
+  // chips ask for nothing, and the terminal's pane menu holding the tag
+  // entries (Remove from tag only once the tab has one).
+  _test(
+    'tab names: Rename tab…, an empty title, Cancel, a double-click, and the pane menu holds the tag entries',
+    skip: Platform.isWindows
+        ? 'no pointer helper here for a double-click'
+        : null,
+    (tester) async {
+      final binding = IntegrationTestWidgetsFlutterBinding.instance;
+      binding.shouldPropagateDevicePointerEvents = true;
+      addTearDown(() => binding.shouldPropagateDevicePointerEvents = false);
+      await _launch(tester);
+      await _localShell(tester);
+      final failures = <String>[];
+      void check(String step, bool ok, String what) {
+        debugPrint('${ok ? '✅' : '❌'} tab-names $step: $what');
+        if (!ok) failures.add('$step: $what');
+      }
+
+      final close = find.byWidgetPredicate(
+        (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
+      );
+      List<Offset> chips() => [
+        for (final e in close.evaluate())
+          tester.getCenter(find.byWidget(e.widget)) - const Offset(40, 0),
+      ]..sort((a, b) => a.dx.compareTo(b.dx));
+      bool shown(String text) => _label(text).evaluate().isNotEmpty;
+      Future<void> settle() async {
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 250));
+        }
+      }
+
+      Future<void> click(Offset at, {bool twice = false}) async {
+        await _osMouse(tester, [
+          'move ${at.dx} ${at.dy}',
+          'down',
+          'sleep 40',
+          'up',
+          if (twice) ...['sleep 60', 'down', 'sleep 40', 'up'],
+        ]);
+        await settle();
+      }
+
+      final field = find.descendant(
+        of: find.byType(TuiDialog),
+        matching: find.byType(TextField),
+      );
+      Future<void> renameDialog(int chip) async {
+        await _realRightClick(tester, chips()[chip]);
+        await settle();
+        await _pick(tester, 'Rename tab…');
+        await _until(
+          tester,
+          () => field.evaluate().isNotEmpty,
+          'the title field',
+        );
+      }
+
+      // Two tabs.
+      await _realRightClick(tester, chips().first);
+      await settle();
+      await _pick(tester, 'Duplicate session');
+      await _until(
+        tester,
+        () => close.evaluate().length == 2,
+        'a second Local shell',
+      );
+      await settle();
+
+      // 1. Rename tab… from the chip's menu.
+      await renameDialog(0);
+      await tester.enterText(field, 'prod');
+      await tester.tap(_label('Rename'));
+      await settle();
+      check('1', shown('prod'), 'Rename tab… puts prod on the strip');
+
+      // 2. Cancel changes nothing.
+      await renameDialog(0);
+      await tester.enterText(field, 'nope');
+      await tester.tap(_label('Cancel'));
+      await settle();
+      check(
+        '2',
+        !shown('nope') && shown('prod'),
+        'Cancel leaves prod as it was',
+      );
+
+      // 3. An empty title gives the automatic name back.
+      await renameDialog(0);
+      await tester.enterText(field, '');
+      await tester.tap(_label('Rename'));
+      await settle();
+      check(
+        '3',
+        !shown('prod'),
+        'an empty title gives the automatic name back',
+      );
+
+      // 4. A single click, and a click on each of two chips, ask for nothing;
+      // a double-click on one chip asks for its name.
+      await click(chips().first);
+      check(
+        '4',
+        find.byType(TuiDialog).evaluate().isEmpty,
+        'a single click opens no dialog',
+      );
+      await click(chips().first);
+      await click(chips().last);
+      check(
+        '4',
+        find.byType(TuiDialog).evaluate().isEmpty,
+        'a click on each of two chips opens no dialog',
+      );
+      await Future<void>.delayed(const Duration(seconds: 1));
+      await click(chips().first, twice: true);
+      await _until(
+        tester,
+        () => field.evaluate().isNotEmpty,
+        'a double-click to open Rename tab',
+      );
+      check(
+        '4',
+        shown('Rename tab'),
+        'a double-click on a chip opens Rename tab',
+      );
+      await tester.tap(_label('Cancel'));
+      await settle();
+
+      // 5. The terminal's pane menu holds the tag entries; Remove from tag
+      // only once the tab is in a tag.
+      final pane = tester.getCenter(find.byType(TerminalView).first);
+      await _realRightClick(tester, pane);
+      await settle();
+      check(
+        '5',
+        shown('Add to tag…') && shown('Rename tab…'),
+        'the pane menu offers Add to tag… and Rename tab…',
+      );
+      // The pane menu lists every entry and greys what does not apply: a tap
+      // on Remove from tag with no tag does nothing, the menu staying open.
+      await tester.tap(_label('Remove from tag'));
+      await settle();
+      check(
+        '5',
+        shown('Add to tag…') && !shown('crew'),
+        'Remove from tag does nothing for a tab with no tag',
+      );
+      if (!shown('Add to tag…')) {
+        await _realRightClick(
+          tester,
+          tester.getCenter(find.byType(TerminalView).first),
+        );
+        await settle();
+      }
+      await _pick(tester, 'Add to tag…');
+      await _until(
+        tester,
+        () => _label('New tag…').evaluate().isNotEmpty,
+        'the pick dialog',
+      );
+      await tester.tap(_label('New tag…'));
+      await _until(tester, () => field.evaluate().isNotEmpty, 'the name field');
+      await tester.enterText(field, 'crew');
+      await tester.tap(_label('Create'));
+      await settle();
+      await _realRightClick(
+        tester,
+        tester.getCenter(find.byType(TerminalView).first),
+      );
+      await settle();
+      check('5', shown('crew'), 'Add to tag… put the label crew on the strip');
+      await _pick(tester, 'Remove from tag');
+      await settle();
+      check(
+        '5',
+        !shown('crew'),
+        'once tagged, Remove from tag takes the tab out and the label goes',
+      );
+
+      binding.shouldPropagateDevicePointerEvents = false;
+      expect(failures, isEmpty, reason: failures.join('; '));
+      await _closeTabs(tester);
+    },
+  );
+
+  // #450: Settings is a list of sections with the section chosen on its
+  // right, and a search above the list. Every step is read from both sides:
+  // a section shows its settings and not the others', a search that finds
+  // opens the section and lights the setting, one that finds nothing says so
+  // and leaves the section where it was, Escape clears it. The keys go
+  // through xdotool on Linux and as key events elsewhere, Ctrl+F on Linux and
+  // Windows and ⌘F on a Mac.
+  _test('settings nav: sections, search and keys', (tester) async {
+    addTearDown(() => settingsSection.choose('terminal'));
+    await _launch(tester);
+    await _settings(tester, 'theme');
+    final failures = <String>[];
+    void check(String id, bool ok, String what) {
+      if (!ok) failures.add('$id $what');
+    }
+
+    Finder section(String id) => find.byKey(ValueKey('settings-scroll:$id'));
+    final list = find.byType(TuiSideList);
+    Finder row(String title) =>
+        find.descendant(of: list, matching: find.text(title));
+    final field = find.descendant(
+      of: find.byType(TuiInput),
+      matching: find.byType(EditableText),
+    );
+    String typed() => tester.widget<EditableText>(field).controller.text;
+    bool searchFocused() =>
+        tester.widget<EditableText>(field).focusNode.hasFocus;
+    Future<void> settle([int ms = 400]) async {
+      await tester.pump(Duration(milliseconds: ms));
+      await tester.pump(Duration(milliseconds: ms));
+    }
+
+    final mod = Platform.isMacOS
+        ? LogicalKeyboardKey.metaLeft
+        : LogicalKeyboardKey.controlLeft;
+    Future<void> press(String key) async {
+      if (Platform.isLinux) {
+        await _xdo(['windowfocus', '--sync', await _window()]);
+        await _xdo([
+          'key',
+          '--clearmodifiers',
+          switch (key) {
+            'find' => 'ctrl+f',
+            'escape' => 'Escape',
+            'down' => 'Down',
+            _ => 'Return',
+          },
+        ]);
+      } else if (key == 'find') {
+        await tester.sendKeyDownEvent(mod);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+        await tester.sendKeyUpEvent(mod);
+      } else {
+        await tester.sendKeyEvent(switch (key) {
+          'escape' => LogicalKeyboardKey.escape,
+          'down' => LogicalKeyboardKey.arrowDown,
+          _ => LogicalKeyboardKey.enter,
+        });
+      }
+      await settle();
+    }
+
+    // The page opens on the section remembered, and shows nothing of the
+    // others'.
+    check('1', section('theme').evaluate().isNotEmpty, 'Theme is not open');
+    check('1', section('security').evaluate().isEmpty, 'Security is open');
+    check('1', _label('Colours').evaluate().isNotEmpty, 'no Colours');
+
+    // 1: a click on Security shows the app lock's settings alone.
+    await tester.tap(row('Security'));
+    await settle();
+    check('1', section('security').evaluate().isNotEmpty, 'no Security');
+    check('1', find.text('App lock').evaluate().isNotEmpty, 'no App lock');
+    check('1', section('theme').evaluate().isEmpty, 'Theme is still there');
+    check('1', _label('Colours').evaluate().isEmpty, 'Colours is there');
+    check(
+      '1',
+      find.text('Terminal font').evaluate().isEmpty,
+      'Terminal font is there',
+    );
+    debugPrint('settings nav 1: $failures');
+
+    // 2: Ctrl+F or ⌘F focuses the search, "font" lists the setting, picking
+    // it opens Terminal, clears the search and lights the Font row.
+    check('2', !searchFocused(), 'the search has focus before the key');
+    await press('find');
+    check('2', searchFocused(), 'the key did not focus the search');
+    await tester.enterText(field, 'font');
+    await settle();
+    check('2', row('Terminal font').evaluate().isNotEmpty, 'font not listed');
+    check('2', row('Security').evaluate().isEmpty, 'the sections still show');
+    await tester.tap(row('Terminal font'));
+    await tester.pump(const Duration(milliseconds: 300));
+    check('2', section('terminal').evaluate().isNotEmpty, 'no Terminal');
+    check('2', section('security').evaluate().isEmpty, 'Security still open');
+    check('2', typed().isEmpty, 'the search was not cleared: "${typed()}"');
+    final lit = find.byKey(const ValueKey('setting-highlight:terminal.font'));
+    final palette = TermulThemeData.of(
+      tester.element(find.byType(SettingsPage)),
+    ).palette;
+    Color? colour() =>
+        ((tester.widget<AnimatedContainer>(lit).decoration) as BoxDecoration)
+            .color;
+    check('2', lit.evaluate().isNotEmpty, 'no Font anchor');
+    if (lit.evaluate().isNotEmpty) {
+      check('2', colour() == palette.selection, 'the Font row is not lit');
+      await tester.pump(const Duration(milliseconds: 2400));
+      check('2', colour() != palette.selection, 'the Font row stays lit');
+    }
+    debugPrint('settings nav 2: $failures');
+
+    // 2b: a setting below the fold is scrolled to: the window short enough
+    // that Terminal's last row is off it.
+    tester.view.physicalSize = const Size(1000, 360);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await settle();
+    ScrollPosition position() => tester
+        .state<ScrollableState>(
+          find
+              .descendant(
+                of: section('terminal'),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        )
+        .position;
+    position().jumpTo(0);
+    await settle();
+    await press('find');
+    await tester.tap(field);
+    await settle();
+    await tester.enterText(field, 'clipboard');
+    await settle();
+    debugPrint(
+      'settings nav 2b: field "${typed()}", rows ${find.descendant(of: list, matching: find.byType(Text)).evaluate().map((e) => (e.widget as Text).data).toList()}',
+    );
+    await tester.tap(row('Programs may copy to the clipboard'));
+    await settle(500);
+    check('2b', position().pixels > 0, 'the section was not scrolled');
+    final shown = tester.getRect(
+      find.byKey(const ValueKey('setting-highlight:terminal.clipboard')),
+    );
+    check(
+      '2b',
+      shown.bottom <= 360 && shown.top >= 0,
+      'the setting is off the screen: $shown',
+    );
+    tester.view.resetPhysicalSize();
+    tester.view.resetDevicePixelRatio();
+    await settle();
+
+    // 3: a search with no match says so and leaves the section alone.
+    await press('find');
+    await tester.tap(field);
+    await settle();
+    await tester.enterText(field, 'zzzz');
+    debugPrint('settings nav 3: field "${typed()}"');
+    await settle();
+    check('3', find.text('No settings match').evaluate().isNotEmpty, 'no word');
+    check('3', section('terminal').evaluate().isNotEmpty, 'section changed');
+    check('3', row('Security').evaluate().isEmpty, 'the list is still up');
+    debugPrint('settings nav 3: $failures');
+
+    // 4: Escape clears the search, and with it empty does nothing.
+    await press('escape');
+    check('4', typed().isEmpty, 'Escape left "${typed()}"');
+    check('4', row('Security').evaluate().isNotEmpty, 'the list is not back');
+    check('4', find.text('No settings match').evaluate().isEmpty, 'word stays');
+    await press('escape');
+    check('4', find.byType(SettingsPage).evaluate().isNotEmpty, 'Escape left');
+
+    // 5: from a row, Down and Enter change the section.
+    await tester.tap(row('Keyboard'));
+    await settle();
+    check('5', section('keyboard').evaluate().isNotEmpty, 'no Keyboard');
+    await press('down');
+    await press('enter');
+    check('5', section('tmux').evaluate().isNotEmpty, 'Down, Enter: no tmux');
+    check('5', section('keyboard').evaluate().isEmpty, 'Keyboard stays');
+    debugPrint('settings nav 5: $failures');
+
+    expect(failures, isEmpty, reason: failures.join('; '));
+    await _backHome(tester);
+    await _closeTabs(tester);
+  });
 }
 
 /// One file in the editor, opened from a Local shell's drawer, with the

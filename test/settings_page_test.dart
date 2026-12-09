@@ -164,7 +164,7 @@ void main() {
     await clipboardWrite.load();
     await tester.binding.setSurfaceSize(const Size(800, 2000));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+    await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'terminal')));
 
     expect(
       find.byWidgetPredicate(
@@ -195,7 +195,7 @@ void main() {
   ) async {
     await tester.binding.setSurfaceSize(const Size(800, 1400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+    await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'terminal')));
 
     for (final font in terminalFonts) {
       final row = find.ancestor(
@@ -305,7 +305,7 @@ void main() {
     ) async {
       await tester.binding.setSurfaceSize(const Size(800, 2000));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+      await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'terminal')));
       await tester.pump();
 
       expect(
@@ -365,7 +365,7 @@ void main() {
       systemFonts = () async => null;
       await tester.binding.setSurfaceSize(const Size(800, 2000));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+      await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'terminal')));
       await tester.pump();
 
       await tester.tap(
@@ -443,7 +443,7 @@ void main() {
         'the device', (tester) async {
       await tester.binding.setSurfaceSize(const Size(800, 2000));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+      await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'terminal')));
       await tester.pump();
       expect(
         find.text('Installed on this computer…', findRichText: true),
@@ -473,7 +473,7 @@ void main() {
       await notifyKeys.forConnect('host-1');
       await notifyKeys.forConnect('host-2');
       await tester.pumpWidget(
-        MaterialApp(home: SettingsPage(notifyKeys: notifyKeys)),
+        MaterialApp(home: SettingsPage(notifyKeys: notifyKeys, initialSection: 'notifications')),
       );
       // A host's own key is copied from its page, not from here.
       expect(find.text('Copy notification key'), findsNothing);
@@ -678,7 +678,7 @@ void main() {
       tester,
     ) async {
       await _wide(tester);
-      await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+      await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'keyboard')));
       final row = find.bySemanticsLabel('Key bar');
       await tester.scrollUntilVisible(
         row,
@@ -1226,7 +1226,7 @@ void main() {
     testWidgets('on a Mac offers ⌘ and Ctrl, ⌘ first; the pick is saved and '
         'the next start reads it back', (tester) async {
       await _wide(tester);
-      await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+      await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'keyboard')));
       await tester.scrollUntilVisible(
         find.bySemanticsLabel('Open links with'),
         300,
@@ -1259,7 +1259,7 @@ void main() {
       'on Linux and Windows offers Ctrl and Alt, Ctrl first',
       (tester) async {
         await _wide(tester);
-        await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+        await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'keyboard')));
         await tester.scrollUntilVisible(
           find.bySemanticsLabel('Open links with'),
           300,
@@ -1284,7 +1284,7 @@ void main() {
     testWidgets('on a phone is not offered: Ctrl is the only key', (
       tester,
     ) async {
-      await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+      await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'keyboard')));
       expect(find.text('Open links with'), findsNothing);
       expect(linkModifier.chosen, LinkModifier.control);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));

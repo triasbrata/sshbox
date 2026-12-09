@@ -161,13 +161,13 @@ void main() {
     await store.trust(host, 'box', 'SHA256:a', (_) async => true);
     await store.trust(v6, 'fe80::1', 'SHA256:b', (_) async => true);
     expect(await store.pins(), [
-      (host: 'box', port: 22, fingerprint: 'SHA256:a'),
-      (host: 'fe80::1', port: 2222, fingerprint: 'SHA256:b'),
+      (host: 'box', port: 22, keyType: 'unknown', fingerprint: 'SHA256:a'),
+      (host: 'fe80::1', port: 2222, keyType: 'unknown', fingerprint: 'SHA256:b'),
     ]);
 
     await store.forget('fe80::1', 2222);
     expect(await store.pins(), [
-      (host: 'box', port: 22, fingerprint: 'SHA256:a'),
+      (host: 'box', port: 22, keyType: 'unknown', fingerprint: 'SHA256:a'),
     ]);
 
     // Forgetting trusts nothing: the same key is asked about as a new one.

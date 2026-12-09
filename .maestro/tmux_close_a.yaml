@@ -1,0 +1,90 @@
+# #447, first half: Settings has Closing a tmux tab and a limit; Keep it running
+# is picked and the limit made 1; a tmux host that already runs one session
+# (e2e-mine, made by tools/e2e_android.sh's tmux_close) is over it once this
+# tab's own session is up, and says so with Show them, which opens the Resume
+# list; then the tab's ✕ leaves the session running. The block asks the host and
+# the saved settings after this flow; tmux_close_b is the other half.
+appId: cloud.brata.terminal
+env:
+  HOST_LABEL: "WSL via"
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 15000
+
+- tapOn: "Settings"
+- tapOn: "tmux sessions, .*"
+- scrollUntilVisible:
+    element: "(?i)closing a tmux tab"
+    direction: DOWN
+    timeout: 30000
+- assertVisible: "(?i)closing a tmux tab"
+- assertVisible: "(?i)keep it running"
+- assertVisible: "(?i)end the session"
+- tapOn: "(?i)keep it running"
+- scrollUntilVisible:
+    element: "(?i)remind me when a computer has more than"
+    direction: DOWN
+    timeout: 30000
+- assertVisible: "(?i)remind me when a computer has more than"
+- takeScreenshot: tmux-close-settings
+- tapOn:
+    text: "[0-9]+"
+    below: "(?i)remind me when a computer has more than"
+- eraseText
+- inputText: "1"
+- pressKey: Enter
+- back
+- back
+
+# The host runs its tabs in tmux for this flow; tmux_close_b turns it off.
+- tapOn: "Show menu"
+- tapOn: "Edit"
+- extendedWaitUntil:
+    visible: "Edit host"
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      text: "Use tmux"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Use tmux"
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 15000
+
+- tapOn: '(?s).*${HOST_LABEL}.*\n.*'
+- tapOn:
+    text: "Trust"
+    optional: true
+- extendedWaitUntil:
+    visible: "Upload a file to /tmp"
+    timeout: 30000
+
+# Two sessions on the host with a limit of 1: said, with a way to the list.
+- extendedWaitUntil:
+    visible: "(?s).*has 2 tmux sessions running.*"
+    timeout: 30000
+- tapOn:
+    point: "64%,9%"
+- extendedWaitUntil:
+    visible: "Resume a tmux session"
+    timeout: 30000
+- assertVisible: "(?s).*e2e-mine.*"
+- takeScreenshot: tmux-close-list
+- back
+- assertNotVisible: "Resume a tmux session"
+
+# ✕ on a tab with Keep it running: the session stays (the host is asked after
+# this flow). The toast lives a second, too short for Maestro to catch reliably,
+# so it is optional here; the desktop test asserts it.
+- tapOn: "Close ${HOST_LABEL}.*"
+- extendedWaitUntil:
+    visible: "(?s).*Left sshbox-.*running on.*"
+    timeout: 5000
+    optional: true
+- takeScreenshot: tmux-close-left-running

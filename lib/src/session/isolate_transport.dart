@@ -615,15 +615,16 @@ class _WireKnownHosts extends KnownHostStore {
     HostProfile host,
     String address,
     String fingerprint,
-    Future<bool> Function(HostKeyCheck check)? confirm,
-  ) async =>
+    Future<bool> Function(HostKeyCheck check)? confirm, {
+    String keyType = KnownHostStore.legacyType,
+  }) async =>
       // The far side runs the whole of it, dialog and pinning together: the
       // question and the answer are one round trip rather than three.
-      await _wire.call('trust', [host, address, fingerprint]) as bool;
+      await _wire.call('trust', [host, address, fingerprint, keyType]) as bool;
 
   @override
-  Future<String?> pinnedKey(String host, int port) async =>
-      await _wire.call('pinned', [host, port]) as String?;
+  Future<String?> pinnedKey(String host, int port, {String? keyType}) async =>
+      await _wire.call('pinned', [host, port, keyType]) as String?;
 }
 
 // ---------------------------------------------------------------------------
@@ -753,13 +754,18 @@ class _ProxySession
       case 'hosts':
         return HostRepository(_secrets!).load();
       case 'pinned':
-        return _knownHosts.pinnedKey(args[0]! as String, args[1]! as int);
+        return _knownHosts.pinnedKey(
+          args[0]! as String,
+          args[1]! as int,
+          keyType: args[2] as String?,
+        );
       case 'trust':
         return _knownHosts.trust(
           args[0]! as HostProfile,
           args[1]! as String,
           args[2]! as String,
           _confirmHostKey,
+          keyType: args[3] as String? ?? KnownHostStore.legacyType,
         );
       case 'prompt':
         return IsolateTransport.onPrompt?.call(

@@ -46,9 +46,22 @@ if [ "$1" = notify ] && [ $# -ge 2 ] && [ $# -le 3 ]; then
   shift
   if [ $# -eq 1 ]; then title=; body=$1; else title=$1; body=$2; fi
   # The direct way first, down this connection, while it is open. The
-  # secret reaches curl as a config on its standard input, never among its
-  # arguments, and only when it is base64url, as the app makes it.
-  ns=$LC_SSHBOX_NOTIFY_SECRET
+  # secret is in a file Jeansh writes on every connect, a line a port, the
+  # port being the one in this shell's LC_SSHBOX_NOTIFY_URL; an older
+  # connection's environment still serves. A link, or a file that is not
+  # ours, is not read. It reaches curl as a config on its standard input,
+  # never among its arguments, and only when it is base64url, as the app
+  # makes it.
+  ns=
+  np=${LC_SSHBOX_NOTIFY_URL#http://127.0.0.1:}
+  np=${np%%/*}
+  nf="$HOME/.config/jeansh/notify-secret"
+  if [ -f "$nf" ] && [ ! -L "$nf" ] && [ -O "$nf" ]; then
+    while IFS=' ' read -r p v; do
+      if [ "$p" = "$np" ]; then ns=$v; fi
+    done <"$nf"
+  fi
+  if [ -z "$ns" ]; then ns=$LC_SSHBOX_NOTIFY_SECRET; fi
   case $ns in *[!A-Za-z0-9_-]*) ns= ;; esac
   if [ -n "$LC_SSHBOX_NOTIFY_URL" ] && [ -n "$ns" ] &&
     printf 'header = "Authorization: Bearer %s"\n' "$ns" |
@@ -354,7 +367,9 @@ const openKeyed = 'keyed';
 /// What a host runs to put [openCommandScript] at `~/.local/bin/jeansh`, a
 /// secret in `~/.config/jeansh/open-secret` and this host's push key in
 /// `~/.config/jeansh/notify-key`, as one `sh -c` line. The two are the first
-/// two lines of its standard input, `-` for one that is not sent, never part
+/// three lines of its standard input (the third is this connection's direct
+/// notification line, `<port> <secret>`, kept in `notify-secret`), `-` for one
+/// that is not sent, never part
 /// of the line, which any local user could read in the process list. Each is
 /// written beside its place under a name of its own and renamed into it, so
 /// a link planted at the name is replaced and never written through; a link
@@ -369,8 +384,16 @@ String openCommandInstallScript() {
 d="$HOME/.local/bin"; t="$d/jeansh"; c="$HOME/.config/jeansh"
 IFS= read -r s
 IFS= read -r k
+IFS= read -r n
 case $s in ''|*[!A-Za-z0-9_-]*) exit 1 ;; esac
 case $k in ''|*[!A-Za-z0-9_:+/=-]*) exit 1 ;; esac
+case $n in
+  -) ;;
+  [0-9]*\ *)
+    case ${n%% *} in *[!0-9]*) exit 1 ;; esac
+    case ${n#* } in ''|*[!A-Za-z0-9_-]*) exit 1 ;; esac ;;
+  *) exit 1 ;;
+esac
 umask 077
 if [ -L "$c" ]; then echo "secret folder is a link"; exit 0; fi
 mkdir -p "$c" && chmod 700 "$c" || exit 1
@@ -379,6 +402,14 @@ put() {
   printf '%s\n' "$2" > "$w" && chmod 600 "$w" && mv -f "$w" "$c/$1" || { rm -f "$w"; return 1; }
 }
 if [ "$k" != - ]; then put notify-key "$k" || exit 1; fi
+if [ "$n" != - ]; then
+  # One line a connection's port, the newest seven kept, so two tabs to one
+  # host each find their own secret.
+  f="$c/notify-secret"
+  w=$(mktemp "$c/notify-secret.XXXXXX") || exit 1
+  { if [ -f "$f" ] && [ ! -L "$f" ]; then grep -v "^${n%% *} " "$f" | tail -n 6; fi; printf '%s\n' "$n"; } > "$w" &&
+    chmod 600 "$w" && mv -f "$w" "$f" || { rm -f "$w"; exit 1; }
+fi
 if [ "$s" = - ]; then echo keyed; exit 0; fi
 put open-secret "$s" || exit 1
 mkdir -p "$d" || exit 1
