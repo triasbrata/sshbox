@@ -447,6 +447,70 @@ void main() {
   }
 
   testWidgets(
+    'a window heard turning key gives the typing to its terminal at once, '
+    'before any frame rebuilds the page',
+    (tester) async {
+      for (final session in manager.sessions) {
+        await session.connect(secrets: _NoSecrets());
+      }
+      final turns = ChangeNotifier();
+      addTearDown(turns.dispose);
+      var keyNow = false;
+      await tester.pumpWidget(
+        WindowKey(
+          isKey: false,
+          turns: turns,
+          isKeyNow: () => keyNow,
+          child: MaterialApp(
+            home: TabsShell(
+              repository: HostRepository(_NoSecrets()),
+              secrets: _NoSecrets(),
+              sessions: manager,
+              onOpenHost: (_) async {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      // Another window's terminal holds the focus.
+      final other = FocusNode();
+      addTearDown(other.dispose);
+      await tester.pumpWidget(
+        Column(
+          textDirection: TextDirection.ltr,
+          children: [
+            Focus(focusNode: other, child: const SizedBox()),
+            Expanded(
+              child: WindowKey(
+                isKey: false,
+                turns: turns,
+                isKeyNow: () => keyNow,
+                child: MaterialApp(
+                  home: TabsShell(
+                    repository: HostRepository(_NoSecrets()),
+                    secrets: _NoSecrets(),
+                    sessions: manager,
+                    onOpenHost: (_) async {},
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+      other.requestFocus();
+      await tester.pump();
+      expect(terminal(tester).hasFocus, isFalse);
+      keyNow = true;
+      // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+      turns.notifyListeners();
+      // No pump: the rebuild and its frame are what came late.
+      expect(terminal(tester).hasFocus, isTrue);
+    },
+  );
+
+  testWidgets(
     'the engine saying another view lost its focus, after this window turned '
     'key, leaves the typing in the terminal',
     (tester) async {
