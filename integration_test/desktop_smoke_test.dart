@@ -51,6 +51,7 @@ import 'package:sshbox/src/files/file_browser.dart'
 import 'package:sshbox/src/files/local_file_browser.dart';
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:sshbox/src/ui/file_browser_page.dart' show FileBrowserPage;
+import 'package:sshbox/src/ui/pane_chrome.dart' show PaneChrome;
 import 'package:sshbox/src/files/html_site.dart' show HtmlSite;
 import 'package:sshbox/src/ui/web_page.dart' show WebPage;
 import 'package:sshbox/src/session/session_manager.dart' show LiveSession;
@@ -3638,6 +3639,250 @@ touch '${done.path}'
     expect(logged('action tab duplicate'), dups + 1);
     await _closeTabs(tester);
   });
+
+  // #451. A split is one chip on the strip, and each pane's buttons rest as
+  // one faint icon that opens under the real pointer. Real OS input: the
+  // pointer is moved and clicked by xdotool, CoreGraphics or the Win32 mouse.
+  Future<void> splitOfThree(WidgetTester tester) async {
+    final lone = find.byWidgetPredicate(
+      (w) =>
+          w is Tooltip &&
+          (w.message ?? '').startsWith('Close ') &&
+          w.message != 'Close split' &&
+          w.message != 'Close pane',
+    );
+    Future<void> groupLoneWithAnother() async {
+      // The pane's own menu, as the right-click test above does it.
+      await tester.tapAt(
+        tester.getCenter(find.byType(TerminalView).first),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await _pick(tester, 'Move into a group…');
+      await _until(
+        tester,
+        () =>
+            _kind('SimpleDialogOption', 'TuiSheetOption').evaluate().isNotEmpty,
+        'the tabs to group with',
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(_kind('SimpleDialogOption', 'TuiSheetOption').first);
+      await tester.pumpAndSettle();
+    }
+
+    await _localShell(tester);
+    for (var i = 0; i < 2; i++) {
+      await _until(
+        tester,
+        () => _label('Duplicate session').evaluate().isEmpty,
+        'the last menu to close',
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      final before = lone.evaluate().length;
+      await tester.tapAt(
+        tester.getCenter(
+          find.ancestor(of: lone.first, matching: find.byType(InkWell)).first,
+        ),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await _pick(tester, 'Duplicate session');
+      await _until(
+        tester,
+        () => lone.evaluate().length > before,
+        'another tab',
+      );
+    }
+    expect(lone.evaluate().length, 3);
+    await groupLoneWithAnother();
+    await _until(
+      tester,
+      () => find.byTooltip('Tab group').evaluate().isNotEmpty,
+      'a first group',
+    );
+    expect(
+      lone.evaluate().length,
+      1,
+      reason:
+          'one tab left on its own: ${find.byType(Tooltip).evaluate().map((e) => (e.widget as Tooltip).message).toList()} groups ${find.byTooltip('Tab group').evaluate().length} terminals ${find.byType(TerminalView).evaluate().length}',
+    );
+    // The lone tab shown, its own pane's menu moves it into the group.
+    await tester.tap(
+      find.ancestor(of: lone.first, matching: find.byType(InkWell)).first,
+    );
+    await tester.pumpAndSettle();
+    await _until(
+      tester,
+      () => find.byType(TerminalView).evaluate().length == 1,
+      'the lone tab on show',
+    );
+    await tester.tapAt(
+      tester.getCenter(find.byType(TerminalView)),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await _pick(tester, 'Move into a group…');
+    await _until(
+      tester,
+      () => _kind('SimpleDialogOption', 'TuiSheetOption').evaluate().isNotEmpty,
+      'the group to move into',
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.tap(_kind('SimpleDialogOption', 'TuiSheetOption').first);
+    await tester.pumpAndSettle();
+    await _until(
+      tester,
+      () => find.byType(TerminalView).evaluate().length == 3,
+      'three panes in one split',
+    );
+  }
+
+  _test(
+    'a split of three is one chip, and a pane keeps one faint icon until '
+    'the pointer comes',
+    skip: Platform.isWindows ? _powershell : null,
+    (tester) async {
+      final binding = IntegrationTestWidgetsFlutterBinding.instance;
+      binding.shouldPropagateDevicePointerEvents = true;
+      addTearDown(() => binding.shouldPropagateDevicePointerEvents = false);
+      await _launch(tester);
+      await splitOfThree(tester);
+
+      // 1. One chip. Negative: no chip of its own for a member.
+      expect(find.byTooltip('Tab group'), findsOneWidget);
+      expect(find.byKey(const ValueKey('split close')), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Tooltip &&
+              (w.message ?? '').startsWith('Close ') &&
+              w.message != 'Close split' &&
+              w.message != 'Close pane',
+        ),
+        findsNothing,
+        reason: 'a member of the split has a chip and a × of its own',
+      );
+
+      // 2. At rest: the faint icon on each pane and no handle, no ×.
+      final panes = find.byType(PaneChrome);
+      expect(
+        find.byKey(const ValueKey('pane chrome toggle')),
+        findsNWidgets(3),
+      );
+      expect(find.byKey(const ValueKey('pane handle')), findsNothing);
+      expect(find.byKey(const ValueKey('pane close')), findsNothing);
+
+      Offset corner(int i) {
+        final r = tester.getRect(panes.at(i));
+        return Offset(r.right - 12, r.top + 12);
+      }
+
+      // Hovered, one pane shows both its buttons, the others stay faint.
+      await _osMouse(tester, ['move ${corner(0).dx} ${corner(0).dy}']);
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('pane close')).evaluate().isNotEmpty,
+        "the pane's buttons under the pointer",
+      );
+      expect(find.byKey(const ValueKey('pane handle')), findsOneWidget);
+      expect(find.byKey(const ValueKey('pane close')), findsOneWidget);
+
+      // Moved off, they fold again after the grace.
+      final away = tester.getCenter(panes.at(1));
+      await _osMouse(tester, ['move ${away.dx} ${away.dy}', 'sleep 900']);
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('pane close')).evaluate().isEmpty,
+        'the buttons to fold away',
+      );
+      expect(find.byKey(const ValueKey('pane handle')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('pane chrome toggle')),
+        findsNWidgets(3),
+      );
+
+      // 3. The pane's ×, really clicked, closes that pane alone.
+      await _osMouse(tester, ['move ${corner(2).dx} ${corner(2).dy}']);
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('pane close')).evaluate().isNotEmpty,
+        "the third pane's buttons",
+      );
+      final x = tester.getCenter(find.byKey(const ValueKey('pane close')));
+      await _osMouse(tester, [
+        'move ${x.dx} ${x.dy}',
+        'sleep 100',
+        'down',
+        'sleep 40',
+        'up',
+      ]);
+      await _until(
+        tester,
+        () => find.byType(TerminalView).evaluate().length == 2,
+        'the pane to close, the others staying',
+      );
+      expect(find.byTooltip('Tab group'), findsOneWidget);
+
+      // A chip part's own ×, shown under the pointer, closes only that pane.
+      expect(find.byKey(const ValueKey('split part close')), findsNothing);
+      final whole = tester.getCenter(find.byKey(const ValueKey('split close')));
+      await _osMouse(tester, ['move ${whole.dx - 45} ${whole.dy}']);
+      await _until(
+        tester,
+        () => find
+            .byKey(const ValueKey('split part close'))
+            .evaluate()
+            .isNotEmpty,
+        "a part's ×",
+      );
+      final part = tester.getCenter(
+        find.byKey(const ValueKey('split part close')),
+      );
+      await _osMouse(tester, [
+        'move ${part.dx} ${part.dy}',
+        'sleep 100',
+        'down',
+        'sleep 40',
+        'up',
+      ]);
+      await _until(
+        tester,
+        () => find.byTooltip('Tab group').evaluate().isEmpty,
+        'the split to dissolve around the one pane left',
+      );
+      expect(find.byType(TerminalView), findsOneWidget);
+      binding.shouldPropagateDevicePointerEvents = false;
+      await _closeTabs(tester);
+    },
+  );
+
+  _test(
+    "a split chip's × closes the whole split",
+    skip: Platform.isWindows ? _powershell : null,
+    (tester) async {
+      final binding = IntegrationTestWidgetsFlutterBinding.instance;
+      binding.shouldPropagateDevicePointerEvents = true;
+      addTearDown(() => binding.shouldPropagateDevicePointerEvents = false);
+      await _launch(tester);
+      await splitOfThree(tester);
+      final whole = tester.getCenter(find.byKey(const ValueKey('split close')));
+      await _osMouse(tester, [
+        'move ${whole.dx} ${whole.dy}',
+        'sleep 100',
+        'down',
+        'sleep 40',
+        'up',
+      ]);
+      await _until(
+        tester,
+        () =>
+            find.byType(TerminalView).evaluate().isEmpty &&
+            find.byTooltip('Tab group').evaluate().isEmpty,
+        'every pane of the split to close',
+      );
+      binding.shouldPropagateDevicePointerEvents = false;
+    },
+  );
 
   // #34, Linux: a host saved with a password has it in the desktop's Secret
   // Service, found by libsecret's own tool as another program would find it.

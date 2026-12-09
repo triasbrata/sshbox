@@ -74,6 +74,8 @@ class _Shell implements SessionTransport, TerminalSession, FileBrowseCapable {
 final _linux = TargetPlatformVariant.only(TargetPlatform.linux);
 
 void main() {
+  setUp(() => PaneChrome.debugAlwaysExpanded = true);
+  tearDown(() => PaneChrome.debugAlwaysExpanded = false);
   late SessionManager manager;
   late List<_Shell> shells;
 

@@ -1053,3 +1053,9 @@ with-a-claude-code-session-running-in-each-of:
   by: integration_test/multi_window_phases_test.dart, tools/e2e_focus_tui.py
   platforms: macos
   why: "macOS phase fc1 with real CGEvent clicks and keys green (run 48225280370): two windows each running a busy stand-in with Claude Code's terminal modes; one click in the other window, one click on its tab strip, cmd+` and cmd+shift+` each put the next letter in that window's program alone; red with the terminal ignoring a window turning key (48225947567). Three or more windows, a file or web tab, Linux and Windows are not covered"
+
+split-view-as-one-tab-chip-and-a-panes:
+  guard: e2e-desktop
+  by: integration_test/desktop_smoke_test.dart, integration_test/pane_close_move_test.dart, tools/e2e_android.sh, .maestro/pane_chrome.yaml, test/split_view_test.dart
+  platforms: linux, macos
+  why: "real pointer on the real build: 'a split of three is one chip, and a pane keeps one faint icon until the pointer comes' and \"a split chip's × closes the whole split\" green on Linux (run 48226266163) and macOS (48226270892), red on Linux under 'collapsed default back to always shown' (48224806003); Android pane_chrome covers the tap on the faint icon. Not covered: Windows, the Ask-before-closing confirm, the side list"

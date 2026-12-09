@@ -15,6 +15,7 @@ import 'package:sshbox/src/ui/pane_ops.dart';
 import 'package:sshbox/src/ui/settings_page.dart'
     show AskBeforeClosingSetting, SettingsPage, askBeforeClosing;
 import 'package:sshbox/src/ui/tab_order.dart' show TabPosition, tabPosition;
+import 'package:sshbox/src/ui/pane_chrome.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/tui.dart' show TuiSwitch;
 import 'package:xterm2/xterm.dart';
@@ -85,6 +86,8 @@ bool _chord(
 );
 
 void main() {
+  setUp(() => PaneChrome.debugAlwaysExpanded = true);
+  tearDown(() => PaneChrome.debugAlwaysExpanded = false);
   late SessionManager manager;
   var windowCloses = 0;
 
@@ -562,6 +565,46 @@ void main() {
       await tester.pumpAndSettle();
       await again;
       expect(manager.sessions, hasLength(1));
+    }, variant: _linux);
+
+    testWidgets('a split chip\'s ✕ asks once, then closes every pane', (
+      tester,
+    ) async {
+      await pump(tester);
+      await tester.tapAt(
+        tester.getCenter(find.byType(TerminalView)),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(
+          PopupMenuItem<VoidCallback>,
+          'Split pane vertically',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(manager.sessions, hasLength(2));
+      askBeforeClosing.value = true;
+
+      await tester.tap(find.byKey(const ValueKey('split close')));
+      await tester.pumpAndSettle();
+      expect(find.text('Close this tab?'), findsOneWidget);
+      await tester.tap(button('Keep it'));
+      await tester.pumpAndSettle();
+      expect(manager.sessions, hasLength(2));
+
+      await tester.tap(find.byKey(const ValueKey('split close')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(Dialog),
+          matching: button('Close tab'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(manager.sessions, isEmpty);
+      expect(find.text('Close this tab?'), findsNothing);
     }, variant: _linux);
 
     testWidgets('the chord pressed again over the question keeps the tab', (

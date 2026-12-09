@@ -65,4 +65,5 @@ text_size	63
 md_rich_caret	240
 md_rich_speed	300
 host_resume	150
+pane_chrome	120
 ssh_keygen	120

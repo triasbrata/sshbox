@@ -9,6 +9,7 @@ import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/pane_chrome.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:xterm2/xterm.dart';
 
@@ -71,6 +72,8 @@ final _desktop = TargetPlatformVariant({
 });
 
 void main() {
+  setUp(() => PaneChrome.debugAlwaysExpanded = true);
+  tearDown(() => PaneChrome.debugAlwaysExpanded = false);
   late SessionManager manager;
   late Map<String, _Shell> shells;
   late List<String> duplicated;

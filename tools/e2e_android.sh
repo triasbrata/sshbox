@@ -36,7 +36,7 @@ UNITS=(smoke connect_and_keybar
   chat_effort chat_cwd
   folder_zip chat_outbox chat_outbox_reconnect chat_fixes
   chat_edit_previous chat_ask_watched chat_slash chat_ask chat_follow_jump
-  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip tab_tags close_ask settings_nav host_resume tmux_close text_size_home soft_backspace
+  chat_tasks bug_button tmux_mouse_reattach pane_menu pane_chrome tab_strip tab_tags close_ask settings_nav host_resume tmux_close text_size_home soft_backspace
   # Near the end, since they leave their session's tab open; text_size last.
   md_rich_text md_rich_caret md_rich_speed md_touch_scroll md_mermaid md_chrome editor_save file_editor text_size)
 if [ "${E2E_UNITS:-}" = list ]; then
@@ -3556,6 +3556,19 @@ pane_menu_expect() {
   esac
 }
 
+# #451: a pane's buttons rest as one faint icon that a tap opens
+# (.maestro/pane_chrome).
+pane_chrome() {
+  local status=0
+  flow pane_chrome || status=1
+  sudo -u "$SSH_USER" -H tmux list-sessions -F '#{session_name}' 2>/dev/null |
+    grep '^sshbox-' |
+    xargs -r -n1 sudo -u "$SSH_USER" -H tmux kill-session -t
+  find "$ROOT" "$HOME/.maestro" -maxdepth 6 -name 'pane-chrome-*.png' \
+    -exec mv -f {} "$EVIDENCE/" \; 2>/dev/null
+  return "$status"
+}
+
 # #392: a finger reorders the tab strip from a long press and a move, with no
 # menu; a long press with no move opens the menu on release; a swipe with no
 # long press reorders nothing. Two tabs (.maestro/tab_strip_a), then adb's own
@@ -5076,7 +5089,7 @@ u_chat_fixes() { report_bare chat_fixes chat_fixes; }
 u_chat_edit_previous() { gate chat_edit_previous chat_edit_previous; }
 u_chat_follow_jump() { gate chat_follow_jump chat_follow_jump; }
 for name in chat_ask_watched chat_slash chat_ask \
-  chat_tasks bug_button tmux_mouse_reattach pane_menu tab_strip tab_tags close_ask settings_nav host_resume tmux_close text_size_home soft_backspace; do
+  chat_tasks bug_button tmux_mouse_reattach pane_menu pane_chrome tab_strip tab_tags close_ask settings_nav host_resume tmux_close text_size_home soft_backspace; do
   eval "u_$name() { report $name $name; }"
 done
 # Not swipe_cursor, which reads the shell's working directory off the tab's

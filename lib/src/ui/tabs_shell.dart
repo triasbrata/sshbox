@@ -1087,6 +1087,13 @@ class _TabsShellState extends State<TabsShell> {
       onClosePane: (id) async {
         await _closePaneOf(id);
       },
+      onCloseGroup: (ids) async {
+        if (!await confirmCloseTab(context)) return;
+        for (final id in ids) {
+          if (!mounted) return;
+          await _closeById(id);
+        }
+      },
       onCloseDatabase: (tab) async {
         if (!await confirmCloseTab(context)) return;
         if (mounted) await _closeDatabase(tab);
@@ -1238,6 +1245,7 @@ class TabStrip extends StatefulWidget {
     this.onSelectDatabase,
     required this.onClose,
     this.onClosePane,
+    this.onCloseGroup,
     this.onCloseDatabase,
     required this.onReconnect,
     required this.onDuplicate,
@@ -1301,6 +1309,9 @@ class TabStrip extends StatefulWidget {
   /// Closes the pane of the tab or group member named by id, asking first
   /// when it runs something. Null closes none.
   final Future<void> Function(String id)? onClosePane;
+
+  /// Closes every tab of a split, asking once. Null closes them one by one.
+  final Future<void> Function(List<String> ids)? onCloseGroup;
   final void Function(DbTab tab)? onCloseDatabase;
   final void Function(LiveSession session) onReconnect;
   final void Function(String hostId) onDuplicate;
@@ -2024,7 +2035,11 @@ class _TabStripState extends State<TabStrip> {
     return [
       if (slots.length > 1)
         ('Group with…', () => _groupWith(id, slots, names, selects)),
-      if (groups.of(id) != null) ('Take out of group', () => groups.leave(id)),
+      if (groups.of(id) case final group?) ...[
+        (group.stacked ? 'Side by side' : 'Stacked', () => groups.flip(group)),
+        ('Ungroup', () => groups.ungroup(group)),
+        ('Take out of group', () => groups.leave(id)),
+      ],
     ];
   }
 
@@ -2134,17 +2149,39 @@ class _TabStripState extends State<TabStrip> {
     String? active,
   ) {
     final groups = widget.groups!;
-    // termul's group chip: its button — a tap shows the group, a long press
-    // or right-click flips or ungroups it — then its tabs' own chips.
-    return TuiTabGroupChip(
-      stacked: group.stacked,
-      active: group.ids.contains(active),
-      axis: _vertical ? Axis.vertical : Axis.horizontal,
-      onActivate: () => selects[group.focused ?? group.ids.first]?.call(),
-      onFlip: () => groups.flip(group),
-      onUngroup: () => groups.ungroup(group),
-      children: [for (final id in group.ids) chips[id]!],
+    // termul's split chip: one entry, each pane's part inside it. A tap on a
+    // part shows the split on that pane; the × at the end closes them all.
+    return Builder(
+      builder: (context) => TuiTabGroupChip(
+        stacked: group.stacked,
+        active: group.ids.contains(active),
+        axis: _vertical ? Axis.vertical : Axis.horizontal,
+        compact: _StripAxis.of(context)?.iconsOnly ?? false,
+        onActivate: () => selects[group.focused ?? group.ids.first]?.call(),
+        onFlip: () => groups.flip(group),
+        onUngroup: () => groups.ungroup(group),
+        onClose: () => unawaited(_closeGroup(group)),
+        children: [for (final id in group.ids) chips[id]!],
+      ),
     );
+  }
+
+  /// A split's ×: every pane's tab closes, after one question when Settings
+  /// asks before closing. Without the shell's own handler, one by one.
+  Future<void> _closeGroup(TabGroup group) async {
+    final ids = [...group.ids];
+    final close = widget.onCloseGroup;
+    if (close != null) {
+      await close(ids);
+      return;
+    }
+    for (final tab in [...widget.tabs]) {
+      if (ids.contains(_idOf(tab))) widget.onClose(tab);
+    }
+    for (final tab in [...widget.databases]) {
+      if (ids.contains(_dbIdOf(tab))) widget.onCloseDatabase?.call(tab);
+    }
+    if (ids.contains(_transfersId)) widget.onCloseTransfers?.call();
   }
 
   /// Below this width the side list shows icons alone.
@@ -2331,6 +2368,7 @@ class _TabStripState extends State<TabStrip> {
       );
       chips[id] = _TabChip(
         key: _keys.putIfAbsent(id, GlobalKey.new),
+        split: widget.groups?.of(id) != null,
         icon: switch (tab.kind) {
           TabKind.chat => Icons.forum_outlined,
           TabKind.git => Icons.account_tree_outlined,
@@ -2386,6 +2424,7 @@ class _TabStripState extends State<TabStrip> {
       final select = selects[id] = () => widget.onSelectDatabase?.call(tab);
       chips[id] = _TabChip(
         key: _keys.putIfAbsent(id, GlobalKey.new),
+        split: widget.groups?.of(id) != null,
         icon: Icons.storage,
         mark: DbBadge(tab.db.kind, size: _TabChip._iconSize),
         label: dbName,
@@ -2419,6 +2458,7 @@ class _TabStripState extends State<TabStrip> {
         key: _keys.putIfAbsent(_transfersId, GlobalKey.new),
         listenable: transfers,
         builder: (context, _) => _TabChip(
+          split: widget.groups?.of(_transfersId) != null,
           icon: Icons.swap_vert,
           label: transfersName,
           selected: _transfersId == active,
@@ -2599,7 +2639,12 @@ class _TabChip extends StatelessWidget {
     this.onReconnect,
     this.cutFirst,
     this.menu = const [],
+    this.split = false,
   });
+
+  /// Drawn as one part of a split's chip: icon and short title, no close
+  /// button of its own until the pointer is over it.
+  final bool split;
 
   /// null shows the icon alone — the chip still answers to [tooltip], so it
   /// keeps its name for a screen reader.
@@ -2643,6 +2688,7 @@ class _TabChip extends StatelessWidget {
   /// scrolls into view when selected rather than shrinking every other tab.
   static const double _selectedText = 180;
   static const double _idleText = 110;
+  static const double _splitText = 96;
 
   /// Every chip on the strip — the host list, each tab, new tab — is this
   /// tall, and an icon alone gets as much room across as up. The end buttons
@@ -2677,14 +2723,16 @@ class _TabChip extends StatelessWidget {
     final name = icons ? null : label;
     final cut = cutFirst;
     final reconnect = onReconnect != null;
-    final onEnd = icons ? null : (onReconnect ?? onClose);
+    // A part of a split closes from a hover ×, the chip's own taking the
+    // whole split: only a reconnect stays in view.
+    final onEnd = icons ? null : (split ? onReconnect : (onReconnect ?? onClose));
     final entries = [
       ...menu,
       // Without its own button the tab's end is offered in the menu.
       if (icons && (onReconnect ?? onClose) != null)
         (reconnect ? 'Reconnect' : 'Close tab', (onReconnect ?? onClose)!),
     ];
-    final expand = this.expand || vertical;
+    final expand = split ? vertical : (this.expand || vertical);
     // Never wider than the strip shows: besides its name a chip has its
     // insets, its icon and the gap after it, and its close button.
     final strip = _StripRoom.of(context);
@@ -2696,7 +2744,7 @@ class _TabChip extends StatelessWidget {
     final room = math.max(
       0.0,
       math.min(
-        selected ? _selectedText : _idleText,
+        split ? _splitText : (selected ? _selectedText : _idleText),
         strip == null ? double.infinity : strip - rest,
       ),
     );
@@ -2737,7 +2785,7 @@ class _TabChip extends StatelessWidget {
           color: selected ? p.accent : Colors.transparent,
           width: 2,
         );
-        return vertical
+        return vertical && !split
             ? Border(
                 left: side!.right ? BorderSide.none : mark,
                 right: side.right ? mark : BorderSide.none,
@@ -2751,9 +2799,9 @@ class _TabChip extends StatelessWidget {
         ),
         child: Padding(
           padding: EdgeInsets.fromLTRB(
-            _inset,
+            split ? 8 : _inset,
             0,
-            onEnd == null ? _inset : 4,
+            onEnd == null ? (split ? 8 : _inset) : 4,
             0,
           ),
           child: Row(
@@ -2830,13 +2878,20 @@ class _TabChip extends StatelessWidget {
           );
 
     final tip = tooltip ?? (icons ? label : null);
+    final tipped = tip == null
+        ? pressable
+        : TuiTooltip(message: tip, child: pressable);
     return SizedBox(
       height: vertical ? 36 : _height,
       // An icon alone is a square, as + beside it is.
       width: !vertical && title == null && onEnd == null ? _height : null,
-      child: tip == null
-          ? pressable
-          : TuiTooltip(message: tip, child: pressable),
+      child: split && onClose != null && !icons
+          ? _HoverClose(
+              tooltip: 'Close ${name ?? tooltip}',
+              onClose: onClose!,
+              child: tipped,
+            )
+          : tipped,
     );
   }
 
@@ -2853,6 +2908,61 @@ class _TabChip extends StatelessWidget {
       context,
       at ?? chip.localToGlobal(chip.size.bottomLeft(Offset.zero)),
       tabMenuEntries(entries),
+    );
+  }
+}
+
+/// A part of a split chip, with its own × shown while a mouse is over it.
+class _HoverClose extends StatefulWidget {
+  const _HoverClose({
+    required this.tooltip,
+    required this.onClose,
+    required this.child,
+  });
+
+  final String tooltip;
+  final VoidCallback onClose;
+  final Widget child;
+
+  @override
+  State<_HoverClose> createState() => _HoverCloseState();
+}
+
+class _HoverCloseState extends State<_HoverClose> {
+  bool _over = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _over = true),
+      onExit: (_) => setState(() => _over = false),
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: [
+          widget.child,
+          if (_over)
+            Positioned(
+              right: 0,
+              top: 0,
+              bottom: 0,
+              child: Material(
+                color: p.panel,
+                child: InkWell(
+                  key: const ValueKey('split part close'),
+                  onTap: widget.onClose,
+                  child: Tooltip(
+                    message: widget.tooltip,
+                    child: SizedBox(
+                      width: 22,
+                      child: Icon(Icons.close, size: 12, color: p.dim),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

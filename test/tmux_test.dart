@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/session/clipboard_terminal.dart';
 import 'package:sshbox/src/session/session_manager.dart' show ResumeObserver;
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/pane_chrome.dart';
 import 'package:sshbox/src/session/tmux.dart';
 import 'package:sshbox/src/ui/terminal_paste.dart' show pasteShared;
 import 'package:sshbox/src/ui/tmux_panes.dart';
@@ -76,6 +77,8 @@ class _FakeTmux {
 }
 
 void main() {
+  setUp(() => PaneChrome.debugAlwaysExpanded = true);
+  tearDown(() => PaneChrome.debugAlwaysExpanded = false);
   testWidgets('the resume observer calls back on resumed and on nothing else', (
     tester,
   ) async {
