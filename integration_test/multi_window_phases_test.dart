@@ -3287,6 +3287,13 @@ Future<void> _focusClaude(WidgetTester tester) async {
   final front1 = await _cyFront();
   await typeX();
   _trace('fc1: one click in A: front $front1, ${heard()}');
+  // Diagnostic only: a second letter 5 s later, where does it land? It says
+  // whether the focus was merely late or never moved.
+  await tester.pump(const Duration(seconds: 5));
+  await _xdo(['key', 'y']);
+  await tester.pump(const Duration(milliseconds: 700));
+  _trace('fc1: diagnostic, y typed 5 s after the click: '
+      'A y=${_fcHeard(logA, 'y')} B y=${_fcHeard(logB, 'y')}, front ${await _cyFront()}');
   expect(front1, '$_aX,$_aY', reason: 'one click did not make A key');
   expect(_fcHeard(logA, 'x'), 1, reason: 'the letter after one click in A was not A\'s');
   expect(_fcHeard(logB, 'x'), 1, reason: 'the letter went to B');
