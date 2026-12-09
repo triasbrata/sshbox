@@ -3525,7 +3525,7 @@ touch '${done.path}'
     );
     Future<void> groupLoneWithAnother() async {
       final chip = find
-          .ancestor(of: lone.last, matching: find.byType(InkWell))
+          .ancestor(of: lone.first, matching: find.byType(InkWell))
           .first;
       await tester.tapAt(
         tester.getCenter(chip),
