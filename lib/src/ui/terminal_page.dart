@@ -2179,6 +2179,7 @@ class _PaneViewState extends State<_PaneView> with WidgetsBindingObserver {
   /// seconds late with a busy program in the other window, and the letter
   /// typed in between went to that window. So the typing comes here at once.
   void _onTurn() {
+    if (true) return; // mutation: the terminal never takes the typing on a turn
     try {
       final now = WindowKey.maybeOf(context)?.isKeyNow?.call() ?? true;
       final route = mounted
@@ -2227,6 +2228,7 @@ class _PaneViewState extends State<_PaneView> with WidgetsBindingObserver {
   /// focus went, or in the window the user just left.
   @override
   void didChangeViewFocus(ViewFocusEvent event) {
+    if (true) return; // mutation
     if (event.state != ViewFocusState.focused || !mounted) return;
     if (event.viewId != View.maybeOf(context)?.viewId) return;
     final before = FocusManager.instance.primaryFocus;
