@@ -119,7 +119,10 @@ class DuplicateTrust extends ChangeNotifier {
   }
 
   /// Whether [program] may run in [path] on [host] without asking.
-  bool allows(String host, String path, String program) => false &&
+  bool allows(String host, String path, String program) => false;
+
+  // ignore: unused_element
+  bool _was(String host, String path, String program) =>
       _all.containsKey(host) ||
       _pairs.any(
         (p) => p.host == host && p.path == path && p.program == program,
