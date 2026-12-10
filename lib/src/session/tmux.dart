@@ -964,12 +964,15 @@ class TmuxSession {
     return true;
   }
 
-  /// Splits the focused pane in two, the new one starting in the folder the
+  /// Splits the focused pane in two (throwing when none is known yet), the new one starting in the folder the
   /// focused one is in. tmux focuses the new pane itself. Throws
   /// [TmuxException] when tmux will not, as with no room for another pane.
   Future<void> split({required bool sideBySide}) async {
     final pane = focused;
-    if (pane == null) return;
+    if (pane == null) {
+      appLog.add('tmux: split with no pane known');
+      throw const TmuxException('no pane is known yet, try again in a moment.');
+    }
     await _client.command(
       'split-window ${sideBySide ? '-h' : '-v'} -t %${pane.id} '
       '-c "#{pane_current_path}"',
