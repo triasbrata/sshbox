@@ -4207,6 +4207,22 @@ touch '${done.path}'
         .toList();
   }
 
+  /// The throwaway user's tmux server gone, so a test sees only its own
+  /// session.
+  Future<void> splitClean() async {
+    final user = Platform.environment['SSH_USER']!;
+    await Process.run('sudo', [
+      '-n',
+      '-u',
+      user,
+      'env',
+      '-u',
+      'TMUX_TMPDIR',
+      'tmux',
+      'kill-server',
+    ]);
+  }
+
   Future<void> splitDrop(WidgetTester tester) async {
     final user = Platform.environment['SSH_USER']!;
     // Bracketed so the pattern does not match this command's own line.
@@ -4216,7 +4232,7 @@ touch '${done.path}'
       'pkill',
       '-KILL',
       '-f',
-      '[s]shd: $user',
+      '[s]shd-session: $user',
     ]);
     debugPrint('pkill: ${killed.exitCode} ${killed.stderr}');
     await tester.pump(const Duration(seconds: 3));
@@ -4255,6 +4271,8 @@ touch '${done.path}'
     'splits through tmux once it is back',
     skip: dupSshSkip,
     (tester) async {
+      await splitClean();
+      addTearDown(splitClean);
       await _sshTab(
         tester,
         id: 'e2e-ssh-split',
@@ -4295,6 +4313,8 @@ touch '${done.path}'
     'and opens nothing',
     skip: dupSshSkip,
     (tester) async {
+      await splitClean();
+      addTearDown(splitClean);
       await _sshTab(
         tester,
         id: 'e2e-ssh-split',
