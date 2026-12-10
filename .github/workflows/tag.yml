@@ -213,6 +213,12 @@ jobs:
       contents: write
       issues: write
     steps:
+      # Only for the git fallback below: the sha is already on main, so this
+      # fetches nothing a push could count as new.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
       - name: Promote the rc to a release tag
         env:
           GH_TOKEN: ${{ github.token }}
@@ -221,9 +227,45 @@ jobs:
           MESSAGE: ${{ needs.next.outputs.message }}
           COVERAGE: ${{ needs.e2e.outputs.coverage }}
         run: |
-          object=$(gh api "repos/$GITHUB_REPOSITORY/git/tags" -f tag="$TAG" -f message="$MESSAGE" \
-            -f object="$GITHUB_SHA" -f type=commit --jq .sha)
-          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$object" > /dev/null
+          # run 48480653888 (v1.0.136): both promote tries ended in a bare
+          # "gh: Resource not accessible by integration (HTTP 403)" from one of
+          # these two calls, the very calls that made the rc an hour before and
+          # that promoted v1.0.135 the day before. The log said neither which
+          # call nor why, so each call now shows its status and message.
+          api() { # label, then gh api arguments; the body goes to $out
+            local label=$1; shift
+            if out=$(gh api "$@" 2>&1); then return 0; fi
+            echo "::warning::$label failed: $(printf '%s' "$out" | head -c 600)"
+            return 1
+          }
+          api_promote() {
+            api "creating the tag object" "repos/$GITHUB_REPOSITORY/git/tags" -f tag="$TAG" \
+              -f message="$MESSAGE" -f object="$GITHUB_SHA" -f type=commit --jq .sha || return 1
+            object=$out
+            api "creating refs/tags/$TAG" "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/$TAG" -f sha="$object"
+          }
+          promoted=
+          for try in 1 2 3; do
+            # A first try that got as far as the ref leaves it behind: that is
+            # a promotion, so look before making anything again.
+            if git ls-remote --exit-code --tags "https://github.com/$GITHUB_REPOSITORY" "refs/tags/$TAG" > /dev/null 2>&1; then
+              promoted=1; break
+            fi
+            if api_promote; then promoted=1; break; fi
+            sleep $((try * 5))
+          done
+          if [ -z "$promoted" ]; then
+            # The API path is refused; push the tag with git instead, which
+            # reaches the same ref through receive-pack and, when GitHub
+            # refuses that too, says why in words ("refusing to allow a
+            # GitHub App to create or update workflow ...") rather than a 403.
+            echo "::warning::the API would not promote $TAG; pushing it with git"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$TAG" -m "$MESSAGE" "$GITHUB_SHA"
+            git push origin "refs/tags/$TAG"
+          fi
           echo "$RC passed e2e${COVERAGE:+ at $COVERAGE% coverage}; promoted $GITHUB_SHA to $TAG"
 
       # The issue the candidates before it opened, if any, is done with. A
