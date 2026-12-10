@@ -1832,22 +1832,41 @@ class _TabStripState extends State<TabStrip> {
   /// so and does nothing else: never a new session in a group.
   Future<void> _reconnectThenSplit(TabRef tab, bool stacked) async {
     final session = tab.session;
+    void say(String why, String log) {
+      appLog.add('split after reconnect: $log');
+      if (mounted) {
+        showToast(
+          context,
+          'Not split: $why',
+          type: TuiToastType.error,
+          logAs: 'split not done',
+        );
+      }
+    }
+
     final kept = await widget.onReconnectAwait!(session);
     if (!mounted) return;
+    appLog.add('split after reconnect: reconnect kept=$kept');
+    // Read now, not before: the tmux session is made by the reconnect.
     final tmux = session.isConnected ? session.tmux : null;
     if (tmux == null) {
-      showToast(
-        context,
+      say(
         !kept
-            ? 'Not split: the tab did not reconnect.'
+            ? 'the tab did not reconnect.'
             : session.connecting
-            ? 'Not split: the tab is still connecting.'
-            : 'Not split: tmux is not running in this tab.',
-        type: TuiToastType.error,
-        logAs: 'split not done',
+            ? 'the tab is still connecting.'
+            : 'tmux is not running in this tab.',
+        'no tmux',
       );
       return;
     }
+    // tmux has not listed its panes the moment it attaches.
+    if (!await tmux.waitForPane()) {
+      say('tmux did not show its panes.', 'no pane');
+      return;
+    }
+    if (!mounted) return;
+    appLog.add('split after reconnect: splitting');
     await _tmux(() => tmux.split(sideBySide: !stacked));
   }
 
