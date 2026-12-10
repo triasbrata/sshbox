@@ -339,6 +339,12 @@ Future<List<int>> dupPids(String tag) async {
 /// A process's own working folder, as the OS says it.
 Future<String> dupCwd(int pid) async {
   if (Platform.isLinux) {
+    // A process of the sshd's throwaway user: its cwd link is its own to
+    // read, so the runner's passwordless sudo reads it.
+    final out = await Process.run('sudo', ['-n', 'readlink', '-f', '/proc/$pid/cwd']);
+    if (out.exitCode == 0 && '${out.stdout}'.trim().isNotEmpty) {
+      return '${out.stdout}'.trim();
+    }
     return Link('/proc/$pid/cwd').resolveSymbolicLinksSync();
   }
   final out = await Process.run('lsof', [
@@ -899,6 +905,7 @@ Future<TerminalView> _sshTab(
   required String id,
   required String label,
   bool password = true,
+  bool tmux = false,
 }) async {
   final user = Platform.environment['SSH_USER']!;
   final secret = Platform.environment['SSH_PASSWORD']!;
@@ -913,7 +920,13 @@ Future<TerminalView> _sshTab(
         );
   }
   await hosts.upsert(
-    HostProfile(id: id, label: label, host: '127.0.0.1', username: user),
+    HostProfile(
+      id: id,
+      label: label,
+      host: '127.0.0.1',
+      username: user,
+      useTmux: tmux,
+    ),
   );
   addTearDown(() => hosts.delete(id));
   await _launch(tester);
@@ -3994,6 +4007,163 @@ touch '${done.path}'
         reason: 'Empty opened the source folder',
       );
       await Future<void>.delayed(const Duration(seconds: 2));
+      expect(
+        (await dupPids(d.tag)).length,
+        1,
+        reason: 'Empty ran the program',
+      );
+      await _closeTabs(tester);
+    },
+  );
+
+  // #469 on an SSH host: the job's own sshd, a tmux tab, the program on the
+  // host read from /proc. Linux, where the job starts the sshd.
+  final dupSshSkip = !Platform.isLinux
+      ? "the job's own sshd is the Linux job's"
+      : (Platform.environment['SSH_USER'] ?? '').isEmpty ||
+            (Platform.environment['SSH_PASSWORD'] ?? '').isEmpty
+      ? "needs the job's own sshd and its throwaway user"
+      : null;
+
+  Future<({Directory dir, Directory root, String tag, String program})>
+  dupSshStart(WidgetTester tester, {bool claude = false}) async {
+    final tag = 'dup${DateTime.now().millisecondsSinceEpoch % 1000000}';
+    final root = _shortScratch();
+    final dir = Directory('${root.path}/a b')..createSync();
+    File('${dir.path}/sleeper.py').writeAsStringSync(
+      'import time\ntime.sleep(999)\n',
+    );
+    // A program named claude: a link to python, so argv[0] is its name.
+    final bin = Directory('${root.path}/bin')..createSync();
+    Link('${bin.path}/claude').createSync(
+      (await Process.run('which', ['python3'])).stdout.toString().trim(),
+    );
+    // The sshd's throwaway user must reach it: createTemp is 0700.
+    await Process.run('chmod', ['-R', 'a+rX', root.path]);
+    addTearDown(() async {
+      await Process.run('pkill', ['-f', '--', '--flag-$tag']);
+      root.deleteSync(recursive: true);
+    });
+    await duplicateTab.choose(DuplicateTabMode.run);
+    for (final each in duplicateTrust.trustedPrograms) {
+      await duplicateTrust.removeProgram(each);
+    }
+    for (final host in duplicateTrust.trustedHosts.keys.toList()) {
+      await duplicateTrust.removeHost(host);
+    }
+    final view = await _sshTab(
+      tester,
+      id: 'e2e-ssh-dup',
+      label: 'e2e dup sshd',
+      tmux: true,
+    );
+    final program = claude ? '${bin.path}/claude' : 'python3';
+    final line = claude
+        ? "cd '${dir.path}' && ${bin.path}/claude '${dir.path}/sleeper.py' "
+              '--resume abc123 --flag-$tag'
+        : "cd '${dir.path}' && python3 -c 'import time; time.sleep(999)' "
+              '--flag-$tag';
+    _run(view, line);
+    await _until(
+      tester,
+      () async => (await dupPids(tag)).length == 1,
+      'the program to run on the host',
+    );
+    return (dir: dir, root: root, tag: tag, program: program);
+  }
+
+  _test(
+    'duplicate run: on an SSH host the question shows the exact command, '
+    'Trust runs it in the same folder, and the next asks nothing',
+    skip: dupSshSkip,
+    (tester) async {
+      final d = await dupSshStart(tester);
+      await dupRightClick(tester);
+      await dupDialog(tester);
+      final field = find.descendant(
+        of: find.byType(TuiDialog),
+        matching: find.byType(EditableText),
+      );
+      expect(
+        tester.widget<EditableText>(field).controller.text,
+        "python3 -c 'import time; time.sleep(999)' --flag-${d.tag}",
+        reason: 'the exact command line, as /proc holds it',
+      );
+      expect(_label('Trust'), findsOneWidget, reason: 'Trust is offered');
+      await tester.tap(_label('Trust'));
+      await _until(
+        tester,
+        () async => (await dupPids(d.tag)).length == 2,
+        'the program to run a second time on the host',
+      );
+      final pids = await dupPids(d.tag);
+      for (final pid in pids) {
+        expect(await dupCwd(pid), d.dir.path, reason: 'pid $pid folder');
+      }
+      final args = [for (final pid in pids) await dupArgs(pid)];
+      expect(args[0], args[1], reason: 'the same arguments');
+      await dupRightClick(tester);
+      await _until(
+        tester,
+        () async => (await dupPids(d.tag)).length == 3,
+        'the program to run a third time with no question',
+      );
+      expect(_label('Run it in the new tab?'), findsNothing);
+      await _closeTabs(tester);
+    },
+  );
+
+  _test(
+    'duplicate run: on an SSH host a claude started with --resume runs again '
+    'without it, and says so',
+    skip: dupSshSkip,
+    (tester) async {
+      final d = await dupSshStart(tester, claude: true);
+      await dupRightClick(tester);
+      await dupDialog(tester);
+      final field = find.descendant(
+        of: find.byType(TuiDialog),
+        matching: find.byType(EditableText),
+      );
+      final shown = tester.widget<EditableText>(field).controller.text;
+      expect(shown, contains('claude'), reason: 'the command: $shown');
+      expect(shown, isNot(contains('--resume')), reason: 'the command: $shown');
+      expect(shown, isNot(contains('abc123')), reason: 'the command: $shown');
+      expect(
+        find.textContaining('without --resume'),
+        findsWidgets,
+        reason: 'the question says what was left off',
+      );
+      await tester.tap(_label('Run once'));
+      await _until(
+        tester,
+        () async => (await dupPids(d.tag)).length == 2,
+        'the claude stand-in to run a second time',
+      );
+      final args = [for (final pid in await dupPids(d.tag)) await dupArgs(pid)];
+      expect(
+        args.where((a) => a.contains('--resume')).length,
+        1,
+        reason: 'only the source keeps --resume: $args',
+      );
+      await _closeTabs(tester);
+    },
+  );
+
+  _test(
+    'duplicate run: on an SSH host, Empty asks nothing and runs nothing',
+    skip: dupSshSkip,
+    (tester) async {
+      final d = await dupSshStart(tester);
+      await duplicateTab.choose(DuplicateTabMode.empty);
+      await dupRightClick(tester);
+      await _until(
+        tester,
+        () => dupTabs().evaluate().length == 2,
+        'a second tab with no question',
+      );
+      expect(_label('Run it in the new tab?'), findsNothing);
+      await Future<void>.delayed(const Duration(seconds: 3));
       expect(
         (await dupPids(d.tag)).length,
         1,
