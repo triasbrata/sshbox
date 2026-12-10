@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -70,6 +71,45 @@ type server struct {
 	child     *exec.Cmd
 	childDone chan struct{} // closed when the current child has been reaped
 	stopping  atomic.Bool
+
+	// Sleep state, all under mu. state is running, sleeping (child going
+	// down or gone), waking (child coming back) or exited.
+	state      string
+	childAlive bool
+	turnActive bool      // a user message went in and no result has come yet
+	lastActive time.Time // last input or output
+	sleepReq   bool      // the child is being closed to sleep, not to exit
+	queue      [][]byte  // user messages held while the child sleeps or wakes
+	idle       time.Duration
+}
+
+// sleepGrace is how long a sleeping relay with nobody attached stays before
+// the daemon itself exits (JEANSH_AGENT_SLEEP_LINGER, default 24 h); `start`
+// brings it back from meta.
+func sleepGrace() time.Duration {
+	if d, err := time.ParseDuration(os.Getenv("JEANSH_AGENT_SLEEP_LINGER")); err == nil {
+		return d
+	}
+	return 24 * time.Hour
+}
+
+// idleAfter is how long an agent may sit idle before it sleeps: the flag,
+// else JEANSH_AGENT_IDLE, else 15 minutes; 0 never sleeps.
+func idleAfter(flagVal string) (time.Duration, error) {
+	for _, v := range []string{flagVal, os.Getenv("JEANSH_AGENT_IDLE")} {
+		if v == "" {
+			continue
+		}
+		if v == "0" {
+			return 0, nil
+		}
+		d, err := time.ParseDuration(v)
+		if err != nil || d < 0 {
+			return 0, fmt.Errorf("bad idle duration %q", v)
+		}
+		return d, nil
+	}
+	return 15 * time.Minute, nil
 }
 
 // lingerGrace is how long the relay keeps serving after its claude exited
@@ -92,6 +132,7 @@ func cmdServe(args []string) int {
 	perm := fs.String("permission-mode", "", "")
 	session := fs.String("session", "", "")
 	resume := fs.Bool("resume", false, "")
+	idleFlag := fs.String("idle", "", "")
 	if err := fs.Parse(args); err != nil || !validID(*ws) || !validID(*tab) || *session == "" {
 		return 2
 	}
@@ -134,11 +175,20 @@ func cmdServe(args []string) int {
 	}
 	defer s.errf.Close()
 
+	idle, err := idleAfter(*idleFlag)
+	if err != nil {
+		return startupFail(err.Error())
+	}
+	s.idle = idle
 	s.meta = &meta{Ws: *ws, Tab: *tab, SessionID: *session, Cwd: *cwd, Name: *name, Model: *model,
-		PermMode: *perm, Started: now(), ClaudeVersion: claudeVersion(claude), Pid: os.Getpid()}
+		PermMode: *perm, Started: now(), ClaudeVersion: claudeVersion(claude), Pid: os.Getpid(),
+		Idle: idle.String()}
 	if err := s.startChild(*resume); err != nil {
 		return startupFail("cannot start Claude Code: " + err.Error())
 	}
+	s.mu.Lock()
+	s.setStateLocked("running")
+	s.mu.Unlock()
 
 	ln, err := net.Listen("unix", "sock") // relative: socket paths are short-limited
 	if err != nil {
@@ -166,35 +216,53 @@ func cmdServe(args []string) int {
 	go func() {
 		<-sigs
 		s.stopping.Store(true)
-		s.emitRelay(map[string]any{"relay": "stopping"})
+		s.mu.Lock()
+		s.emitRelayLocked(map[string]any{"relay": "stopping"})
+		if !s.childAlive {
+			s.meta.Exited = true
+			s.setStateLocked("exited")
+		}
+		s.mu.Unlock()
 		s.closeStdin()
 		time.AfterFunc(stdinGrace, func() { s.killChild(syscall.SIGTERM) })
 		time.AfterFunc(stdinGrace+termGrace, func() { s.killChild(syscall.SIGKILL) })
 		close(quit)
 	}()
 
-	// The relay outlives its child: when claude exits the event is logged
-	// and attached clients keep their connection and the replay. With nobody
-	// attached for the grace period (or on stop) the daemon goes too. A
-	// future "wake" calls startChild(true) again from here.
-	select {
-	case <-s.currentDone():
-	case <-quit:
-		<-s.currentDone()
-	}
-	if !s.stopping.Load() {
-		idleSince := time.Now()
-		grace := lingerGrace()
-		for tick := time.NewTicker(50 * time.Millisecond); !s.stopping.Load(); <-tick.C {
-			s.mu.Lock()
-			n := len(s.clients)
-			s.mu.Unlock()
-			if n > 0 {
-				idleSince = time.Now()
-			} else if time.Since(idleSince) >= grace {
-				break
-			}
+	// The relay outlives its child. Claude exits: `exited` is logged and
+	// attached clients keep their connection and the replay; with nobody
+	// attached for lingerGrace the daemon goes too. Claude idle: it is closed
+	// to sleep (`sleeping`) and the next user message wakes it. A sleeping
+	// relay with nobody attached for sleepGrace goes as well.
+	var lastState string
+	emptySince := time.Now()
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+loop:
+	for {
+		select {
+		case <-quit:
+			break loop
+		case <-tick.C:
 		}
+		s.mu.Lock()
+		st, n := s.state, len(s.clients)
+		if n > 0 || st != lastState {
+			emptySince = time.Now()
+		}
+		lastState = st
+		switch {
+		case st == "running" && s.idleLocked():
+			s.beginSleepLocked()
+		case st == "sleeping" && !s.childAlive && n == 0 && time.Since(emptySince) >= sleepGrace(),
+			st == "exited" && n == 0 && time.Since(emptySince) >= lingerGrace():
+			s.mu.Unlock()
+			break loop
+		}
+		s.mu.Unlock()
+	}
+	if s.stopping.Load() {
+		<-s.currentDone()
 	}
 
 	ln.Close()
@@ -267,6 +335,7 @@ func (s *server) startChild(resume bool) error {
 
 	s.mu.Lock()
 	s.pending = map[string]struct{}{}
+	s.childAlive, s.turnActive, s.lastActive = true, false, time.Now()
 	m.Exited, m.ExitCode, m.ClaudePid = false, nil, cmd.Process.Pid
 	writeMeta(s.dir, m)
 	writeFileAtomic(filepath.Join(s.dir, "pid"), []byte(strconv.Itoa(os.Getpid())+" "+strconv.Itoa(cmd.Process.Pid)+"\n"))
@@ -289,9 +358,23 @@ func (s *server) startChild(resume bool) error {
 		ev["code"] = code
 		s.mu.Lock()
 		s.pending = map[string]struct{}{}
-		s.emitRelayLocked(ev)
-		m.Exited, m.ExitCode, m.ClaudePid = true, &code, 0
-		writeMeta(s.dir, m)
+		s.childAlive = false
+		if s.sleepReq && !s.stopping.Load() {
+			// closed on purpose: the relay keeps the agent's place
+			s.sleepReq = false
+			m.ClaudePid = 0
+			s.setStateLocked("sleeping")
+			s.emitRelayLocked(map[string]any{"relay": "sleeping"})
+			if len(s.queue) > 0 { // a message came while it was going down
+				s.setStateLocked("waking")
+				s.emitRelayLocked(map[string]any{"relay": "waking"})
+				go s.wake()
+			}
+		} else {
+			s.emitRelayLocked(ev)
+			m.Exited, m.ExitCode, m.ClaudePid = true, &code, 0
+			s.setStateLocked("exited")
+		}
 		s.mu.Unlock()
 		close(done)
 	}()
@@ -335,6 +418,10 @@ func (s *server) onClaudeLine(line []byte) {
 		return
 	}
 	s.mu.Lock()
+	s.lastActive = time.Now()
+	if p.Type == "result" {
+		s.turnActive = false
+	}
 	switch p.Type {
 	case "control_request":
 		if p.RequestID != "" {
@@ -570,6 +657,7 @@ type hello struct {
 	Hello int    `json:"hello"`
 	From  uint64 `json:"from"`
 	Label string `json:"label"`
+	Cmd   string `json:"cmd"`
 }
 
 func (s *server) handleConn(conn net.Conn) {
@@ -583,6 +671,12 @@ func (s *server) handleConn(conn net.Conn) {
 	conn.SetReadDeadline(time.Time{})
 	var h hello
 	if json.Unmarshal(first, &h) != nil || h.Hello == 0 {
+		conn.Close()
+		return
+	}
+	if h.Cmd == "sleep" {
+		b, _ := json.Marshal(s.trySleep())
+		conn.Write(append(b, '\n'))
 		conn.Close()
 		return
 	}
@@ -743,15 +837,146 @@ func (s *server) handleInput(c *client, line []byte) {
 			return
 		}
 	case "user":
-		ev := map[string]any{"relay": "user", "by": c.label}
-		if len(line) <= userEchoLimit {
-			ev["message"] = json.RawMessage(line)
-		} else {
-			ev["truncated"] = true
-		}
-		s.emitRelay(ev)
+		s.userInput(c, line)
+		return
 	}
-	s.writeClaude(line)
+	s.mu.Lock()
+	running := s.state == "running"
+	s.mu.Unlock()
+	if running {
+		s.writeClaude(line)
+	}
+}
+
+// userInput logs a user message for every device and gets it to claude
+// exactly once: straight away, or queued while the child sleeps or wakes.
+func (s *server) userInput(c *client, line []byte) {
+	ev := map[string]any{"relay": "user", "by": c.label}
+	if len(line) <= userEchoLimit {
+		ev["message"] = json.RawMessage(line)
+	} else {
+		ev["truncated"] = true
+	}
+	s.mu.Lock()
+	if s.stopping.Load() || s.state == "exited" {
+		s.mu.Unlock()
+		s.sendTo(c, map[string]any{"relay": "rejected", "reason": "claude is not running; start --resume brings it back"})
+		return
+	}
+	s.emitRelayLocked(ev)
+	s.lastActive = time.Now()
+	switch s.state {
+	case "running":
+		s.turnActive = true
+		s.mu.Unlock()
+		s.writeClaude(line)
+	case "sleeping":
+		s.queue = append(s.queue, append([]byte(nil), line...))
+		if !s.childAlive { // fully asleep: wake it
+			s.setStateLocked("waking")
+			s.emitRelayLocked(map[string]any{"relay": "waking"})
+			go s.wake()
+		}
+		s.mu.Unlock()
+	default: // waking
+		s.queue = append(s.queue, append([]byte(nil), line...))
+		s.mu.Unlock()
+	}
+}
+
+// ---- sleep and wake ----------------------------------------------------------
+
+func (s *server) setStateLocked(st string) {
+	s.state = st
+	s.meta.State = st
+	writeMeta(s.dir, s.meta)
+}
+
+// idleLocked: the turn is finished, nothing waits for an answer, and nothing
+// has happened for the idle time (never when idle is 0).
+func (s *server) idleLocked() bool {
+	return s.idle > 0 && s.sleepable() == "" && time.Since(s.lastActive) >= s.idle
+}
+
+// sleepable says why the agent cannot sleep now, "" when it can.
+func (s *server) sleepable() string {
+	switch {
+	case s.state != "running" || !s.childAlive:
+		return "not running"
+	case len(s.pending) > 0:
+		return "a permission ask is pending"
+	case s.turnActive:
+		return "a turn is in progress"
+	}
+	return ""
+}
+
+// beginSleepLocked closes claude's stdin (TERM, then KILL if it lingers).
+// Relay, socket, log and clients stay; `sleeping` is announced once the child
+// is gone, so a client that sees it knows the memory is free.
+func (s *server) beginSleepLocked() {
+	s.sleepReq = true
+	s.setStateLocked("sleeping")
+	s.childMu.Lock()
+	cmd, done := s.child, s.childDone
+	s.childMu.Unlock()
+	s.closeStdin()
+	for _, st := range []struct {
+		after time.Duration
+		sig   syscall.Signal
+	}{{stdinGrace, syscall.SIGTERM}, {stdinGrace + termGrace, syscall.SIGKILL}} {
+		st := st
+		time.AfterFunc(st.after, func() {
+			select {
+			case <-done: // already gone; a later child must not be touched
+			default:
+				syscall.Kill(-cmd.Process.Pid, st.sig)
+			}
+		})
+	}
+}
+
+// trySleep serves `jeansh-agent sleep`: sleep now if the agent is idle.
+func (s *server) trySleep() map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state == "sleeping" {
+		return map[string]any{"ok": true, "state": "sleeping", "already": true}
+	}
+	if why := s.sleepable(); why != "" {
+		return map[string]any{"ok": false, "state": s.state, "error": why}
+	}
+	s.beginSleepLocked()
+	return map[string]any{"ok": true, "state": "sleeping"}
+}
+
+// wake brings the child back with --resume and hands it the queued messages,
+// each once and in order.
+func (s *server) wake() {
+	if err := s.startChild(true); err != nil {
+		s.mu.Lock()
+		n := len(s.queue)
+		s.queue = nil
+		s.setStateLocked("exited")
+		s.emitRelayLocked(map[string]any{"relay": "wake_failed", "error": err.Error(), "lost_messages": n})
+		s.mu.Unlock()
+		return
+	}
+	for {
+		s.mu.Lock()
+		if len(s.queue) == 0 {
+			s.setStateLocked("running")
+			s.mu.Unlock()
+			return
+		}
+		q := s.queue
+		s.queue = nil
+		s.turnActive, s.lastActive = true, time.Now()
+		s.mu.Unlock()
+		for _, l := range q {
+			s.writeClaude(l)
+		}
+	}
 }
 
 func (s *server) writeClaude(line []byte) {

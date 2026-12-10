@@ -31,6 +31,7 @@ func cmdStart(args []string) int {
 	model := fs.String("model", "", "")
 	perm := fs.String("permission-mode", "", "")
 	resume := fs.String("resume", "", "")
+	idle := fs.String("idle", "", "")
 	if err := fs.Parse(args); err != nil {
 		return fail(2, "start: %v", err)
 	}
@@ -69,7 +70,12 @@ func cmdStart(args []string) int {
 
 	sid := *resume
 	if sid == "" {
-		sid = uuidV4()
+		// A relay that left while its agent slept comes back from meta.
+		if m, err := readMeta(dir); err == nil && m.State == "sleeping" && m.SessionID != "" {
+			sid, *resume = m.SessionID, m.SessionID
+		} else {
+			sid = uuidV4()
+		}
 	}
 	os.Remove(filepath.Join(dir, "ready"))
 	os.Remove(filepath.Join(dir, "startup.err"))
@@ -89,6 +95,12 @@ func cmdStart(args []string) int {
 	}
 	if *perm != "" {
 		sargs = append(sargs, "--permission-mode", *perm)
+	}
+	if *idle != "" {
+		if _, err := idleAfter(*idle); err != nil {
+			return fail(2, "start: %v", err)
+		}
+		sargs = append(sargs, "--idle", *idle)
 	}
 	if len(extra) > 0 {
 		sargs = append(sargs, "--")
@@ -173,6 +185,7 @@ func cmdList(args []string) int {
 		Pid       int    `json:"pid"`
 		ClaudePid int    `json:"claude_pid"`
 		Alive     bool   `json:"alive"`
+		State     string `json:"state"`
 		Cwd       string `json:"cwd"`
 		Name      string `json:"name,omitempty"`
 		Started   string `json:"started"`
@@ -198,8 +211,14 @@ func cmdList(args []string) int {
 			alive := agentRunning(dir)
 			r := row{Ws: w.Name(), Tab: t.Name(), Session: m.SessionID, Alive: alive,
 				Cwd: m.Cwd, Name: m.Name, Started: m.Started, Exited: m.Exited, ExitCode: m.ExitCode}
+			r.State = m.State
 			if alive {
 				r.Pid, r.ClaudePid = m.Pid, m.ClaudePid
+			} else if m.State != "sleeping" {
+				r.State = "exited" // the relay is gone, so claude is
+			}
+			if r.State == "" {
+				r.State = "running"
 			}
 			rows = append(rows, r)
 		}
