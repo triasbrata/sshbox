@@ -1059,3 +1059,9 @@ split-view-as-one-tab-chip-and-a-panes:
   by: integration_test/desktop_smoke_test.dart, integration_test/pane_close_move_test.dart, tools/e2e_android.sh, .maestro/pane_chrome.yaml, test/split_view_test.dart
   platforms: linux, macos
   why: "real pointer on the real build: 'a split of three is one chip, and a pane keeps one faint icon until the pointer comes' and \"a split chip's × closes the whole split\" green on Linux (run 48226266163) and macOS (48226270892), red on Linux under 'collapsed default back to always shown' (48224806003); Android pane_chrome covers the tap on the faint icon. Not covered: Windows, the Ask-before-closing confirm, the side list"
+
+a-quote-or-bracket-typed-over-several-lines:
+  guard: e2e-desktop
+  by: integration_test/desktop_smoke_test.dart
+  platforms: linux, macos
+  why: "three 'editor wrap:' tests with real keys green on Linux (run 48469760910) and macOS (48469765070): a quote or bracket over lines 2 to 4 wraps and keeps the selection, one undo restores, a backward selection stays backward, one line still wraps and a caret wraps nothing; red with the wrap taken out (48469769230, 48469773694). The Android soft keyboard is not covered"
