@@ -1967,7 +1967,21 @@ class _TabStripState extends State<TabStrip> {
     final tmux = session.isConnected ? session.tmux : null;
     final groups = widget.groups;
     final grouped = groups?.of(id) != null;
-    VoidCallback? split(bool stacked) => tmux != null
+    // A tab that runs in tmux splits through tmux and nothing else. While its
+    // connection is down or coming back there is no tmux to ask, and that is
+    // no reason to open a new session in a group beside a dead one: the item
+    // waits, with the reason on it. Only a shell with no tmux at all (the
+    // host's switch off) splits by opening another session.
+    final tmuxTab = session.host.useTmux;
+    final waiting = tmuxTab && !session.isConnected;
+    final String? splitWait = !waiting
+        ? null
+        : session.connecting
+        ? 'connecting'
+        : 'reconnect first';
+    VoidCallback? split(bool stacked) => waiting
+        ? null
+        : tmux != null
         ? () => _tmux(() => tmux.split(sideBySide: !stacked))
         : widget.onSplit == null || groups == null
         ? null
@@ -1976,6 +1990,8 @@ class _TabStripState extends State<TabStrip> {
       newTab: widget.onNewTab,
       splitSideBySide: split(false),
       splitStacked: split(true),
+      splitWait: splitWait,
+      splitInGroup: !waiting && tmux == null,
       groupWith: groups != null && slots.length > 1
           ? () => _groupWith(id, slots, names, selects)
           : null,
