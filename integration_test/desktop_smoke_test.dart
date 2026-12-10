@@ -3779,10 +3779,14 @@ touch '${done.path}'
         of: find.byType(TuiDialog),
         matching: find.byType(EditableText),
       );
+      // A Mac's python re-executes itself by its full path, so argv[0] there
+      // is that path, which is what the kernel holds and so what is offered.
+      final shown = tester.widget<EditableText>(field).controller.text;
+      final tail = "python3 -c 'import time; time.sleep(999)' --flag-${d.tag}";
       expect(
-        tester.widget<EditableText>(field).controller.text,
-        "python3 -c 'import time; time.sleep(999)' --flag-${d.tag}",
-        reason: 'the full command line, quoted',
+        shown == tail || (Platform.isMacOS && shown.endsWith('/$tail')),
+        isTrue,
+        reason: 'the full command line, quoted: $shown',
       );
       await tester.tap(_label('Trust'));
       await _until(
@@ -3825,10 +3829,14 @@ touch '${done.path}'
         of: find.byType(TuiDialog),
         matching: find.byType(EditableText),
       );
+      // A Mac's python re-executes itself by its full path, so argv[0] there
+      // is that path, which is what the kernel holds and so what is offered.
+      final shown = tester.widget<EditableText>(field).controller.text;
+      final tail = "python3 -c 'import time; time.sleep(999)' --flag-${d.tag}";
       expect(
-        tester.widget<EditableText>(field).controller.text,
-        "python3 -c 'import time; time.sleep(999)' --flag-${d.tag}",
-        reason: 'the full command line, quoted',
+        shown == tail || (Platform.isMacOS && shown.endsWith('/$tail')),
+        isTrue,
+        reason: 'the full command line, quoted: $shown',
       );
       expect(_label('Trust'), findsOneWidget, reason: 'Trust is offered');
       await tester.tap(_label('Trust'));
