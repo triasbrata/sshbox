@@ -1105,6 +1105,22 @@ class TmuxSession {
 
   static const _shells = {'sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'tcsh'};
 
+  /// The pid of the shell tmux started in [target] (the focused pane), whose
+  /// terminal's foreground job is what the pane is running. null when tmux
+  /// cannot say.
+  Future<int?> panePid([TmuxPane? target]) async {
+    final pane = target ?? focused;
+    if (pane == null) return null;
+    try {
+      final reply = await _client.command(
+        'display -p -t %${pane.id} "#{pane_pid}"',
+      );
+      return int.tryParse((reply.firstOrNull ?? '').trim());
+    } on TmuxException {
+      return null;
+    }
+  }
+
   /// The name [pane]'s record has on the host, in [PaneRecord.dir]: the tmux
   /// server's pid and the pane, as `pipe-pane` named it. null when tmux
   /// cannot say.

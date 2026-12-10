@@ -23,6 +23,7 @@ import '../git/git_diff.dart';
 import '../git/git_repo.dart';
 import 'authorize_key.dart' as authorize;
 import 'clipboard_terminal.dart';
+import 'duplicate_command.dart';
 import 'isolate_transport.dart';
 import 'local_transport.dart';
 import 'open_command.dart';
@@ -63,6 +64,19 @@ typedef ShowNotification = Future<void> Function({
 /// whatever does (`claude`, `vim`, or the shell's own), and that program's
 /// working directory.
 typedef Foreground = ({bool shellInForeground, String program, String cwd});
+
+/// [Foreground] and the foreground program's whole command line, for
+/// Duplicate session: [argv] is null when nothing but the shell is there.
+/// [exact] is false when the line is a program name alone, or a host without
+/// `/proc` that can only print its arguments joined by spaces: such a line is
+/// shown, never run unasked.
+typedef ForegroundCommand = ({
+  bool shellInForeground,
+  String program,
+  String cwd,
+  List<String>? argv,
+  bool exact,
+});
 
 /// One terminal that outlives the widget showing it.
 ///
@@ -1445,25 +1459,70 @@ class LiveSession extends ChangeNotifier {
   Future<Foreground?> foreground() async {
     final tmux = _tmux;
     if (tmux != null) return isConnected ? tmux.foreground() : null;
+    final read = await _runForegroundScript(_shellPid);
+    if (read == null) return null;
+    _shellPid = read.pid;
+    return (
+      shellInForeground: read.shellInForeground,
+      program: read.program,
+      cwd: read.cwd,
+    );
+  }
+
+  /// What the terminal runs, with its whole command line, for Duplicate
+  /// session. In tmux mode the focused pane's shell pid is asked of tmux and
+  /// the same script reads what holds that pane's terminal.
+  Future<ForegroundCommand?> foregroundCommand() async {
+    final tmux = _tmux;
+    if (tmux != null) {
+      if (!isConnected) return null;
+      final now = await tmux.foreground();
+      if (now == null) return null;
+      if (now.shellInForeground) {
+        return (
+          shellInForeground: true,
+          program: now.program,
+          cwd: now.cwd,
+          argv: null,
+          exact: true,
+        );
+      }
+      final pid = await tmux.panePid();
+      final read = pid == null ? null : await _runForegroundScript(pid);
+      final argv = read?.argv;
+      return (
+        shellInForeground: false,
+        program: now.program,
+        cwd: now.cwd,
+        argv: argv ?? [now.program],
+        exact: argv != null && read!.exact,
+      );
+    }
+    final read = await _runForegroundScript(_shellPid);
+    if (read == null) return null;
+    _shellPid = read.pid;
+    return (
+      shellInForeground: read.shellInForeground,
+      program: read.program,
+      cwd: read.cwd,
+      argv: read.shellInForeground ? null : read.argv ?? [read.program],
+      exact: !read.shellInForeground && read.argv != null && read.exact,
+    );
+  }
+
+  /// Runs [_foregroundScript] on an exec channel beside the shell, with the
+  /// shell's pid in [pid], or none to have it found. Null when the host
+  /// cannot say.
+  Future<ForegroundReading?> _runForegroundScript(int? pid) async {
     final session = _session;
     if (session is! CommandCapable || !isConnected) return null;
     // Through `sh`, because the login shell may be fish.
     final script = _foregroundScript.replaceAll("'", r"'\''");
     try {
       final lines = await (session as CommandCapable)
-          .run("sh -c '$script' sh ${_shellPid ?? ''}")
+          .run("sh -c '$script' sh ${pid ?? ''}")
           .toList();
-      // Anything else is the login shell's own chatter.
-      final fields = lines
-          .firstWhere((line) => line.startsWith('sshbox\t'), orElse: () => '')
-          .split('\t');
-      if (fields.length != 5) return null;
-      _shellPid = int.tryParse(fields[1]);
-      return (
-        shellInForeground: fields[2] == '1',
-        program: fields[3],
-        cwd: fields[4],
-      );
+      return parseForegroundScript(lines);
     } catch (_) {
       // A dropped connection is announced elsewhere; here it only means the
       // host cannot say.
@@ -1683,10 +1742,23 @@ class LiveSession extends ChangeNotifier {
   /// Finds the shell as [foreground] describes, unless its pid comes in `$1`,
   /// and prints one line: `sshbox`, the pid, 1 when the terminal's foreground
   /// group (field 8 of `/proc/<pid>/stat`) is the shell's own (field 5), that
-  /// group's program name, and its cwd — or the shell's, when the program's
-  /// cannot be read. Prints nothing where there is no `/proc` to read.
+  /// group's program name, its cwd — or the shell's, when the program's
+  /// cannot be read — its command line, the arguments split by byte 1 (a
+  /// newline or tab inside one becomes byte 2 or 3, so the line stays one line
+  /// and [parseForegroundScript] refuses it), and 1 when that line is exact.
+  /// With no `/proc` the pid must come in `$1` and `ps` answers, joining the
+  /// arguments with spaces: not exact. Prints nothing where neither works.
   static const _foregroundScript = r'''
-[ -n "$SSH_CONNECTION" ] || exit
+[ -n "$1" ] || [ -n "$SSH_CONNECTION" ] || exit
+if [ -n "$1" ] && [ ! -d /proc/self ]; then
+  g=$(ps -o pgid= -p "$1" | tr -d " ")
+  t=$(ps -o tpgid= -p "$1" | tr -d " ")
+  [ -n "$t" ] || exit
+  [ "$g" = "$t" ] && s=1 || s=0
+  d=$(lsof -a -p "$t" -d cwd -Fn 2>/dev/null | sed -n "s/^n//p")
+  printf "sshbox\t%s\t%s\t%s\t%s\t%s\t0\n" "$1" "$s" "$(ps -o comm= -p "$t" | sed "s,.*/,,")" "$d" "$(ps -ww -o args= -p "$t" | tr "\n\t" "\2\3")"
+  exit
+fi
 shells() {
   for e in $(grep -lsF "SSH_CONNECTION=$SSH_CONNECTION" /proc/[0-9]*/environ); do
     s=$(cat "${e%/environ}/stat" 2>/dev/null) || continue
@@ -1703,7 +1775,10 @@ set -- ${s##*) }
 f=/proc/$6
 [ "$6" = "$3" ] && t=1 || t=0
 d=$(readlink "$f/cwd" || readlink "$p/cwd")
-printf "sshbox\t%s\t%s\t%s\t%s\n" "${p#/proc/}" "$t" "$(cat "$f/comm" 2>/dev/null)" "$d"''';
+printf "sshbox\t%s\t%s\t%s\t%s\t%s\t1\n" "${p#/proc/}" "$t" "$(cat "$f/comm" 2>/dev/null)" "$d" "$(tr "\0\n\t" "\1\2\3" < "$f/cmdline" 2>/dev/null)"''';
+
+  @visibleForTesting
+  static const foregroundScriptForTest = _foregroundScript;
 
   /// Shares handed to this session from outside the terminal page, waiting for
   /// the page to be on screen and the shell to be up: each a [SharedFile] to

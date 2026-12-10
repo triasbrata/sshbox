@@ -89,7 +89,7 @@ final List<SettingsSection> settingsSections = [
   const SettingsSection(
     id: 'tabs',
     title: 'Tabs',
-    summary: 'Where the tab strip sits',
+    summary: 'Position, Duplicate tab',
   ),
   const SettingsSection(id: 'git', title: 'Git', summary: 'Tab or drawer'),
   const SettingsSection(
@@ -261,6 +261,20 @@ final List<SettingEntry> settingsIndex = [
     'tabs',
     help: 'the tab strip along the top or down a side',
     keywords: ['top', 'left', 'right', 'side', 'strip', 'vertical'],
+  ),
+  const SettingEntry(
+    'tabs.duplicate',
+    'Duplicate tab',
+    'tabs',
+    help: 'open the same folder and run the program again, or an empty shell',
+    keywords: ['duplicate', 'copy', 'folder', 'pwd', 'program', 'run', 'empty'],
+  ),
+  const SettingEntry(
+    'tabs.duplicate_trust',
+    'Trusted to run again',
+    'tabs',
+    help: 'programs and hosts Duplicate session runs without asking',
+    keywords: ['duplicate', 'trust', 'forget', 'remove', 'program', 'host'],
   ),
   const SettingEntry(
     'git.panel',
