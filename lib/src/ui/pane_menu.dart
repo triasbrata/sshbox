@@ -218,6 +218,9 @@ String _splitLabel(TabActions? tab, String tmuxLabel, String where) {
   if (tab == null) return tmuxLabel;
   final wait = tab.splitWait;
   if (wait != null) return '$tmuxLabel ($wait)';
+  if (tab.splitReconnect) {
+    return tmuxLabel.replaceFirst('Split pane', 'Reconnect and split');
+  }
   if (tab.splitInGroup) return 'Open a new session $where';
   return tmuxLabel;
 }

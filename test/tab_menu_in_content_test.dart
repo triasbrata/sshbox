@@ -87,6 +87,7 @@ void main() {
     WidgetTester tester,
     List<String> ids, {
     bool useTmux = false,
+    Future<bool> Function(LiveSession session)? reconnect,
   }) async {
     tester.view.physicalSize = const Size(1200, 1400);
     tester.view.devicePixelRatio = 1;
@@ -116,6 +117,10 @@ void main() {
           secrets: _NoSecrets(),
           sessions: manager,
           onOpenHost: (id) async => duplicated.add(id),
+          reconnect: reconnect == null
+              ? null
+              : (context, session, {required secrets, required inTab}) =>
+                    reconnect(session),
         ),
       ),
     );
@@ -156,10 +161,20 @@ void main() {
   );
 
   testWidgets(
-    'a tmux tab whose connection dropped never splits into a new session '
-    'beside it: the item waits and says why (#476)',
+    'a dropped tmux tab reconnects before it splits, and when that gives no '
+    'tmux it says so and opens no new session beside it (#476)',
     (tester) async {
-      await pump(tester, ['box'], useTmux: true);
+      final reconnected = <String>[];
+      var kept = false;
+      await pump(
+        tester,
+        ['box'],
+        useTmux: true,
+        reconnect: (session) async {
+          reconnected.add(session.host.id);
+          return kept;
+        },
+      );
       // The fake shell has no channels, so tmux did not attach and the tab
       // is the plain shell the host falls back to: it still splits by group.
       await rightClick(tester, tester.getCenter(find.byType(TerminalView)));
@@ -172,10 +187,25 @@ void main() {
       await tester.pumpAndSettle();
       await rightClick(tester, tester.getCenter(find.byType(TerminalView)));
       expect(item('Open a new session beside'), findsNothing);
-      final wait = item('Split pane vertically (reconnect first)');
-      expect(wait, findsOneWidget);
-      await tester.tap(wait, warnIfMissed: false);
-      await tester.pumpAndSettle();
+      expect(item('Reconnect and split vertically'), findsOneWidget);
+      expect(item('Reconnect and split horizontally'), findsOneWidget);
+
+      // The reconnect fails: no split, no group, no new host, a toast.
+      await tester.tap(item('Reconnect and split vertically'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(reconnected, ['box']);
+      expect(find.textContaining('did not reconnect'), findsOneWidget);
+      expect(duplicated, isEmpty);
+      expect(find.byTooltip('Tab group'), findsNothing);
+
+      // It reconnects but there is still no tmux: said, and still no group.
+      await tester.pump(const Duration(seconds: 10));
+      kept = true;
+      await rightClick(tester, tester.getCenter(find.byType(TerminalView)));
+      await tester.tap(item('Reconnect and split horizontally'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(reconnected, ['box', 'box']);
+      expect(find.textContaining('tmux is not running'), findsOneWidget);
       expect(duplicated, isEmpty);
       expect(find.byTooltip('Tab group'), findsNothing);
     },

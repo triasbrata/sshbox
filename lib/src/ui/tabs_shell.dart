@@ -95,7 +95,19 @@ class TabsShell extends StatefulWidget {
     this.groups,
     this.moveTargets,
     this.onMove,
+    this.reconnect,
   });
+
+  /// What reconnects a tab: the connect sheet, unless a test brings a
+  /// stand-in. True once the session is kept.
+  @visibleForTesting
+  final Future<bool> Function(
+    BuildContext context,
+    LiveSession session, {
+    required SecretStore secrets,
+    required void Function(Uri url) inTab,
+  })?
+  reconnect;
 
   final HostRepository repository;
   final SecretStore secrets;
@@ -281,6 +293,16 @@ class _TabsShellState extends State<TabsShell> {
   /// all load their pages, or open their connections, as the app starts.
   final Set<String> _shown = {};
 
+  /// The connect sheet over [session]'s tab, as the terminal page's own Try
+  /// again opens it; a sign-in opens beside the tab. True once kept.
+  Future<bool> _reconnectSession(LiveSession session) =>
+      (widget.reconnect ?? connectInSheet)(
+        context,
+        session,
+        secrets: widget.secrets,
+        inTab: (url) => widget.sessions.openWeb(session.id, url),
+      );
+
   /// Another shell on [tab]'s host, opened as Duplicate session opens one and
   /// put in a pane beside [tab]: a split, where there is no tmux to split.
   Future<void> _splitIntoGroup(TabRef tab, {required bool stacked}) async {
@@ -360,9 +382,7 @@ class _TabsShellState extends State<TabsShell> {
     };
     return TabMove(
       keys: moving.toList(),
-      titles: {
-        for (final key in moving) key: ?sessions.tabTitles[key],
-      },
+      titles: {for (final key in moving) key: ?sessions.tabTitles[key]},
       tags: [
         for (final tag in sessions.tags)
           if (whole.contains(tag.id)) tag.copy(),
@@ -532,14 +552,11 @@ class _TabsShellState extends State<TabsShell> {
     List<String> keysOf(List<String> ids) => [for (final id in ids) ?keys[id]];
     return TabTagging(
       tags: sessions.tags,
-      tagOf: {
-        for (final e in keys.entries) e.key: ?sessions.tabTags[e.value],
-      },
+      tagOf: {for (final e in keys.entries) e.key: ?sessions.tabTags[e.value]},
       titles: {
         for (final e in keys.entries) e.key: ?sessions.tabTitles[e.value],
       },
-      onNewTag: (ids, name, color) =>
-          sessions.newTag(keysOf(ids), name, color),
+      onNewTag: (ids, name, color) => sessions.newTag(keysOf(ids), name, color),
       onSetTag: (ids, tag) => sessions.setTag(keysOf(ids), tag),
       onToggle: sessions.toggleTag,
       onRenameTag: sessions.renameTag,
@@ -1112,12 +1129,8 @@ class _TabsShellState extends State<TabsShell> {
       },
       // The connect sheet, over the tab, as the terminal page's own
       // Try again opens it; a sign-in opens beside the tab.
-      onReconnect: (session) => connectInSheet(
-        context,
-        session,
-        secrets: widget.secrets,
-        inTab: (url) => widget.sessions.openWeb(session.id, url),
-      ),
+      onReconnect: (session) => unawaited(_reconnectSession(session)),
+      onReconnectAwait: _reconnectSession,
       // Another shell on the host, added at the end of the strip and
       // shown.
       onDuplicate: widget.onDuplicate ?? widget.onOpenHost,
@@ -1260,6 +1273,7 @@ class TabStrip extends StatefulWidget {
     this.onAttach,
     this.onDetach,
     this.onSplit,
+    this.onReconnectAwait,
     this.onNewTab,
     this.onEditHost,
     this.showTransfers = false,
@@ -1349,6 +1363,10 @@ class TabStrip extends StatefulWidget {
   /// Another shell on [tab]'s host, put in a pane beside it: what a pane's
   /// Split does where there is no tmux to split. Null offers none.
   final Future<void> Function(TabRef tab, {required bool stacked})? onSplit;
+
+  /// [onReconnect] that says whether the session was kept, for the split
+  /// that reconnects first. Null leaves that item waiting.
+  final Future<bool> Function(LiveSession session)? onReconnectAwait;
 
   /// Where a new tab can go, for a pane's New tab.
   final Future<List<(String, VoidCallback)>> Function()? onNewTab;
@@ -1777,7 +1795,8 @@ class _TabStripState extends State<TabStrip> {
       ...widget.databases.map(
         (tab) => widget.tagging?.titles[_dbIdOf(tab)] ?? tab.title,
       ),
-      if (widget.showTransfers) widget.tagging?.titles[_transfersId] ?? 'Transfers',
+      if (widget.showTransfers)
+        widget.tagging?.titles[_transfersId] ?? 'Transfers',
     ];
     final index = widget.activeIndex - 1;
     if (index < 0 || index >= ids.length) {
@@ -1808,6 +1827,30 @@ class _TabStripState extends State<TabStrip> {
 
   /// Runs a pane command from a tab's menu, and says so when tmux turns it
   /// down — on a phone, most often because there is no room for another pane.
+  /// Reconnects [tab]'s session through the connect sheet and, once it is up
+  /// with tmux, splits it. With no connection, or no tmux after all, it says
+  /// so and does nothing else: never a new session in a group.
+  Future<void> _reconnectThenSplit(TabRef tab, bool stacked) async {
+    final session = tab.session;
+    final kept = await widget.onReconnectAwait!(session);
+    if (!mounted) return;
+    final tmux = session.isConnected ? session.tmux : null;
+    if (tmux == null) {
+      showToast(
+        context,
+        !kept
+            ? 'Not split: the tab did not reconnect.'
+            : session.connecting
+            ? 'Not split: the tab is still connecting.'
+            : 'Not split: tmux is not running in this tab.',
+        type: TuiToastType.error,
+        logAs: 'split not done',
+      );
+      return;
+    }
+    await _tmux(() => tmux.split(sideBySide: !stacked));
+  }
+
   Future<void> _tmux(Future<void> Function() command) async {
     try {
       await command();
@@ -1974,13 +2017,14 @@ class _TabStripState extends State<TabStrip> {
     // host's switch off) splits by opening another session.
     final tmuxTab = session.host.useTmux;
     final waiting = tmuxTab && !session.isConnected;
-    final String? splitWait = !waiting
-        ? null
-        : session.connecting
-        ? 'connecting'
-        : 'reconnect first';
+    // Down and not coming back by itself, the item reconnects the tab and
+    // then splits it; coming back, it waits.
+    final canReconnect =
+        waiting && !session.connecting && widget.onReconnectAwait != null;
     VoidCallback? split(bool stacked) => waiting
-        ? null
+        ? (canReconnect
+              ? () => unawaited(_reconnectThenSplit(tab, stacked))
+              : null)
         : tmux != null
         ? () => _tmux(() => tmux.split(sideBySide: !stacked))
         : widget.onSplit == null || groups == null
@@ -1990,7 +2034,8 @@ class _TabStripState extends State<TabStrip> {
       newTab: widget.onNewTab,
       splitSideBySide: split(false),
       splitStacked: split(true),
-      splitWait: splitWait,
+      splitWait: waiting && !canReconnect ? 'connecting' : null,
+      splitReconnect: canReconnect,
       splitInGroup: !waiting && tmux == null,
       groupWith: groups != null && slots.length > 1
           ? () => _groupWith(id, slots, names, selects)
@@ -2001,9 +2046,7 @@ class _TabStripState extends State<TabStrip> {
       swap: grouped ? () => groups!.swap(id) : null,
       closePane: ops.close,
       move: ops.move,
-      addToTag: widget.tagging == null
-          ? null
-          : () => unawaited(_addToTag(id)),
+      addToTag: widget.tagging == null ? null : () => unawaited(_addToTag(id)),
       removeFromTag: widget.tagging?.tagOf[id] == null
           ? null
           : () => widget.tagging!.onSetTag(_withGroup(id), null),
@@ -2348,7 +2391,8 @@ class _TabStripState extends State<TabStrip> {
     final tagging = widget.tagging;
     final activeSlot = slots
         .where(
-          (slot) => slot == active || slot is TabGroup && slot.ids.contains(active),
+          (slot) =>
+              slot == active || slot is TabGroup && slot.ids.contains(active),
         )
         .firstOrNull;
     final full = tagging == null ? slots : clusterByTag(slots, _tagOfSlot);
@@ -2762,7 +2806,9 @@ class _TabChip extends StatelessWidget {
     final reconnect = onReconnect != null;
     // A part of a split closes from a hover ×, the chip's own taking the
     // whole split: only a reconnect stays in view.
-    final onEnd = icons ? null : (split ? onReconnect : (onReconnect ?? onClose));
+    final onEnd = icons
+        ? null
+        : (split ? onReconnect : (onReconnect ?? onClose));
     final entries = [
       ...menu,
       // Without its own button the tab's end is offered in the menu.
@@ -3182,9 +3228,8 @@ class _NewTabRow extends StatelessWidget {
                     'New tab',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(
-                      context,
-                    ).textTheme.bodySmall!.copyWith(color: p.muted),
+                    style: Theme.of(context).textTheme.bodySmall!
+                        .copyWith(color: p.muted),
                   ),
                 ],
               ],
