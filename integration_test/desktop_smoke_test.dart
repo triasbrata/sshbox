@@ -4179,6 +4179,243 @@ touch '${done.path}'
     },
   );
 
+  // #476. Split pane on an SSH tmux tab whose connection has dropped
+  // reconnects the tab and then splits through tmux, never a new session in a
+  // group beside a dead one. The job's own sshd, a tmux tab; the connection
+  // is dropped by killing the sshd's session processes for the throwaway
+  // user, which leaves its tmux server running. Linux.
+  Future<List<String>> splitPanes() async {
+    final user = Platform.environment['SSH_USER']!;
+    final listed = await Process.run('sudo', [
+      '-n',
+      '-u',
+      user,
+      'env',
+      '-u',
+      'TMUX_TMPDIR',
+      'tmux',
+      'list-panes',
+      '-a',
+      '-F',
+      '#{session_name} #{window_id} #{pane_id}',
+    ]);
+    debugPrint(
+      'tmux list-panes: ${listed.exitCode} '
+      '${'${listed.stdout}'.trim().replaceAll('\n', ' | ')} ${listed.stderr}',
+    );
+    return '${listed.stdout}'
+        .split('\n')
+        .where((l) => l.startsWith('sshbox-'))
+        .toList();
+  }
+
+  /// The throwaway user's tmux server gone, so a test sees only its own
+  /// session.
+  Future<void> splitClean() async {
+    final user = Platform.environment['SSH_USER']!;
+    await Process.run('sudo', [
+      '-n',
+      '-u',
+      user,
+      'env',
+      '-u',
+      'TMUX_TMPDIR',
+      'tmux',
+      'kill-server',
+    ]);
+  }
+
+  Future<void> splitDrop(WidgetTester tester) async {
+    final user = Platform.environment['SSH_USER']!;
+    // Bracketed so the pattern does not match this command's own line.
+    debugPrint('before: ${(await Process.run('ps', ['-u', user, '-o', 'pid,args'])).stdout}');
+    final killed = await Process.run('sudo', [
+      '-n',
+      'pkill',
+      '-KILL',
+      '-f',
+      '[s]shd-session: $user',
+    ]);
+    debugPrint('pkill: ${killed.exitCode} ${killed.stderr}');
+    await tester.pump(const Duration(seconds: 3));
+    debugPrint('after: ${(await Process.run('ps', ['-u', user, '-o', 'pid,args'])).stdout}');
+    debugPrint('tooltips: ${find.byType(Tooltip).evaluate().map((e) => (e.widget as Tooltip).message).toList()}');
+    await _until(
+      tester,
+      () => find
+          .byWidgetPredicate((w) => w is Tooltip && w.message == 'Reconnect')
+          .evaluate()
+          .isNotEmpty,
+      'the dropped tab to offer Reconnect',
+      timeout: const Duration(seconds: 40),
+    );
+  }
+
+  Future<void> splitChipMenu(WidgetTester tester) async {
+    // Inside the pane, where the split items are.
+    await tester.tapAt(
+      tester.getCenter(find.byType(TerminalView).first),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await _until(
+      tester,
+      () => _label('Open a new session beside').evaluate().isNotEmpty ||
+          _label('Split pane vertically').evaluate().isNotEmpty ||
+          _label('Reconnect and split vertically').evaluate().isNotEmpty,
+      "the tab's menu to offer a split",
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+  }
+
+  _test(
+    'split reconnect: a dropped SSH tmux tab offers Reconnect and split, and '
+    'splits through tmux once it is back',
+    skip: dupSshSkip,
+    (tester) async {
+      await splitClean();
+      addTearDown(splitClean);
+      await _sshTab(
+        tester,
+        id: 'e2e-ssh-split',
+        label: 'e2e split sshd',
+        tmux: true,
+      );
+      await _until(
+        tester,
+        () async => (await splitPanes()).length == 1,
+        'one pane in the tab\'s tmux session',
+      );
+      await splitDrop(tester);
+      await splitChipMenu(tester);
+      expect(_label('Reconnect and split vertically'), findsOneWidget);
+      expect(_label('Reconnect and split horizontally'), findsOneWidget);
+      expect(_label('Split pane vertically'), findsNothing);
+      expect(_label('Split pane horizontally'), findsNothing);
+      expect(_label('Open a new session beside'), findsNothing);
+      expect(_label('Open a new session below'), findsNothing);
+      await tester.tap(_label('Reconnect and split vertically'));
+      try {
+        await _until(tester, () async {
+          final panes = await splitPanes();
+          return panes.length == 2 &&
+              panes.map((l) => l.split(' ')[1]).toSet().length == 1;
+        }, 'two panes in one window after the reconnect');
+      } on TestFailure {
+        final all = appLog.current.split('\n');
+        final rest = all.where((l) => !l.contains('tmux list-panes')).toList();
+        debugPrint('split log: ${rest.sublist(rest.length > 40 ? rest.length - 40 : 0)}');
+        debugPrint(
+          'texts: ${find.byType(Text).evaluate().map((e) => (e.widget as Text).data).whereType<String>().where((t) => t.length > 8).toList()}',
+        );
+        // Does a plain split work now, the tab being connected?
+        await splitChipMenu(tester);
+        debugPrint('menu now: ${_label('Split pane vertically').evaluate().isNotEmpty ? 'plain split offered' : 'no plain split'}');
+        if (_label('Split pane vertically').evaluate().isNotEmpty) {
+          await tester.tap(_label('Split pane vertically'));
+          await tester.pump(const Duration(seconds: 3));
+          debugPrint('after a plain split: ${(await splitPanes()).length} panes');
+        }
+        rethrow;
+      }
+      expect(find.byTooltip('Tab group'), findsNothing, reason: 'a group');
+      expect(
+        dupTabs().evaluate().length,
+        1,
+        reason: 'a second tab was opened',
+      );
+      await _closeTabs(tester);
+    },
+  );
+
+  _test(
+    'split reconnect: with sshd stopped the split says it did not reconnect '
+    'and opens nothing',
+    skip: dupSshSkip,
+    (tester) async {
+      await splitClean();
+      addTearDown(splitClean);
+      await _sshTab(
+        tester,
+        id: 'e2e-ssh-split',
+        label: 'e2e split sshd',
+        tmux: true,
+      );
+      await _until(
+        tester,
+        () async => (await splitPanes()).length == 1,
+        'one pane in the tab\'s tmux session',
+      );
+      await splitDrop(tester);
+      await Process.run('sudo', ['-n', 'systemctl', 'stop', 'ssh']);
+      addTearDown(
+        () => Process.run('sudo', ['-n', 'systemctl', 'start', 'ssh']),
+      );
+      final panesBefore = (await splitPanes()).length;
+      await splitChipMenu(tester);
+      await tester.tap(_label('Reconnect and split vertically'));
+      // The connect sheet gives up on its own once the host refuses; Close
+      // it if it waits for a hand.
+      await _until(tester, () {
+        if (_label('Close').evaluate().isNotEmpty &&
+            find.textContaining('Not split').evaluate().isEmpty) {
+          tester.tap(_label('Close').first);
+        }
+        return find.textContaining('Not split').evaluate().isNotEmpty;
+      }, 'the toast saying nothing was split', timeout: const Duration(seconds: 60));
+      expect(
+        find.textContaining('Not split: the tab did not reconnect'),
+        findsOneWidget,
+      );
+      expect(
+        (await splitPanes()).length,
+        panesBefore,
+        reason: 'a pane was made or lost',
+      );
+      expect(find.byTooltip('Tab group'), findsNothing, reason: 'a group');
+      expect(
+        find
+            .byWidgetPredicate(
+              (w) =>
+                  w is Tooltip &&
+                  (w.message == 'Reconnect' ||
+                      (w.message ?? '').startsWith('Close ')),
+            )
+            .evaluate()
+            .length,
+        1,
+        reason: 'a tab was opened',
+      );
+      await _closeTabs(tester);
+    },
+  );
+
+  _test(
+    'split reconnect: a connected host with tmux off opens a new session '
+    'beside, in a group',
+    skip: dupSshSkip,
+    (tester) async {
+      await _sshTab(
+        tester,
+        id: 'e2e-ssh-split-plain',
+        label: 'e2e plain sshd',
+      );
+      await splitChipMenu(tester);
+      expect(_label('Open a new session beside'), findsOneWidget);
+      expect(_label('Split pane vertically'), findsNothing);
+      await tester.tap(_label('Open a new session beside'));
+      await _until(
+        tester,
+        () =>
+            find.byTooltip('Tab group').evaluate().isNotEmpty ||
+            find.byTooltip('Close split').evaluate().isNotEmpty,
+        'a group of two sessions',
+        timeout: const Duration(seconds: 60),
+      );
+      await _closeTabs(tester);
+    },
+  );
+
   // #451. A split is one chip on the strip, and each pane's buttons rest as
   // one faint icon that opens under the real pointer. Real OS input: the
   // pointer is moved and clicked by xdotool, CoreGraphics or the Win32 mouse.

@@ -440,7 +440,7 @@ void main() {
         await tester.tap(
           find.widgetWithText(
             PopupMenuItem<VoidCallback>,
-            'Split pane vertically',
+            'Open a new session beside',
           ),
         );
         await tester.pumpAndSettle();
@@ -539,7 +539,7 @@ void main() {
       await tester.tap(
         find.widgetWithText(
           PopupMenuItem<VoidCallback>,
-          'Split pane vertically',
+          'Open a new session beside',
         ),
       );
       await tester.pumpAndSettle();
@@ -580,7 +580,7 @@ void main() {
       await tester.tap(
         find.widgetWithText(
           PopupMenuItem<VoidCallback>,
-          'Split pane vertically',
+          'Open a new session beside',
         ),
       );
       await tester.pumpAndSettle();
@@ -673,7 +673,7 @@ void main() {
       await tester.tap(
         find.widgetWithText(
           PopupMenuItem<VoidCallback>,
-          'Split pane vertically',
+          'Open a new session beside',
         ),
       );
       await tester.pumpAndSettle();

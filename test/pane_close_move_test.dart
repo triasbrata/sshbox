@@ -145,7 +145,7 @@ void main() {
   Future<void> grouped(WidgetTester tester) async {
     await pump(tester);
     await rightClick(tester, firstPane(tester));
-    await tester.tap(item('Split pane vertically'));
+    await tester.tap(item('Open a new session beside'));
     await tester.pumpAndSettle();
     expect(find.byType(TerminalView), findsNWidgets(2));
   }
@@ -192,7 +192,7 @@ void main() {
         await tester.pumpAndSettle();
 
         await rightClick(tester, firstPane(tester));
-        await tester.tap(item('Split pane vertically'));
+        await tester.tap(item('Open a new session beside'));
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('pane close')), findsNWidgets(2));
         expect(find.byKey(const ValueKey('pane handle')), findsNWidgets(2));
@@ -248,7 +248,7 @@ void main() {
         await tester.pumpAndSettle();
 
         await rightClick(tester, firstPane(tester));
-        await tester.tap(item('Split pane vertically'));
+        await tester.tap(item('Open a new session beside'));
         await tester.pumpAndSettle();
         final [left, right] = terminals(tester);
         // The focused pane is the right one, which is the last chip.

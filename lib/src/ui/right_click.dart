@@ -160,6 +160,9 @@ class TabActions {
     this.newTab,
     this.splitSideBySide,
     this.splitStacked,
+    this.splitWait,
+    this.splitReconnect = false,
+    this.splitInGroup = false,
     this.groupWith,
     this.takeOutOfGroup,
     this.moveLabel,
@@ -185,6 +188,17 @@ class TabActions {
   final Future<List<(String, VoidCallback)>> Function()? newTab;
   final VoidCallback? splitSideBySide;
   final VoidCallback? splitStacked;
+
+  /// Why the splits are not offered yet, for a tab that runs in tmux and
+  /// has no connection just now; null otherwise.
+  final String? splitWait;
+
+  /// The splits reconnect the tab first, then split it.
+  final bool splitReconnect;
+
+  /// The splits open another session in a group beside this one, as there is
+  /// no tmux here to split.
+  final bool splitInGroup;
   final VoidCallback? groupWith;
   final VoidCallback? takeOutOfGroup;
 

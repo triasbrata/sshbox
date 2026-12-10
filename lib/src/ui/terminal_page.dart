@@ -222,6 +222,7 @@ class _TerminalPageState extends State<TerminalPage> {
         context,
         'Not using tmux: $tmuxProblem',
         type: TuiToastType.error,
+        logAs: 'tmux not used',
       );
     }
     final pasteProblem = _session.takePasteProblem();
@@ -258,6 +259,7 @@ class _TerminalPageState extends State<TerminalPage> {
       '$what\n$why',
       type: TuiToastType.error,
       duration: const Duration(seconds: 8),
+      logAs: 'port forward failed',
     );
     for (final forward in forwarder.forwards) {
       final address = forward.address;

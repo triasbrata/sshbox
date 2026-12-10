@@ -45,7 +45,9 @@ class _Shell implements SessionTransport, TerminalSession, FileBrowseCapable {
   }) async => this;
 
   @override
-  final status = ValueNotifier(SessionStatus.connected);
+  final ValueNotifier<SessionStatus> status = ValueNotifier(
+    SessionStatus.connected,
+  );
 
   @override
   Stream<String> get output => const Stream.empty();
@@ -81,7 +83,12 @@ void main() {
   /// The shell with a connected tab for each of [ids], the last one showing,
   /// in a window tall enough for a pane's whole menu, which a shorter one
   /// scrolls, building only the rows on screen.
-  Future<void> pump(WidgetTester tester, List<String> ids) async {
+  Future<void> pump(
+    WidgetTester tester,
+    List<String> ids, {
+    bool useTmux = false,
+    Future<bool> Function(LiveSession session)? reconnect,
+  }) async {
     tester.view.physicalSize = const Size(1200, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -97,6 +104,7 @@ void main() {
         label: id,
         host: '10.0.2.2',
         username: 'me',
+        useTmux: useTmux,
       );
       await manager
           .open(host, transport: (_, _) => shell)
@@ -109,6 +117,10 @@ void main() {
           secrets: _NoSecrets(),
           sessions: manager,
           onOpenHost: (id) async => duplicated.add(id),
+          reconnect: reconnect == null
+              ? null
+              : (context, session, {required secrets, required inTab}) =>
+                    reconnect(session),
         ),
       ),
     );
@@ -144,6 +156,58 @@ void main() {
       await tester.tap(item('Duplicate session'));
       await tester.pumpAndSettle();
       expect(duplicated, ['box']);
+    },
+    variant: _desktop,
+  );
+
+  testWidgets(
+    'a dropped tmux tab reconnects before it splits, and when that gives no '
+    'tmux it says so and opens no new session beside it (#476)',
+    (tester) async {
+      final reconnected = <String>[];
+      var kept = false;
+      await pump(
+        tester,
+        ['box'],
+        useTmux: true,
+        reconnect: (session) async {
+          reconnected.add(session.host.id);
+          return kept;
+        },
+      );
+      // The fake shell has no channels, so tmux did not attach and the tab
+      // is the plain shell the host falls back to: it still splits by group.
+      await rightClick(tester, tester.getCenter(find.byType(TerminalView)));
+      expect(item('Open a new session beside'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+
+      // Then the connection drops, as it does after a sleep.
+      shells['box']!.status.value = SessionStatus.failed;
+      await tester.pumpAndSettle();
+      await rightClick(tester, tester.getCenter(find.byType(TerminalView)));
+      expect(item('Open a new session beside'), findsNothing);
+      expect(item('Reconnect and split vertically'), findsOneWidget);
+      expect(item('Reconnect and split horizontally'), findsOneWidget);
+
+      // The reconnect fails: no split, no group, no new host, a toast.
+      await tester.tap(item('Reconnect and split vertically'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(reconnected, ['box']);
+      expect(find.textContaining('did not reconnect'), findsOneWidget);
+      expect(duplicated, isEmpty);
+      expect(find.byTooltip('Tab group'), findsNothing);
+
+      // It reconnects but there is still no tmux: said, and still no group.
+      await tester.pump(const Duration(seconds: 10));
+      kept = true;
+      await rightClick(tester, tester.getCenter(find.byType(TerminalView)));
+      await tester.tap(item('Reconnect and split horizontally'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(reconnected, ['box', 'box']);
+      expect(find.textContaining('tmux is not running'), findsOneWidget);
+      expect(duplicated, isEmpty);
+      expect(find.byTooltip('Tab group'), findsNothing);
     },
     variant: _desktop,
   );
@@ -331,7 +395,7 @@ void main() {
       }
 
       // Stacked, the new shell under the first.
-      await pick('Split pane horizontally');
+      await pick('Open a new session below');
       expect(find.byType(TerminalView), findsNWidgets(2));
       expect(find.byTooltip('Tab group'), findsOneWidget);
       final views = tester.widgetList<TerminalView>(find.byType(TerminalView));

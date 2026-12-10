@@ -167,8 +167,14 @@ List<TuiMenuEntry<VoidCallback>> paneMenuEntries(
     ),
     if (menu.showDiagram != null) item('Show as diagram', menu.showDiagram),
     const TuiMenuDivider(),
-    item('Split pane vertically', tab?.splitSideBySide),
-    item('Split pane horizontally', tab?.splitStacked),
+    item(
+      _splitLabel(tab, 'Split pane vertically', 'beside'),
+      tab?.splitSideBySide,
+    ),
+    item(
+      _splitLabel(tab, 'Split pane horizontally', 'below'),
+      tab?.splitStacked,
+    ),
     item('Move into a group…', tab?.groupWith),
     item('Take out of group', tab?.takeOutOfGroup),
     item('Add to tag…', tab?.addToTag),
@@ -203,4 +209,18 @@ List<TuiMenuEntry<VoidCallback>> paneMenuEntries(
     const TuiMenuDivider(),
     item('Reset terminal', menu.reset),
   ];
+}
+
+/// What a split item says: its own words for a tmux split; where there is no
+/// tmux, that it opens a new session; while a tmux tab has no connection,
+/// why it cannot yet.
+String _splitLabel(TabActions? tab, String tmuxLabel, String where) {
+  if (tab == null) return tmuxLabel;
+  final wait = tab.splitWait;
+  if (wait != null) return '$tmuxLabel ($wait)';
+  if (tab.splitReconnect) {
+    return tmuxLabel.replaceFirst('Split pane', 'Reconnect and split');
+  }
+  if (tab.splitInGroup) return 'Open a new session $where';
+  return tmuxLabel;
 }
