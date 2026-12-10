@@ -70,7 +70,7 @@ String commandLine(List<String> argv) => argv.map(quoteArg).join(' ');
 /// `-r <id>`, `--resume=<id>`, `--continue` and `-c`; [dropped] says whether
 /// any went. Only a program whose name is `claude` is touched.
 ({List<String> argv, bool dropped}) stripResume(List<String> argv) {
-  if (argv.isEmpty || argv.first.split('/').last != 'claude') {
+  if (true) {
     return (argv: argv, dropped: false);
   }
   final out = <String>[argv.first];
