@@ -1,3 +1,4 @@
+import 'duplicate_tab.dart';
 import 'tab_order.dart';
 
 import 'dart:async';
@@ -2617,9 +2618,108 @@ class _TabsSection extends StatelessWidget {
             ],
           ),
         ),
+        SettingAnchor(
+          id: 'tabs.duplicate',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const _Label('Duplicate tab'),
+              ValueListenableBuilder(
+                valueListenable: duplicateTab,
+                builder: (context, mode, _) => TuiSelect<DuplicateTabMode>(
+                  options: const [
+                    (
+                      DuplicateTabMode.run,
+                      'Same folder and run the program',
+                    ),
+                    (DuplicateTabMode.empty, 'Empty'),
+                  ],
+                  value: mode,
+                  onChanged: duplicateTab.choose,
+                ),
+              ),
+              const _Note(
+                'Duplicate session opens another shell in the folder the tab '
+                'is in and runs again what it is running, with its arguments. '
+                'The first time, it asks and shows the command, which you can '
+                'edit. Empty opens a fresh shell, as before. Claude Code '
+                'starts anew: --resume and --continue are left off.',
+              ),
+            ],
+          ),
+        ),
+        SettingAnchor(
+          id: 'tabs.duplicate_trust',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const _Label('Trusted to run again'),
+              ListenableBuilder(
+                listenable: duplicateTrust,
+                builder: (context, _) {
+                  final hosts = duplicateTrust.trustedHosts;
+                  final programs = duplicateTrust.trustedPrograms;
+                  if (hosts.isEmpty && programs.isEmpty) {
+                    return const _Note(
+                      'Nothing yet. Trust in the question that Duplicate '
+                      'session asks adds a program and its folder here; Trust '
+                      'all on this host adds the host.',
+                    );
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final e in hosts.entries)
+                        _TrustRow(
+                          text: '${e.value}: every folder and program',
+                          onRemove: () => duplicateTrust.removeHost(e.key),
+                        ),
+                      for (final p in programs)
+                        _TrustRow(
+                          text: '${p.label}: ${p.program} in ${p.path}',
+                          onRemove: () => duplicateTrust.removeProgram(p),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }
+}
+
+/// One thing Duplicate session may run unasked, and a way to take it back.
+class _TrustRow extends StatelessWidget {
+  const _TrustRow({required this.text, required this.onRemove});
+
+  final String text;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            text,
+            style: Theme.of(context).textTheme.bodySmall!.copyWith(
+              color: TermulThemeData.of(context).palette.text,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        TuiButton(
+          label: 'Remove',
+          variant: TuiButtonVariant.ghost,
+          onPressed: onRemove,
+        ),
+      ],
+    ),
+  );
 }
 
 /// What closing a tmux tab does to its session, and when to say that a

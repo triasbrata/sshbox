@@ -85,6 +85,7 @@ class TabsShell extends StatefulWidget {
     required this.sessions,
     required this.onOpenHost,
     this.onDuplicate,
+    this.onDuplicateTab,
     this.onOpenLocal,
     this.onOpenWsl,
     this.onResumeLocal,
@@ -108,6 +109,11 @@ class TabsShell extends StatefulWidget {
   /// from an earlier run — which Duplicate, asked on that very tab, would
   /// otherwise connect in place of the copy. [onOpenHost] when not given.
   final Future<void> Function(String hostId)? onDuplicate;
+
+  /// Duplicate session from a tab's menu, which may run again what the tab
+  /// runs in the same folder — see `duplicateWithProgram`. [onDuplicate] when
+  /// not given.
+  final Future<void> Function(LiveSession source)? onDuplicateTab;
 
   /// Opens a shell on this machine, on the builds that can have one — see
   /// `LocalTransport`. Null elsewhere, and Home draws no card for it.
@@ -1115,6 +1121,7 @@ class _TabsShellState extends State<TabsShell> {
       // Another shell on the host, added at the end of the strip and
       // shown.
       onDuplicate: widget.onDuplicate ?? widget.onOpenHost,
+      onDuplicateTab: widget.onDuplicateTab,
       onAttach: _attachTmux,
       onDetach: _detachTmux,
       onSplit: _splitIntoGroup,
@@ -1249,6 +1256,7 @@ class TabStrip extends StatefulWidget {
     this.onCloseDatabase,
     required this.onReconnect,
     required this.onDuplicate,
+    this.onDuplicateTab,
     this.onAttach,
     this.onDetach,
     this.onSplit,
@@ -1315,6 +1323,19 @@ class TabStrip extends StatefulWidget {
   final void Function(DbTab tab)? onCloseDatabase;
   final void Function(LiveSession session) onReconnect;
   final void Function(String hostId) onDuplicate;
+
+  /// Duplicate session on a shell tab, asked with the tab itself so what runs
+  /// in it can run again. [onDuplicate] when not given.
+  final Future<void> Function(LiveSession source)? onDuplicateTab;
+
+  void _duplicate(LiveSession session) {
+    final tab = onDuplicateTab;
+    if (tab != null) {
+      unawaited(tab(session));
+    } else {
+      onDuplicate(session.host.id);
+    }
+  }
 
   /// Opens a tmux session already running on the host, picked once
   /// connected, in a tab of its own. Null leaves Attach out of the menu,
@@ -1905,7 +1926,7 @@ class _TabStripState extends State<TabStrip> {
     final session = tab.session;
     final tmux = session.isConnected ? session.tmux : null;
     return [
-      ('Duplicate session', () => widget.onDuplicate(session.host.id)),
+      ('Duplicate session', () => widget._duplicate(session)),
       // The pane's right-click has it on a desktop; this is the way in on
       // touch, where the host's editor is the only place to set up a key.
       if (widget.onEditHost != null && !isLocalHostId(session.host.id))
@@ -1978,7 +1999,7 @@ class _TabStripState extends State<TabStrip> {
           : () => widget.onEditHost!(session),
       close: () => widget.onClose(tab),
       restart: session.ended ? () => widget.onReconnect(session) : null,
-      duplicate: () => widget.onDuplicate(session.host.id),
+      duplicate: () => widget._duplicate(session),
       detach: tmux != null && widget.onDetach != null
           ? () => unawaited(widget.onDetach!(session))
           : null,

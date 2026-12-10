@@ -47,6 +47,7 @@ Future<void> _pump(
   void Function(TabRef tab)? onClose,
   void Function(LiveSession session)? onReconnect,
   void Function(String hostId)? onDuplicate,
+  Future<void> Function(LiveSession source)? onDuplicateTab,
   Future<void> Function(LiveSession from)? onAttach,
   Future<void> Function(LiveSession session)? onDetach,
   void Function(LiveSession session)? onEditHost,
@@ -63,6 +64,7 @@ Future<void> _pump(
             onClose: onClose ?? (_) {},
             onReconnect: onReconnect ?? (_) {},
             onDuplicate: onDuplicate ?? (_) {},
+            onDuplicateTab: onDuplicateTab,
             onAttach: onAttach,
             onDetach: onDetach,
             onEditHost: onEditHost,
@@ -293,6 +295,25 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(duplicated, 'host-1');
+  });
+
+  testWidgets('Duplicate session hands the tab itself over when the app asks '
+      'for it, and the host alone otherwise', (tester) async {
+    final shell = _shell(tester, 'host-1', 'box');
+    LiveSession? from;
+    String? duplicated;
+    await _pump(
+      tester,
+      [shell, _file(shell, '/etc/a.c')],
+      onDuplicate: (hostId) => duplicated = hostId,
+      onDuplicateTab: (source) async => from = source,
+    );
+    await tester.longPress(find.text('box').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Duplicate session'));
+    await tester.pumpAndSettle();
+    expect(from, same(shell.session));
+    expect(duplicated, isNull);
   });
 
   testWidgets('a web tab is a globe named by its page, or its host till then', (

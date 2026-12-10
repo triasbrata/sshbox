@@ -1065,3 +1065,9 @@ a-quote-or-bracket-typed-over-several-lines:
   by: integration_test/desktop_smoke_test.dart
   platforms: linux, macos
   why: "three 'editor wrap:' tests with real keys green on Linux (run 48469760910) and macOS (48469765070): a quote or bracket over lines 2 to 4 wraps and keeps the selection, one undo restores, a backward selection stays backward, one line still wraps and a caret wraps nothing; red with the wrap taken out (48469769230, 48469773694). The Android soft keyboard is not covered"
+
+duplicate-session-opens-the-same-folder-and-runs:
+  guard: e2e-desktop
+  by: integration_test/desktop_smoke_test.dart
+  platforms: linux, macos
+  why: "four 'duplicate run:' tests with real clicks on a Local shell, green on Linux (run 48476850191) and macOS (48478187769): the question shows the folder and exact command, Trust runs it again in the same folder, the next duplicate asks nothing, Settings lists and removes the trust, Just open the folder and Empty run nothing; red with the trust lookup always false (48473591762, 48475687915). Android and SSH hosts are not covered"

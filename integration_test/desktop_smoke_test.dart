@@ -72,6 +72,8 @@ import 'package:sshbox/src/update/updater.dart'
 import 'package:sshbox/src/ui/file_download.dart'
     show downloadFile, openDownload;
 import 'package:sshbox/src/ui/file_editor_page.dart' show FileEditorPage;
+import 'package:sshbox/src/ui/duplicate_tab.dart'
+    show DuplicateTabMode, duplicateTab, duplicateTrust;
 import 'package:sshbox/src/ui/git_diff_page.dart' show GitDiffPage;
 import 'package:sshbox/src/ui/markdown_rich_editor.dart'
     show MarkdownRichEditor;
@@ -322,6 +324,40 @@ Future<TerminalView> _localShell(
   }
   return view()!;
 }
+
+/// Pids of the processes whose command line holds [tag], the e2e's own marker.
+Future<List<int>> dupPids(String tag) async {
+  final found = await Process.run('pgrep', ['-f', '--', '--flag-$tag']);
+  return '${found.stdout}'
+      .split('\n')
+      .map((l) => int.tryParse(l.trim()))
+      .whereType<int>()
+      .toList()
+    ..sort();
+}
+
+/// A process's own working folder, as the OS says it.
+Future<String> dupCwd(int pid) async {
+  if (Platform.isLinux) {
+    return Link('/proc/$pid/cwd').resolveSymbolicLinksSync();
+  }
+  final out = await Process.run('lsof', [
+    '-a',
+    '-p',
+    '$pid',
+    '-d',
+    'cwd',
+    '-Fn',
+  ]);
+  return '${out.stdout}'
+      .split('\n')
+      .firstWhere((l) => l.startsWith('n'), orElse: () => 'n')
+      .substring(1);
+}
+
+/// A process's whole command line.
+Future<String> dupArgs(int pid) async =>
+    '${(await Process.run('ps', ['-o', 'args=', '-p', '$pid'])).stdout}'.trim();
 
 /// The lines [view] shows that hold anything.
 List<String> _text(TerminalView view) {
@@ -3639,6 +3675,333 @@ touch '${done.path}'
     expect(logged('action tab duplicate'), dups + 1);
     await _closeTabs(tester);
   });
+
+  // #469. Duplicate session opens the same folder and runs the program again,
+  // behind a question the first time. A Local shell in tmux, on a tmux server
+  // of the run's own: Linux, and a Mac on CI. The program is a python that
+  // sleeps, with a folder holding a space and a quoted argument, so what is
+  // typed is the full command line, and ps and the process's own folder say
+  // what really ran where. Real clicks; the test types nothing into the copy.
+  final dupSkip = Platform.isWindows
+      ? 'a Windows Local shell is PowerShell, with no tmux'
+      : Platform.isMacOS && Platform.environment['CI'] != 'true'
+      ? "off CI a Mac's tmux server is its user's own"
+      : null;
+
+  Future<({Directory dir, String tag, TerminalView view})> dupStart(
+    WidgetTester tester, {
+    bool tmux = true,
+  }) async {
+    final tag = 'dup${DateTime.now().millisecondsSinceEpoch % 1000000}';
+    final root = _shortScratch();
+    final dir = Directory('${root.path}/a b')..createSync();
+    addTearDown(() async {
+      await Process.run('pkill', ['-f', '--', '--flag-$tag']);
+      root.deleteSync(recursive: true);
+    });
+    await duplicateTab.choose(DuplicateTabMode.run);
+    for (final each in duplicateTrust.trustedPrograms) {
+      await duplicateTrust.removeProgram(each);
+    }
+    for (final host in duplicateTrust.trustedHosts.keys.toList()) {
+      await duplicateTrust.removeHost(host);
+    }
+    await _launch(tester);
+    final view = await _localShell(tester, tmux: tmux);
+    _run(
+      view,
+      "cd '${dir.path}' && python3 -c 'import time; time.sleep(999)' "
+      '--flag-$tag',
+    );
+    await _until(
+      tester,
+      () async => (await dupPids(tag)).length == 1,
+      'the program to run in the first tab',
+    );
+    return (dir: dir, tag: tag, view: view);
+  }
+
+  Future<void> dupRightClick(WidgetTester tester) async {
+    final close = find.byWidgetPredicate(
+      (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
+    );
+    await tester.tapAt(
+      tester.getCenter(
+        find.ancestor(of: close.first, matching: find.byType(InkWell)).first,
+      ),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await _pick(tester, 'Duplicate session');
+  }
+
+  Future<void> dupDialog(WidgetTester tester) => _until(
+    tester,
+    () => _label('Run it in the new tab?').evaluate().isNotEmpty,
+    'the question before the program runs again',
+  );
+
+  Finder dupTabs() => find.byWidgetPredicate(
+    (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
+  );
+
+  // Settings by its chord, over a tab: Home's button is not on screen.
+  Future<void> dupSettingsChord(WidgetTester tester) async {
+    final key = Platform.isMacOS
+        ? LogicalKeyboardKey.metaLeft
+        : LogicalKeyboardKey.controlLeft;
+    await tester.sendKeyDownEvent(key);
+    await tester.sendKeyEvent(LogicalKeyboardKey.comma);
+    await tester.sendKeyUpEvent(key);
+    await tester.pump(const Duration(milliseconds: 800));
+  }
+
+  TerminalView dupFocused() => find
+      .byType(TerminalView)
+      .evaluate()
+      .map((e) => e.widget as TerminalView)
+      .firstWhere((v) => v.focusNode?.hasFocus ?? false);
+
+  _test(
+    'duplicate run: the question shows the folder and the command, Trust runs '
+    'it in the same folder, and the next time asks nothing',
+    skip: dupSkip,
+    (tester) async {
+      final d = await dupStart(tester);
+      await dupRightClick(tester);
+      await dupDialog(tester);
+      expect(
+        find.textContaining(d.dir.path),
+        findsWidgets,
+        reason: 'the question names the folder',
+      );
+      final field = find.descendant(
+        of: find.byType(TuiDialog),
+        matching: find.byType(EditableText),
+      );
+      // A Mac's python re-executes itself as Python.app's binary, so argv[0]
+      // there is that path, which is what the kernel holds and so what is
+      // offered.
+      final shown = tester.widget<EditableText>(field).controller.text;
+      if (shown.isEmpty) {
+        debugPrint(
+          'dialog: ${find.descendant(of: find.byType(TuiDialog), matching: find.byType(Text)).evaluate().map((e) => (e.widget as Text).data).toList()}',
+        );
+        debugPrint(
+          'log: ${appLog.current.split('\n').where((l) => l.contains('uplicate') || l.contains('oreground')).toList()}',
+        );
+      }
+      final tail = "python3 -c 'import time; time.sleep(999)' --flag-${d.tag}";
+      expect(
+        shown == tail ||
+            (Platform.isMacOS &&
+                shown.endsWith(
+                  " -c 'import time; time.sleep(999)' --flag-${d.tag}",
+                )),
+        isTrue,
+        reason: 'the full command line, quoted: $shown',
+      );
+      await tester.tap(_label('Trust'));
+      await _until(
+        tester,
+        () async => (await dupPids(d.tag)).length == 2,
+        'the program to run a second time',
+      );
+      final pids = await dupPids(d.tag);
+      final want = d.dir.resolveSymbolicLinksSync();
+      for (final pid in pids) {
+        expect(await dupCwd(pid), want, reason: 'pid $pid folder');
+      }
+      final args = [for (final pid in pids) await dupArgs(pid)];
+      expect(args[0], args[1], reason: 'the same arguments');
+      // Trusted: no question, another instance.
+      await dupRightClick(tester);
+      await _until(
+        tester,
+        () async => (await dupPids(d.tag)).length == 3,
+        'the program to run a third time with no question',
+      );
+      expect(_label('Run it in the new tab?'), findsNothing);
+      await _closeTabs(tester);
+    },
+  );
+
+  // A Local shell with no tmux: the kernel's own process list, so the same
+  // exact command and no plain-copy fallback.
+  _test(
+    'duplicate run: a Local shell without tmux asks with the exact command, '
+    'and Trust runs it in the same folder',
+    skip: Platform.isWindows
+        ? 'a Windows Local shell is PowerShell, with no tmux'
+        : null,
+    (tester) async {
+      final d = await dupStart(tester, tmux: false);
+      await dupRightClick(tester);
+      await dupDialog(tester);
+      final field = find.descendant(
+        of: find.byType(TuiDialog),
+        matching: find.byType(EditableText),
+      );
+      // A Mac's python re-executes itself as Python.app's binary, so argv[0]
+      // there is that path, which is what the kernel holds and so what is
+      // offered.
+      final shown = tester.widget<EditableText>(field).controller.text;
+      if (shown.isEmpty) {
+        debugPrint(
+          'dialog: ${find.descendant(of: find.byType(TuiDialog), matching: find.byType(Text)).evaluate().map((e) => (e.widget as Text).data).toList()}',
+        );
+        debugPrint(
+          'log: ${appLog.current.split('\n').where((l) => l.contains('uplicate') || l.contains('oreground')).toList()}',
+        );
+      }
+      final tail = "python3 -c 'import time; time.sleep(999)' --flag-${d.tag}";
+      expect(
+        shown == tail ||
+            (Platform.isMacOS &&
+                shown.endsWith(
+                  " -c 'import time; time.sleep(999)' --flag-${d.tag}",
+                )),
+        isTrue,
+        reason: 'the full command line, quoted: $shown',
+      );
+      expect(_label('Trust'), findsOneWidget, reason: 'Trust is offered');
+      await tester.tap(_label('Trust'));
+      await _until(
+        tester,
+        () async => (await dupPids(d.tag)).length == 2,
+        'the program to run a second time',
+      );
+      final want = d.dir.resolveSymbolicLinksSync();
+      for (final pid in await dupPids(d.tag)) {
+        expect(await dupCwd(pid), want, reason: 'pid $pid folder');
+      }
+      await dupRightClick(tester);
+      await _until(
+        tester,
+        () async => (await dupPids(d.tag)).length == 3,
+        'the program to run a third time with no question',
+      );
+      expect(_label('Run it in the new tab?'), findsNothing);
+      await _closeTabs(tester);
+    },
+  );
+
+  _test(
+    'duplicate run: Settings lists what is trusted, and Remove makes the '
+    'next duplicate ask again',
+    skip: dupSkip,
+    (tester) async {
+      final d = await dupStart(tester);
+      await dupRightClick(tester);
+      await dupDialog(tester);
+      await tester.tap(_label('Trust'));
+      await _until(
+        tester,
+        () async => (await dupPids(d.tag)).length == 2,
+        'the program to run a second time',
+      );
+      await settingsSection.choose('tabs');
+      await dupSettingsChord(tester);
+      await _until(
+        tester,
+        () => find.byType(SettingsPage).evaluate().isNotEmpty,
+        'Settings to open',
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      final entry = find.textContaining(' in ${d.dir.resolveSymbolicLinksSync()}');
+      await tester.scrollUntilVisible(
+        entry,
+        300,
+        scrollable: _settingsScroll('tabs'),
+      );
+      expect(entry, findsOneWidget, reason: 'the trusted entry is listed');
+      await tester.tap(_label('Remove'));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(entry, findsNothing, reason: 'Remove took the entry off');
+      await dupSettingsChord(tester);
+      await _until(
+        tester,
+        () => find.byType(SettingsPage).evaluate().isEmpty,
+        'Settings to close',
+      );
+      await dupRightClick(tester);
+      await dupDialog(tester);
+      await tester.tap(_label('Cancel'));
+      await tester.pump(const Duration(milliseconds: 600));
+      await Future<void>.delayed(const Duration(seconds: 2));
+      expect(
+        (await dupPids(d.tag)).length,
+        2,
+        reason: 'Cancel ran the program again',
+      );
+      await _closeTabs(tester);
+    },
+  );
+
+  _test(
+    'duplicate run: Just open the folder runs nothing, Empty asks nothing and '
+    'opens no folder',
+    skip: dupSkip,
+    (tester) async {
+      final d = await dupStart(tester);
+      await dupRightClick(tester);
+      await dupDialog(tester);
+      await tester.tap(_label('Just open the folder'));
+      await _until(
+        tester,
+        () => dupTabs().evaluate().length == 2,
+        'a second tab',
+      );
+      await tester.pump(const Duration(seconds: 1));
+      final out = File('${d.dir.parent.path}/pwd.txt');
+      _run(dupFocused(), 'pwd -P > ${out.path}');
+      await _until(
+        tester,
+        () => out.existsSync() && out.readAsStringSync().trim().isNotEmpty,
+        'the new tab to say where it is',
+      );
+      expect(
+        out.readAsStringSync().trim(),
+        d.dir.resolveSymbolicLinksSync(),
+        reason: 'Just open the folder: the folder',
+      );
+      await Future<void>.delayed(const Duration(seconds: 2));
+      expect(
+        (await dupPids(d.tag)).length,
+        1,
+        reason: 'Just open the folder ran the program',
+      );
+      // Empty: no question, a fresh shell in the default folder.
+      await duplicateTab.choose(DuplicateTabMode.empty);
+      out.deleteSync();
+      await dupRightClick(tester);
+      await _until(
+        tester,
+        () => dupTabs().evaluate().length == 3,
+        'a third tab with no question',
+      );
+      expect(_label('Run it in the new tab?'), findsNothing);
+      await tester.pump(const Duration(seconds: 1));
+      _run(dupFocused(), 'pwd -P > ${out.path}');
+      await _until(
+        tester,
+        () => out.existsSync() && out.readAsStringSync().trim().isNotEmpty,
+        'the Empty tab to say where it is',
+      );
+      expect(
+        out.readAsStringSync().trim(),
+        isNot(d.dir.resolveSymbolicLinksSync()),
+        reason: 'Empty opened the source folder',
+      );
+      await Future<void>.delayed(const Duration(seconds: 2));
+      expect(
+        (await dupPids(d.tag)).length,
+        1,
+        reason: 'Empty ran the program',
+      );
+      await _closeTabs(tester);
+    },
+  );
 
   // #451. A split is one chip on the strip, and each pane's buttons rest as
   // one faint icon that opens under the real pointer. Real OS input: the

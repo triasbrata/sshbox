@@ -31,6 +31,7 @@ import 'security/app_lock.dart';
 import 'ui/bug_report.dart';
 import 'ui/lock_screen.dart';
 import 'ui/connect_sheet.dart';
+import 'ui/duplicate_tab.dart';
 import 'ui/onboarding_page.dart';
 import 'ui/pane_ops.dart' show closeChord, cycleWindowsChord, isCycleKey;
 import 'ui/settings_page.dart';
@@ -1200,6 +1201,30 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                     onDuplicate: (hostId) {
                       appLog.add('action tab duplicate');
                       return openHost(hostId, newSession: true, window: window);
+                    },
+                    onDuplicateTab: (source) {
+                      final context = window.navigator.currentContext;
+                      if (context == null || !context.mounted) {
+                        return Future.value();
+                      }
+                      appLog.add('action tab duplicate');
+                      return duplicateWithProgram(
+                        context: context,
+                        source: source,
+                        open: () async {
+                          final before = {
+                            for (final s in window.sessions.sessions) s.id,
+                          };
+                          await openHost(
+                            source.host.id,
+                            newSession: true,
+                            window: window,
+                          );
+                          return window.sessions.sessions
+                              .where((s) => !before.contains(s.id))
+                              .firstOrNull;
+                        },
+                      );
                     },
                     // Home draws the Local card on a desktop alone.
                     onOpenLocal: () => openHost(
