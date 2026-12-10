@@ -3689,8 +3689,9 @@ touch '${done.path}'
       : null;
 
   Future<({Directory dir, String tag, TerminalView view})> dupStart(
-    WidgetTester tester,
-  ) async {
+    WidgetTester tester, {
+    bool tmux = true,
+  }) async {
     final tag = 'dup${DateTime.now().millisecondsSinceEpoch % 1000000}';
     final root = _shortScratch();
     final dir = Directory('${root.path}/a b')..createSync();
@@ -3706,7 +3707,7 @@ touch '${done.path}'
       await duplicateTrust.removeHost(host);
     }
     await _launch(tester);
-    final view = await _localShell(tester, tmux: true);
+    final view = await _localShell(tester, tmux: tmux);
     _run(
       view,
       "cd '${dir.path}' && python3 -c 'import time; time.sleep(999)' "
@@ -3739,6 +3740,21 @@ touch '${done.path}'
     () => _label('Run it in the new tab?').evaluate().isNotEmpty,
     'the question before the program runs again',
   );
+
+  Finder dupTabs() => find.byWidgetPredicate(
+    (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
+  );
+
+  // Settings by its chord, over a tab: Home's button is not on screen.
+  Future<void> dupSettingsChord(WidgetTester tester) async {
+    final key = Platform.isMacOS
+        ? LogicalKeyboardKey.metaLeft
+        : LogicalKeyboardKey.controlLeft;
+    await tester.sendKeyDownEvent(key);
+    await tester.sendKeyEvent(LogicalKeyboardKey.comma);
+    await tester.sendKeyUpEvent(key);
+    await tester.pump(const Duration(milliseconds: 800));
+  }
 
   TerminalView dupFocused() => find
       .byType(TerminalView)
@@ -3793,6 +3809,49 @@ touch '${done.path}'
     },
   );
 
+  // A Local shell with no tmux: the kernel's own process list, so the same
+  // exact command and no plain-copy fallback.
+  _test(
+    'duplicate run: a Local shell without tmux asks with the exact command, '
+    'and Trust runs it in the same folder',
+    skip: Platform.isWindows
+        ? 'a Windows Local shell is PowerShell, with no tmux'
+        : null,
+    (tester) async {
+      final d = await dupStart(tester, tmux: false);
+      await dupRightClick(tester);
+      await dupDialog(tester);
+      final field = find.descendant(
+        of: find.byType(TuiDialog),
+        matching: find.byType(EditableText),
+      );
+      expect(
+        tester.widget<EditableText>(field).controller.text,
+        "python3 -c 'import time; time.sleep(999)' --flag-${d.tag}",
+        reason: 'the full command line, quoted',
+      );
+      expect(_label('Trust'), findsOneWidget, reason: 'Trust is offered');
+      await tester.tap(_label('Trust'));
+      await _until(
+        tester,
+        () async => (await dupPids(d.tag)).length == 2,
+        'the program to run a second time',
+      );
+      final want = d.dir.resolveSymbolicLinksSync();
+      for (final pid in await dupPids(d.tag)) {
+        expect(await dupCwd(pid), want, reason: 'pid $pid folder');
+      }
+      await dupRightClick(tester);
+      await _until(
+        tester,
+        () async => (await dupPids(d.tag)).length == 3,
+        'the program to run a third time with no question',
+      );
+      expect(_label('Run it in the new tab?'), findsNothing);
+      await _closeTabs(tester);
+    },
+  );
+
   _test(
     'duplicate run: Settings lists what is trusted, and Remove makes the '
     'next duplicate ask again',
@@ -3807,7 +3866,14 @@ touch '${done.path}'
         () async => (await dupPids(d.tag)).length == 2,
         'the program to run a second time',
       );
-      await _settings(tester, 'tabs');
+      await settingsSection.choose('tabs');
+      await dupSettingsChord(tester);
+      await _until(
+        tester,
+        () => find.byType(SettingsPage).evaluate().isNotEmpty,
+        'Settings to open',
+      );
+      await tester.pump(const Duration(milliseconds: 600));
       final entry = find.textContaining('python3 in ${d.dir.path}');
       await tester.scrollUntilVisible(
         entry,
@@ -3818,7 +3884,12 @@ touch '${done.path}'
       await tester.tap(_label('Remove'));
       await tester.pump(const Duration(milliseconds: 400));
       expect(entry, findsNothing, reason: 'Remove took the entry off');
-      await _backHome(tester);
+      await dupSettingsChord(tester);
+      await _until(
+        tester,
+        () => find.byType(SettingsPage).evaluate().isEmpty,
+        'Settings to close',
+      );
       await dupRightClick(tester);
       await dupDialog(tester);
       await tester.tap(_label('Cancel'));
@@ -3844,7 +3915,7 @@ touch '${done.path}'
       await tester.tap(_label('Just open the folder'));
       await _until(
         tester,
-        () => find.byType(TerminalView).evaluate().length == 2,
+        () => dupTabs().evaluate().length == 2,
         'a second tab',
       );
       await tester.pump(const Duration(seconds: 1));
@@ -3872,7 +3943,7 @@ touch '${done.path}'
       await dupRightClick(tester);
       await _until(
         tester,
-        () => find.byType(TerminalView).evaluate().length == 3,
+        () => dupTabs().evaluate().length == 3,
         'a third tab with no question',
       );
       expect(_label('Run it in the new tab?'), findsNothing);
