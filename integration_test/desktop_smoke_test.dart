@@ -4308,6 +4308,14 @@ touch '${done.path}'
         debugPrint(
           'texts: ${find.byType(Text).evaluate().map((e) => (e.widget as Text).data).whereType<String>().where((t) => t.length > 8).toList()}',
         );
+        // Does a plain split work now, the tab being connected?
+        await splitChipMenu(tester);
+        debugPrint('menu now: ${_label('Split pane vertically').evaluate().isNotEmpty ? 'plain split offered' : 'no plain split'}');
+        if (_label('Split pane vertically').evaluate().isNotEmpty) {
+          await tester.tap(_label('Split pane vertically'));
+          await tester.pump(const Duration(seconds: 3));
+          debugPrint('after a plain split: ${(await splitPanes()).length} panes');
+        }
         rethrow;
       }
       expect(find.byTooltip('Tab group'), findsNothing, reason: 'a group');
