@@ -2016,7 +2016,7 @@ class _TabStripState extends State<TabStrip> {
     // waits, with the reason on it. Only a shell with no tmux at all (the
     // host's switch off) splits by opening another session.
     final tmuxTab = session.host.useTmux;
-    final waiting = tmuxTab && !session.isConnected;
+    final waiting = false && tmuxTab && !session.isConnected;
     // Down and not coming back by itself, the item reconnects the tab and
     // then splits it; coming back, it waits.
     final canReconnect =
