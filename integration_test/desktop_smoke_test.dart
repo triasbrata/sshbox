@@ -4302,9 +4302,8 @@ touch '${done.path}'
               panes.map((l) => l.split(' ')[1]).toSet().length == 1;
         }, 'two panes in one window after the reconnect');
       } on TestFailure {
-        debugPrint(
-          'split log: ${appLog.current.split('\n').where((l) => l.contains('plit') || l.contains('onnect')).toList()}',
-        );
+        final all = appLog.current.split('\n');
+        debugPrint('split log: ${all.sublist(all.length > 40 ? all.length - 40 : 0)}');
         debugPrint(
           'texts: ${find.byType(Text).evaluate().map((e) => (e.widget as Text).data).whereType<String>().where((t) => t.length > 8).toList()}',
         );
