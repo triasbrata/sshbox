@@ -15,6 +15,7 @@ import '../data/draft_store.dart';
 import '../files/file_browser.dart';
 import '../files/transfers.dart';
 import 'code_languages.dart';
+import 'editor_wrap.dart';
 import 'file_download.dart';
 import 'key_bar.dart';
 import 'mermaid_view.dart';
@@ -342,6 +343,17 @@ class _TextFileTabState extends State<_TextFileTab> {
 
   KeyEventResult _onHardwareKey(FocusNode _, KeyEvent event) {
     if (!_editorFocus.hasPrimaryFocus) return KeyEventResult.ignored;
+    // A quote or bracket over a selection of several lines: re_editor wraps
+    // only one line's, so it is done here, before the key reaches it.
+    final typed = event.character;
+    if (event is KeyDownEvent &&
+        typed != null &&
+        !HardwareKeyboard.instance.isControlPressed &&
+        !HardwareKeyboard.instance.isMetaPressed &&
+        !HardwareKeyboard.instance.isAltPressed &&
+        wrapMultilineSelection(_controller, typed)) {
+      return KeyEventResult.handled;
+    }
     for (final MapEntry(key: activator, value: action)
         in _hardwareKeys.entries) {
       if (activator.accepts(event, HardwareKeyboard.instance)) {

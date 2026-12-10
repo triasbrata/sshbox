@@ -103,7 +103,7 @@ import 'package:sshbox/src/ui/termul/tui_slider.dart' show TuiSlider;
 import 'package:sshbox/src/ui/termul/tui_button.dart' show TuiButton;
 import 'package:sshbox/src/ui/termul/tui_switch.dart' show TuiSwitch;
 import 'package:sshbox/src/ui/text_size.dart';
-import 'package:re_editor/re_editor.dart' show CodeEditor;
+import 'package:re_editor/re_editor.dart' show CodeEditor, CodeLineSelection;
 import 'package:xterm2/xterm.dart';
 import 'package:sshbox/src/security/app_lock.dart' show appLock;
 
@@ -13679,6 +13679,119 @@ touch '${done.path}'
     },
   );
 
+  // #468: a quote or bracket typed over a selection of several lines wraps
+  // them, as re_editor already does for one line. Real keys: xdotool on
+  // Linux, System Events on a Mac. The file is five lines and the selection
+  // is made with Down, Shift+Down and Shift+End, so the keys are the user's.
+  const wrapText = 'aa\nbb\ncc\ndd\nee\n';
+  const wrapPairs = {'"': '"', '(': ')', '[': ']'};
+
+  Future<void> wrapStart(_EditorSave k) async {
+    // The very start of the file, then line 2.
+    await k.press('ctrl+Home', 'key code 126 using command down');
+    await k.press('Down', 'key code 125');
+  }
+
+  CodeLineSelection wrapSelection(_EditorSave k) =>
+      k.code().controller!.selection;
+
+  String wrapSelected(_EditorSave k) => k.code().controller!.selectedText;
+
+  Future<void> wrapUndo(_EditorSave k) =>
+      k.press('ctrl+z', 'keystroke "z" using command down');
+
+  _test(
+    'editor wrap: a quote or bracket over lines 2 to 4 wraps them and one '
+    'undo puts them back',
+    skip: editorSkip,
+    (tester) async {
+      final k = await _EditorSave.start(tester, 'wrap.txt', text: wrapText);
+      for (final MapEntry(key: open, value: close) in wrapPairs.entries) {
+        await wrapStart(k);
+        await k.press('shift+Down', 'key code 125 using shift down');
+        await k.press('shift+Down', 'key code 125 using shift down');
+        await k.press(
+          'shift+End',
+          'key code 124 using {command down, shift down}',
+        );
+        expect(wrapSelected(k), 'bb\ncc\ndd', reason: 'the selection before $open');
+        await k.type(open);
+        final want = 'aa\n${open}bb\ncc\ndd$close\nee\n';
+        debugPrint('editor wrap: after $open: ${jsonEncode(k.text())}');
+        expect(k.text(), want, reason: '$open over lines 2 to 4 did not wrap');
+        final sel = wrapSelection(k);
+        expect(
+          (sel.baseIndex, sel.baseOffset, sel.extentIndex, sel.extentOffset),
+          (1, 1, 3, 2),
+          reason: '$open: the selection did not stay on the inner text',
+        );
+        await wrapUndo(k);
+        expect(k.text(), wrapText, reason: 'one undo after $open');
+      }
+      await _closeTabs(tester);
+    },
+  );
+
+  _test(
+    'editor wrap: a backward selection wraps, and one undo puts it back',
+    skip: editorSkip,
+    (tester) async {
+      final k = await _EditorSave.start(tester, 'wrapback.txt', text: wrapText);
+      // From the end of line 4 up to the start of line 2.
+      await wrapStart(k);
+      await k.press('Down', 'key code 125');
+      await k.press('Down', 'key code 125');
+      await k.endOfLine();
+      await k.press('shift+Up', 'key code 126 using shift down');
+      await k.press('shift+Up', 'key code 126 using shift down');
+      await k.press(
+        'shift+Home',
+        'key code 123 using {command down, shift down}',
+      );
+      expect(wrapSelected(k), 'bb\ncc\ndd', reason: 'the backward selection');
+      await k.type('"');
+      debugPrint('editor wrap: backward: ${jsonEncode(k.text())}');
+      expect(k.text(), 'aa\n"bb\ncc\ndd"\nee\n');
+      final sel = wrapSelection(k);
+      expect(
+        (sel.baseIndex, sel.baseOffset, sel.extentIndex, sel.extentOffset),
+        (3, 2, 1, 1),
+        reason: 'the backward selection did not stay backward on the inner text',
+      );
+      await wrapUndo(k);
+      expect(k.text(), wrapText, reason: 'one undo after a backward wrap');
+      await _closeTabs(tester);
+    },
+  );
+
+  _test(
+    'editor wrap: one line still wraps, and a caret wraps nothing',
+    skip: editorSkip,
+    (tester) async {
+      final k = await _EditorSave.start(tester, 'wrapone.txt', text: wrapText);
+      // Line 3 alone.
+      await wrapStart(k);
+      await k.press('Down', 'key code 125');
+      await k.press(
+        'shift+End',
+        'key code 124 using {command down, shift down}',
+      );
+      expect(wrapSelected(k), 'cc');
+      await k.type('"');
+      debugPrint('editor wrap: one line: ${jsonEncode(k.text())}');
+      expect(k.text(), 'aa\nbb\n"cc"\ndd\nee\n', reason: 'a one-line wrap');
+      await wrapUndo(k);
+      expect(k.text(), wrapText);
+      // A caret and no selection: the quote auto-pairs here and nothing
+      // anywhere else changes.
+      await k.press('ctrl+Home', 'key code 126 using command down');
+      await k.type('"');
+      debugPrint('editor wrap: caret: ${jsonEncode(k.text())}');
+      expect(k.text(), '""aa\nbb\ncc\ndd\nee\n', reason: 'a caret and a quote');
+      await _closeTabs(tester);
+    },
+  );
+
   // The find bar's field focused: it saves, and the field keeps the focus
   // and exactly what was typed into it.
   _test('editor save: $save+S in the find bar saves', skip: editorSkip, (
@@ -15296,7 +15409,8 @@ class _EditorSave {
 
   Future<void> type(String text) async {
     if (Platform.isMacOS) {
-      await _osascript('keystroke "$text"');
+      final quoted = text.replaceAll(r'\', r'\\').replaceAll('"', r'\"');
+      await _osascript('keystroke "$quoted"');
     } else {
       await _xdo(['windowfocus', '--sync', await _window()]);
       await _xdo(['type', '--delay', '30', text]);
