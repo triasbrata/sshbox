@@ -1,0 +1,80 @@
+# jeansh-agent
+
+A small static Go program (stdlib only) that the app uploads to a host
+(`~/.local/share/jeansh/jeansh-agent`) and drives over SSH exec channels. It keeps
+each agent's `claude -p --input-format stream-json --output-format stream-json
+--verbose --permission-prompt-tool stdio` process alive independent of the app,
+lets several devices attach, replays what they missed, and stores workspaces.
+
+Build: `tools/build_agent.sh` (linux and darwin, amd64 and arm64, `CGO_ENABLED=0`).
+Test: `cd agent && go test ./...` (a fake claude is built from `internal/fakeclaude`);
+`JEANSH_AGENT_REAL=1 go test -run TestRealClaude .` runs once against the real claude.
+
+Every command prints JSON on stdout; errors are `{"error":"…"}` with a non-zero exit.
+
+| command | |
+|---|---|
+| `version` | `{"version","protocol"}`; the app uploads a newer build when this differs |
+| `start --ws W --tab T --cwd DIR [--name N] [--model M] [--permission-mode M] [--resume ID] [-- claude args]` | detaches a daemon, prints `{"session_id","agent"}`, exits 0. Already running: same output, nothing started. New tab: `--session-id <uuid v4> --name N`; resume: `--resume ID` |
+| `attach --ws W --tab T [--from SEQ] [--label L]` | bridges stdin/stdout to the agent (what the app's exec channel runs); stdin closing ends the attach, the agent carries on |
+| `list [--ws W]` | `{"agents":[{ws,tab,session,pid,claude_pid,alive,cwd,name,started,exited,exit_code}]}` |
+| `stop --ws W --tab T` | closes claude's stdin, then TERM after 5 s, KILL after 8 s |
+| `ws list` / `ws get ID` / `ws put ID [--if-updated TS\|new]` / `ws delete ID` | workspaces; exit 3 = conflict, 4 = not found, 2 = bad input |
+
+Ids (`ws`, `tab`, workspace id) match `[a-z0-9-]{1,64}`.
+
+## Files
+
+State is under `~/.local/state/jeansh/agents/<ws>/<tab>/` (0700): `sock` (unix,
+0600), `log` and `log.1` (event log), `pid` (`daemon claude`), `meta.json`,
+`lock` (the daemon's flock: held = running), `claude.err`, `agent.err`.
+Workspaces: `~/.local/share/jeansh/workspaces/<id>.json` (0600, dir 0700), written
+atomically (tmp + rename) under a lock. Schema v1: `{v,id,name,folder,tabs:[{id,name,session,model}],updated,by}`.
+The host stamps `updated` on every `put`; `--if-updated TS` refuses (exit 3,
+`{"error":"conflict","updated":<stored>}`) unless the stored `updated` equals TS
+(`new` = must not exist yet), so the app reloads.
+
+## Attach protocol
+
+Output lines are envelopes `{"seq":n,"ev":…}`. `ev` is either an event Claude
+printed, or a relay event `{"relay":"<kind>",…,"ts"}`. `seq` is the agent's own
+counter, kept across daemon restarts; relay events for one client only (banner,
+gap, live, rejected, dropped_answer, dropped) carry `seq` 0.
+
+1. `attached` (protocol, session_id, label, first_seq, last_seq), then
+2. `gap` (requested, first_seq) if history from `--from` no longer exists, then
+3. the replay (seq ≥ `--from`, default 0 = everything kept), then
+4. `live` (upto), then live events.
+
+Relay events in the log: `started` (pid, session_id, resumed — clients clear
+pending asks), `user` (by, message: what a device sent, so the others see it),
+`answered` (request_id, by; `cancelled:true` when Claude cancelled it),
+`session_changed` (expected, actual: init reported another session id; meta is
+updated), `stopping`, `exited` (code, signal), `raw` (a non-JSON line of stdout).
+
+Input lines are Claude stream-json input, each checked to be one JSON object.
+Permissions: every control request from Claude goes to all clients; the first
+`control_response` for a `request_id` goes to Claude and is announced with
+`answered`; later ones are dropped (that client gets `dropped_answer`). Nothing is
+ever auto-allowed.
+
+Every client has a bounded queue (1024 lines / 16 MiB). One that does not read is
+sent `dropped` and disconnected — it never delays Claude or the others — and
+reattaches with `--from <last seq + 1>`.
+
+## Log window
+
+The log is two segments of at most 16 MiB (`JEANSH_AGENT_LOG_MAX` bytes
+overrides): when `log` is full it becomes `log.1` and the older `log.1` is deleted,
+so a replay reaches back 16–32 MiB. Past that a client gets `gap` with the
+first seq still held and must re-read the Claude transcript
+(`~/.claude/projects/…/<session>.jsonl`) for what came before.
+
+## Lifetime
+
+The relay outlives its claude: when claude exits, `exited` is logged and attached
+clients keep their connection and the replay; with nobody attached for 30 s
+(`JEANSH_AGENT_LINGER`) the daemon exits. `start --resume ID` brings the agent
+back (a lingering relay is replaced); the internal `startChild` is the one place
+that (re)starts the child with `--resume <session>` in meta's cwd. A daemon killed
+hard makes claude exit on EOF; the next `start --resume` recovers.

@@ -1,0 +1,54 @@
+// jeansh-agent keeps Claude Code agents alive on a host, independent of the
+// app that started them. See README.md in this folder for the protocol.
+package main
+
+import (
+	"fmt"
+	"os"
+)
+
+// Version is the program's version; Protocol is bumped whenever the
+// attach/envelope format changes in a way an older app cannot read.
+const (
+	Version  = "0.1.0"
+	Protocol = 1
+)
+
+func main() {
+	os.Exit(run(os.Args[1:]))
+}
+
+func run(args []string) int {
+	if len(args) == 0 {
+		return usage()
+	}
+	rest := args[1:]
+	switch args[0] {
+	case "version":
+		return printJSON(map[string]any{"version": Version, "protocol": Protocol})
+	case "start":
+		return cmdStart(rest)
+	case "_serve":
+		return cmdServe(rest)
+	case "attach":
+		return cmdAttach(rest)
+	case "list":
+		return cmdList(rest)
+	case "stop":
+		return cmdStop(rest)
+	case "ws":
+		return cmdWS(rest)
+	}
+	return usage()
+}
+
+func usage() int {
+	fmt.Fprintln(os.Stderr, `usage: jeansh-agent <command>
+  version
+  start  --ws W --tab T --cwd DIR [--name N] [--model M] [--permission-mode M] [--resume ID] [-- claude args]
+  attach --ws W --tab T [--from SEQ] [--label L]
+  list   [--ws W]
+  stop   --ws W --tab T
+  ws list | get ID | put ID [--if-updated TS] | delete ID`)
+	return 2
+}
