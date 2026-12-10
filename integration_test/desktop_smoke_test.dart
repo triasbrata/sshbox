@@ -3908,7 +3908,7 @@ touch '${done.path}'
         'Settings to open',
       );
       await tester.pump(const Duration(milliseconds: 600));
-      final entry = find.textContaining(' in ${d.dir.path}');
+      final entry = find.textContaining(' in ${d.dir.resolveSymbolicLinksSync()}');
       await tester.scrollUntilVisible(
         entry,
         300,
