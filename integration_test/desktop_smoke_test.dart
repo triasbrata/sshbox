@@ -3779,8 +3779,9 @@ touch '${done.path}'
         of: find.byType(TuiDialog),
         matching: find.byType(EditableText),
       );
-      // A Mac's python re-executes itself by its full path, so argv[0] there
-      // is that path, which is what the kernel holds and so what is offered.
+      // A Mac's python re-executes itself as Python.app's binary, so argv[0]
+      // there is that path, which is what the kernel holds and so what is
+      // offered.
       final shown = tester.widget<EditableText>(field).controller.text;
       if (shown.isEmpty) {
         debugPrint(
@@ -3792,7 +3793,11 @@ touch '${done.path}'
       }
       final tail = "python3 -c 'import time; time.sleep(999)' --flag-${d.tag}";
       expect(
-        shown == tail || (Platform.isMacOS && shown.endsWith('/$tail')),
+        shown == tail ||
+            (Platform.isMacOS &&
+                shown.endsWith(
+                  " -c 'import time; time.sleep(999)' --flag-${d.tag}",
+                )),
         isTrue,
         reason: 'the full command line, quoted: $shown',
       );
@@ -3837,8 +3842,9 @@ touch '${done.path}'
         of: find.byType(TuiDialog),
         matching: find.byType(EditableText),
       );
-      // A Mac's python re-executes itself by its full path, so argv[0] there
-      // is that path, which is what the kernel holds and so what is offered.
+      // A Mac's python re-executes itself as Python.app's binary, so argv[0]
+      // there is that path, which is what the kernel holds and so what is
+      // offered.
       final shown = tester.widget<EditableText>(field).controller.text;
       if (shown.isEmpty) {
         debugPrint(
@@ -3850,7 +3856,11 @@ touch '${done.path}'
       }
       final tail = "python3 -c 'import time; time.sleep(999)' --flag-${d.tag}";
       expect(
-        shown == tail || (Platform.isMacOS && shown.endsWith('/$tail')),
+        shown == tail ||
+            (Platform.isMacOS &&
+                shown.endsWith(
+                  " -c 'import time; time.sleep(999)' --flag-${d.tag}",
+                )),
         isTrue,
         reason: 'the full command line, quoted: $shown',
       );
