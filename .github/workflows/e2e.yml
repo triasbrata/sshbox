@@ -2132,7 +2132,8 @@ jobs:
 
       - name: Drive Duplicate session on an SSH host
         timeout-minutes: 25
-        run: tools/e2e_desktop.sh linux --name 'duplicate run: on an SSH host'
+        run: |
+          tools/e2e_desktop.sh linux --name 'duplicate run: on an SSH host'
 
 
   desktop-macos-dup:
