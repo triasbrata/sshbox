@@ -903,10 +903,10 @@ func (s *server) sleepable() string {
 	switch {
 	case s.state != "running" || !s.childAlive:
 		return "not running"
-	case s.turnActive:
-		return "a turn is in progress"
 	case len(s.pending) > 0:
 		return "a permission ask is pending"
+	case s.turnActive:
+		return "a turn is in progress"
 	}
 	return ""
 }

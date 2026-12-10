@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // TestRealClaude drives the genuine Claude Code (haiku) in a temp folder:
@@ -88,3 +90,45 @@ func TestRealClaude(t *testing.T) {
 func (e env) raw() string { b, _ := json.Marshal(e.Ev); return string(b) }
 
 func agentsRootFor(h string) string { return filepath.Join(h, ".local", "state", "jeansh", "agents") }
+
+// TestRealClaudeSleep: an idle agent sleeps (claude's process goes), the next
+// message wakes it with --resume and it still remembers.
+func TestRealClaudeSleep(t *testing.T) {
+	if os.Getenv("JEANSH_AGENT_REAL") != "1" {
+		t.Skip("set JEANSH_AGENT_REAL=1 to run against the real claude")
+	}
+	realHome, _ := os.UserHomeDir()
+	cwd, err := os.MkdirTemp("", "jar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cwd, _ = filepath.EvalSymlinks(cwd)
+	t.Cleanup(func() {
+		os.RemoveAll(cwd)
+		mangled := strings.NewReplacer("/", "-", ".", "-", "_", "-").Replace(cwd)
+		os.RemoveAll(filepath.Join(realHome, ".claude", "projects", mangled))
+	})
+	r := &rig{t: t, home: realHome, env: append(os.Environ(), "JEANSH_AGENT_LINGER=300ms")}
+	ws, tab := "real-test-"+strings.ToLower(uuidV4()[:8]), "t1"
+	t.Cleanup(func() {
+		r.run(nil, "stop", "--ws", ws, "--tab", tab)
+		os.RemoveAll(filepath.Join(agentsRootFor(realHome), ws))
+	})
+	if out, code := r.run(nil, "start", "--ws", ws, "--tab", tab, "--cwd", cwd, "--model", "haiku", "--idle", "3s"); code != 0 {
+		t.Fatalf("start: %s", out)
+	}
+	a := r.attachArgs([]string{"attach", "--ws", ws, "--tab", tab, "--label", "A"})
+	a.user("Remember the word MANGO-77 for later. Reply with only OK.")
+	first := a.mustWait("first result", func(e env) bool { return e.typ() == "result" })
+	m, _ := readMeta(filepath.Join(agentsRootFor(realHome), ws, tab))
+	cpid := m.ClaudePid
+	a.mustWait("sleeping", func(e env) bool { return e.typ() == "relay:sleeping" })
+	waitFor(t, "claude process gone", 20*time.Second, func() bool { return syscall.Kill(cpid, 0) != nil })
+	t.Logf("claude pid %d gone, relay state: %s", cpid, r.agentState(ws, tab))
+	a.user("What word did I ask you to remember? Reply with only that word.")
+	a.mustWait("waking", func(e env) bool { return e.typ() == "relay:waking" })
+	ans := a.mustWait("answer after wake", func(e env) bool {
+		return e.typ() == "result" && e.Seq > first.Seq && strings.Contains(e.raw(), "MANGO")
+	})
+	t.Logf("after wake: %v", ans.Ev["result"])
+}

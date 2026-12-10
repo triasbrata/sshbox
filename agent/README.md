@@ -15,10 +15,13 @@ Every command prints JSON on stdout; errors are `{"error":"…"}` with a non-zer
 | command | |
 |---|---|
 | `version` | `{"version","protocol"}`; the app uploads a newer build when this differs |
-| `start --ws W --tab T --cwd DIR [--name N] [--model M] [--permission-mode M] [--resume ID] [-- claude args]` | detaches a daemon, prints `{"session_id","agent"}`, exits 0. Already running: same output, nothing started. New tab: `--session-id <uuid v4> --name N`; resume: `--resume ID` |
+| `start --ws W --tab T --cwd DIR [--name N] [--model M] [--permission-mode M] [--resume ID] [--idle DUR] [-- claude args]` | detaches a daemon, prints `{"session_id","agent"}`, exits 0. Already running: same output, nothing started. New tab: `--session-id <uuid v4> --name N`; resume: `--resume ID` |
 | `attach --ws W --tab T [--from SEQ] [--label L]` | bridges stdin/stdout to the agent (what the app's exec channel runs); stdin closing ends the attach, the agent carries on |
-| `list [--ws W]` | `{"agents":[{ws,tab,session,pid,claude_pid,alive,cwd,name,started,exited,exit_code}]}` |
+| `list [--ws W]` | `{"agents":[{ws,tab,session,pid,claude_pid,alive,state,cwd,name,started,exited,exit_code}]}`; `state` is `running`, `sleeping` or `exited` |
 | `stop --ws W --tab T` | closes claude's stdin, then TERM after 5 s, KILL after 8 s |
+| `sleep --ws W --tab T` / `sleep --all-idle` | sleep now: `{"ok":true,"state":"sleeping"}`, or exit 3 with `{"ok":false,"error":"a permission ask is pending"\|"a turn is in progress"}`; `--all-idle` prints `{"results":[{ws,tab,ok,error}]}` for every running agent |
+| `import list [--cwd P]` | `claude agents --json --all` grouped by cwd: `{"groups":[{"cwd","sessions":[{id,sessionId,name,startedAt,state,status,live,busy}]}]}`, newest first; `live` = status idle/busy or state blocked/working |
+| `import adopt --session S --ws W --tab T [--name N] [--stop] [--force]` | finished/stopped session: `start --resume` in its cwd. Alive: refused with exit 4 and `{"error","state","status","needs":["--stop"[,"--force"]],"pending_ask_lost"}`; `--stop` runs `claude stop <id>`, waits until it is gone, then resumes; a working session also needs `--force`. A session running in a terminal (no id) is always refused. Nothing is ever stopped without the flags |
 | `ws list` / `ws get ID` / `ws put ID [--if-updated TS\|new]` / `ws delete ID` | workspaces; exit 3 = conflict, 4 = not found, 2 = bad input |
 
 Ids (`ws`, `tab`, workspace id) match `[a-z0-9-]{1,64}`.
@@ -78,3 +81,18 @@ clients keep their connection and the replay; with nobody attached for 30 s
 back (a lingering relay is replaced); the internal `startChild` is the one place
 that (re)starts the child with `--resume <session>` in meta's cwd. A daemon killed
 hard makes claude exit on EOF; the next `start --resume` recovers.
+
+## Sleep and wake
+
+An agent is idle when its last turn finished (a `result` was seen), no ask is
+pending and nothing was sent or printed for `--idle` (default `JEANSH_AGENT_IDLE`,
+else 15 minutes; `0` never sleeps; kept in meta as `idle`). Then claude's stdin is
+closed (TERM after 5 s, KILL after 8 s) and, once the process is gone, the relay
+logs `{"relay":"sleeping"}`. The relay, socket, log and clients stay; `list` says
+`sleeping`. Only a *user* message wakes it (a `control_response` does not): the
+relay logs `waking`, runs the same `startChild` with `--resume <session>` in meta's
+cwd (`started` with `resumed:true`) and hands over the queued messages once and
+in order, also when the message arrived while claude was still going down. A
+failed wake logs `wake_failed` (with `lost_messages`) and the state becomes
+`exited`. A sleeping relay with no client for 24 h (`JEANSH_AGENT_SLEEP_LINGER`)
+exits; `start` without `--resume` then resumes the session from meta.
