@@ -4199,6 +4199,8 @@ touch '${done.path}'
       '-F',
       '#{session_name} #{window_id} #{pane_id}',
     ]);
+    debugPrint(
+        'tmux list-panes: ${listed.exitCode} ${listed.stdout} ${listed.stderr}');
     return '${listed.stdout}'
         .split('\n')
         .where((l) => l.startsWith('sshbox-'))
@@ -4208,7 +4210,18 @@ touch '${done.path}'
   Future<void> splitDrop(WidgetTester tester) async {
     final user = Platform.environment['SSH_USER']!;
     // Bracketed so the pattern does not match this command's own line.
-    await Process.run('sudo', ['-n', 'pkill', '-KILL', '-f', '[s]shd: $user']);
+    debugPrint('before: ${(await Process.run('ps', ['-u', user, '-o', 'pid,args'])).stdout}');
+    final killed = await Process.run('sudo', [
+      '-n',
+      'pkill',
+      '-KILL',
+      '-f',
+      '[s]shd: $user',
+    ]);
+    debugPrint('pkill: ${killed.exitCode} ${killed.stderr}');
+    await tester.pump(const Duration(seconds: 3));
+    debugPrint('after: ${(await Process.run('ps', ['-u', user, '-o', 'pid,args'])).stdout}');
+    debugPrint('tooltips: ${find.byType(Tooltip).evaluate().map((e) => (e.widget as Tooltip).message).toList()}');
     await _until(
       tester,
       () => find
@@ -4221,15 +4234,9 @@ touch '${done.path}'
   }
 
   Future<void> splitChipMenu(WidgetTester tester) async {
-    final chip = find.byWidgetPredicate(
-      (w) =>
-          w is Tooltip &&
-          (w.message == 'Reconnect' || (w.message ?? '').startsWith('Close ')),
-    );
+    // Inside the pane, where the split items are.
     await tester.tapAt(
-      tester.getCenter(
-        find.ancestor(of: chip.first, matching: find.byType(InkWell)).first,
-      ),
+      tester.getCenter(find.byType(TerminalView).first),
       kind: PointerDeviceKind.mouse,
       buttons: kSecondaryMouseButton,
     );
