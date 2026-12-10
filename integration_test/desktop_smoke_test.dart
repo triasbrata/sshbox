@@ -4373,7 +4373,19 @@ touch '${done.path}'
         reason: 'a pane was made or lost',
       );
       expect(find.byTooltip('Tab group'), findsNothing, reason: 'a group');
-      expect(dupTabs().evaluate().length, 1, reason: 'a tab was opened');
+      expect(
+        find
+            .byWidgetPredicate(
+              (w) =>
+                  w is Tooltip &&
+                  (w.message == 'Reconnect' ||
+                      (w.message ?? '').startsWith('Close ')),
+            )
+            .evaluate()
+            .length,
+        1,
+        reason: 'a tab was opened',
+      );
       await _closeTabs(tester);
     },
   );
