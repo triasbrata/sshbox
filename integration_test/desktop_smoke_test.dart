@@ -4303,7 +4303,8 @@ touch '${done.path}'
         }, 'two panes in one window after the reconnect');
       } on TestFailure {
         final all = appLog.current.split('\n');
-        debugPrint('split log: ${all.sublist(all.length > 40 ? all.length - 40 : 0)}');
+        final rest = all.where((l) => !l.contains('tmux list-panes')).toList();
+        debugPrint('split log: ${rest.sublist(rest.length > 40 ? rest.length - 40 : 0)}');
         debugPrint(
           'texts: ${find.byType(Text).evaluate().map((e) => (e.widget as Text).data).whereType<String>().where((t) => t.length > 8).toList()}',
         );
