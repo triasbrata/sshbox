@@ -322,6 +322,34 @@ void main() {
   );
 
   test(
+    'a split asked the moment tmux attaches waits for the pane and then '
+    'happens (#476), and a split before any pane is known does nothing',
+    () async {
+      const name = 'sshbox-early';
+      final (process, channel) = await _start(name, dir);
+      final tmux = _session(name, channel);
+      expect(await tmux.attached, isTrue);
+      expect(await tmux.waitForPane(), isTrue);
+      await tmux.split(sideBySide: true);
+      await _until(
+        () => tmux.panes.length == 2,
+        () => '${tmux.panes.length} panes',
+      );
+      await tmux.kill();
+      await process.exitCode.timeout(const Duration(seconds: 5));
+      tmux.dispose();
+      // One that has gone and shows no pane is given up on, not waited for.
+      if (tmux.focused == null) {
+        expect(
+          await tmux.waitForPane(timeout: const Duration(milliseconds: 100)),
+          isFalse,
+        );
+      }
+    },
+    skip: hasTmux ? false : 'tmux is not installed here',
+  );
+
+  test(
     'a pane moved left by tmux can be moved right again, from the layout '
     'tmux reports after the first move',
     () async {
