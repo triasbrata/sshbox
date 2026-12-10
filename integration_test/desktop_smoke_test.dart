@@ -4295,11 +4295,21 @@ touch '${done.path}'
       expect(_label('Open a new session beside'), findsNothing);
       expect(_label('Open a new session below'), findsNothing);
       await tester.tap(_label('Reconnect and split vertically'));
-      await _until(tester, () async {
-        final panes = await splitPanes();
-        return panes.length == 2 &&
-            panes.map((l) => l.split(' ')[1]).toSet().length == 1;
-      }, 'two panes in one window after the reconnect');
+      try {
+        await _until(tester, () async {
+          final panes = await splitPanes();
+          return panes.length == 2 &&
+              panes.map((l) => l.split(' ')[1]).toSet().length == 1;
+        }, 'two panes in one window after the reconnect');
+      } on TestFailure {
+        debugPrint(
+          'split log: ${appLog.current.split('\n').where((l) => l.contains('plit') || l.contains('onnect')).toList()}',
+        );
+        debugPrint(
+          'texts: ${find.byType(Text).evaluate().map((e) => (e.widget as Text).data).whereType<String>().where((t) => t.length > 8).toList()}',
+        );
+        rethrow;
+      }
       expect(find.byTooltip('Tab group'), findsNothing, reason: 'a group');
       expect(
         dupTabs().evaluate().length,
@@ -4333,6 +4343,7 @@ touch '${done.path}'
       addTearDown(
         () => Process.run('sudo', ['-n', 'systemctl', 'start', 'ssh']),
       );
+      final panesBefore = (await splitPanes()).length;
       await splitChipMenu(tester);
       await tester.tap(_label('Reconnect and split vertically'));
       // The connect sheet gives up on its own once the host refuses; Close
@@ -4348,7 +4359,11 @@ touch '${done.path}'
         find.textContaining('Not split: the tab did not reconnect'),
         findsOneWidget,
       );
-      expect((await splitPanes()).length, 1, reason: 'a pane was made');
+      expect(
+        (await splitPanes()).length,
+        panesBefore,
+        reason: 'a pane was made or lost',
+      );
       expect(find.byTooltip('Tab group'), findsNothing, reason: 'a group');
       expect(dupTabs().evaluate().length, 1, reason: 'a tab was opened');
       await _closeTabs(tester);
