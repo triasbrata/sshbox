@@ -951,6 +951,19 @@ class TmuxSession {
     });
   }
 
+  /// Whether a pane is known and focused within [timeout]: right after an
+  /// attach tmux has not listed its panes yet, and [split] would do nothing.
+  Future<bool> waitForPane({
+    Duration timeout = const Duration(seconds: 10),
+  }) async {
+    final end = DateTime.now().add(timeout);
+    while (focused == null) {
+      if (_disposed || DateTime.now().isAfter(end)) return false;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    return true;
+  }
+
   /// Splits the focused pane in two, the new one starting in the folder the
   /// focused one is in. tmux focuses the new pane itself. Throws
   /// [TmuxException] when tmux will not, as with no room for another pane.
