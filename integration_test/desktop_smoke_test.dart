@@ -3782,6 +3782,14 @@ touch '${done.path}'
       // A Mac's python re-executes itself by its full path, so argv[0] there
       // is that path, which is what the kernel holds and so what is offered.
       final shown = tester.widget<EditableText>(field).controller.text;
+      if (shown.isEmpty) {
+        debugPrint(
+          'dialog: ${find.descendant(of: find.byType(TuiDialog), matching: find.byType(Text)).evaluate().map((e) => (e.widget as Text).data).toList()}',
+        );
+        debugPrint(
+          'log: ${appLog.current.split('\n').where((l) => l.contains('uplicate') || l.contains('oreground')).toList()}',
+        );
+      }
       final tail = "python3 -c 'import time; time.sleep(999)' --flag-${d.tag}";
       expect(
         shown == tail || (Platform.isMacOS && shown.endsWith('/$tail')),
@@ -3832,6 +3840,14 @@ touch '${done.path}'
       // A Mac's python re-executes itself by its full path, so argv[0] there
       // is that path, which is what the kernel holds and so what is offered.
       final shown = tester.widget<EditableText>(field).controller.text;
+      if (shown.isEmpty) {
+        debugPrint(
+          'dialog: ${find.descendant(of: find.byType(TuiDialog), matching: find.byType(Text)).evaluate().map((e) => (e.widget as Text).data).toList()}',
+        );
+        debugPrint(
+          'log: ${appLog.current.split('\n').where((l) => l.contains('uplicate') || l.contains('oreground')).toList()}',
+        );
+      }
       final tail = "python3 -c 'import time; time.sleep(999)' --flag-${d.tag}";
       expect(
         shown == tail || (Platform.isMacOS && shown.endsWith('/$tail')),
