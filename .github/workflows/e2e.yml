@@ -48,7 +48,7 @@ on:
       only:
         description: Run every job, or one of them alone
         type: choice
-        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape, windows-block, windows-buttons, windows-ssh, macos-drop, linux-2fa, android-2fa, android-link, android-lock, macos-lock, macos-paths, linux-mw, linux-menu, windows-menu, linux-strip, linux-names, macos-names, macos-cycle, macos-focus, linux-wrap, macos-wrap, linux-detach, windows-folder, linux-settings-nav, windows-settings-nav, macos-settings-nav, linux-dup, macos-dup, linux-dupssh]
+        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape, windows-block, windows-buttons, windows-ssh, macos-drop, linux-2fa, android-2fa, android-link, android-lock, macos-lock, macos-paths, linux-mw, linux-menu, windows-menu, linux-strip, linux-names, macos-names, macos-cycle, macos-focus, linux-wrap, macos-wrap, linux-detach, windows-folder, linux-settings-nav, windows-settings-nav, macos-settings-nav, linux-dup, macos-dup, linux-dupssh, linux-splitssh]
         default: all
       plain_name:
         description: Linux desktop only, a hand run - run just the smoke tests whose name contains this
