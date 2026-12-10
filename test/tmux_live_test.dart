@@ -338,11 +338,17 @@ void main() {
       await tmux.kill();
       await process.exitCode.timeout(const Duration(seconds: 5));
       tmux.dispose();
-      // One that has gone and shows no pane is given up on, not waited for.
-      if (tmux.focused == null) {
+      // One that has gone and shows no pane is given up on, not waited for,
+      // and a split asked of it says so instead of doing nothing.
+      expect(tmux.focused, isNull);
+      {
         expect(
           await tmux.waitForPane(timeout: const Duration(milliseconds: 100)),
           isFalse,
+        );
+        await expectLater(
+          tmux.split(sideBySide: true),
+          throwsA(isA<TmuxException>()),
         );
       }
     },
