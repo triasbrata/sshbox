@@ -24,6 +24,7 @@ const editorWrapPairs = <String, String>{
 /// Returns false, and does nothing, for any other case: a character that wraps
 /// nothing, a caret, or a selection on one line, which re_editor handles.
 bool wrapMultilineSelection(CodeLineEditingController c, String typed) {
+  if (typed.isNotEmpty) return false; // mutation
   final close = editorWrapPairs[typed];
   if (close == null) return false;
   final sel = c.selection;
