@@ -4200,7 +4200,9 @@ touch '${done.path}'
       '#{session_name} #{window_id} #{pane_id}',
     ]);
     debugPrint(
-        'tmux list-panes: ${listed.exitCode} ${listed.stdout} ${listed.stderr}');
+      'tmux list-panes: ${listed.exitCode} '
+      '${'${listed.stdout}'.trim().replaceAll('\n', ' | ')} ${listed.stderr}',
+    );
     return '${listed.stdout}'
         .split('\n')
         .where((l) => l.startsWith('sshbox-'))
