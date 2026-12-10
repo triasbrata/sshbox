@@ -570,6 +570,41 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     }
 
+    testWidgets('a quote typed over several lines wraps them (#468)', (
+      tester,
+    ) async {
+      final editor = await focused(tester);
+      editor
+        ..text = 'one\ntwo\nthree\nfour'
+        ..selection = const CodeLineSelection(
+          baseIndex: 1,
+          baseOffset: 0,
+          extentIndex: 2,
+          extentOffset: 5,
+        );
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.quote, character: '"');
+      await tester.pump(const Duration(seconds: 1));
+      expect(editor.text, 'one\n"two\nthree"\nfour');
+      expect(editor.selectedText, 'two\nthree');
+      // A quote with a caret, or on one line, is not this path's.
+      expect(editor.selection.baseIndex, 1);
+    });
+
+    testWidgets('a quote with a caret is not taken for a wrap (#468)', (
+      tester,
+    ) async {
+      final editor = await focused(tester);
+      editor
+        ..text = 'one\ntwo'
+        ..selection = const CodeLineSelection.collapsed(index: 0, offset: 3);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.quote, character: '"');
+      await tester.pump(const Duration(seconds: 1));
+      expect(editor.text.split('\n').last, 'two');
+      expect(editor.text.contains('"one'), isFalse);
+    });
+
     testWidgets('arrows, Home and End move the cursor', (tester) async {
       final editor = await focused(tester);
 
