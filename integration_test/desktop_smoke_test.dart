@@ -4137,6 +4137,12 @@ touch '${done.path}'
       await tester.tap(_label('Run once'));
       await _until(
         tester,
+        () => find.textContaining('without --resume').evaluate().isNotEmpty,
+        'a toast saying --resume was left off',
+        timeout: const Duration(seconds: 6),
+      );
+      await _until(
+        tester,
         () async => (await dupPids(d.tag)).length == 2,
         'the claude stand-in to run a second time',
       );
