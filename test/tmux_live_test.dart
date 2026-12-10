@@ -9,6 +9,7 @@ import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/clipboard_terminal.dart';
 import 'package:sshbox/src/session/duplicate_command.dart';
+import 'package:sshbox/src/session/local_process.dart';
 import 'package:sshbox/src/session/pane_record.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
@@ -190,6 +191,61 @@ void main() {
       tmux.dispose();
     },
     skip: hasTmux ? false : 'tmux is not installed here',
+  );
+
+  test(
+    'a local pane\'s foreground job is read from the kernel: exact argv and '
+    'folder, where ps could only join the arguments',
+    () async {
+      const name = 'sshbox-native';
+      final folder = Directory('${dir.path}/a b')..createSync();
+      final (process, channel) = await _start(name, dir);
+      final tmux = _session(name, channel);
+      expect(await tmux.attached, isTrue);
+      await _until(() => tmux.panes.length == 1);
+      final pid = (await tmux.panePid())!;
+
+      ForegroundReading? seen;
+      for (var i = 0; i < 100; i++) {
+        seen = readLocalForeground(pid);
+        if (seen != null) break;
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(seen?.shellInForeground, isTrue);
+      expect(seen?.argv, isNull);
+
+      tmux.send(
+        "cd '${folder.path}' && sh -c 'sleep 987; :' dup --flag 'a b' ''\r",
+      );
+      for (var i = 0; i < 100; i++) {
+        seen = readLocalForeground(pid);
+        if (seen != null && !seen.shellInForeground) break;
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(seen?.shellInForeground, isFalse);
+      expect(seen?.exact, isTrue);
+      expect(seen?.argv, [
+        'sh',
+        '-c',
+        'sleep 987; :',
+        'dup',
+        '--flag',
+        'a b',
+        '',
+      ]);
+      expect(
+        Directory(seen!.cwd).resolveSymbolicLinksSync(),
+        folder.resolveSymbolicLinksSync(),
+      );
+      await tmux.kill();
+      await process.exitCode.timeout(const Duration(seconds: 5));
+      tmux.dispose();
+    },
+    skip: !hasTmux
+        ? 'tmux is not installed here'
+        : (Platform.isMacOS || Platform.isLinux
+              ? false
+              : 'no native reader on this OS'),
   );
 
   test(

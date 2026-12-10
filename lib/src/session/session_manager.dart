@@ -24,6 +24,7 @@ import '../git/git_repo.dart';
 import 'authorize_key.dart' as authorize;
 import 'clipboard_terminal.dart';
 import 'duplicate_command.dart';
+import 'local_process.dart';
 import 'isolate_transport.dart';
 import 'local_transport.dart';
 import 'open_command.dart';
@@ -1488,7 +1489,11 @@ class LiveSession extends ChangeNotifier {
         );
       }
       final pid = await tmux.panePid();
-      final read = pid == null ? null : await _runForegroundScript(pid);
+      final read = pid == null
+          ? null
+          : _nativeLocal
+          ? readLocalForeground(pid)
+          : await _runForegroundScript(pid);
       final argv = read?.argv;
       return (
         shellInForeground: false,
@@ -1498,9 +1503,14 @@ class LiveSession extends ChangeNotifier {
         exact: argv != null && read!.exact,
       );
     }
-    final read = await _runForegroundScript(_shellPid);
+    final local = _session;
+    final read = _nativeLocal
+        ? local is LocalProcessCapable && (local as LocalProcessCapable).shellPid != null
+              ? readLocalForeground((local as LocalProcessCapable).shellPid!)
+              : null
+        : await _runForegroundScript(_shellPid);
     if (read == null) return null;
-    _shellPid = read.pid;
+    if (!_nativeLocal) _shellPid = read.pid;
     return (
       shellInForeground: read.shellInForeground,
       program: read.program,
@@ -1509,6 +1519,14 @@ class LiveSession extends ChangeNotifier {
       exact: !read.shellInForeground && read.argv != null && read.exact,
     );
   }
+
+  /// Whether this is a shell on this machine whose kernel can be asked
+  /// directly, see `readLocalForeground`: macOS and Linux, never a WSL
+  /// distro, whose pids are Windows'.
+  bool get _nativeLocal =>
+      localForegroundAvailable &&
+      isLocalHostId(host.id) &&
+      wslDistroOf(host.id) == null;
 
   /// Runs [_foregroundScript] on an exec channel beside the shell, with the
   /// shell's pid in [pid], or none to have it found. Null when the host

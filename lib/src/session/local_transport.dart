@@ -597,7 +597,8 @@ class _LocalSession
         TerminalSession,
         CommandCapable,
         ChannelCapable,
-        TerminalChannelCapable {
+        TerminalChannelCapable,
+        LocalProcessCapable {
   _LocalSession(this._pty, this._process, this._terminal) {
     final pty = _pty;
     if (pty == null) return;
@@ -613,6 +614,10 @@ class _LocalSession
   }
 
   final Pty? _pty;
+
+  @override
+  int? get shellPid => _disposed ? null : _pty?.pid;
+
   final Future<Process> Function(String command) _process;
   final Pty Function(String command, int columns, int rows) _terminal;
   final _output = StreamController<String>.broadcast();

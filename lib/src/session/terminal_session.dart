@@ -102,6 +102,14 @@ abstract class CommandCapable {
   Stream<String> run(String command, {bool pty = false});
 }
 
+/// Optional capability: the pid of the shell on this very machine, which a
+/// local session has and a connection to another host does not. What lets
+/// Duplicate session read the foreground job from the kernel, exactly.
+abstract class LocalProcessCapable {
+  /// The shell's pid, or null for a tmux tab, which has no shell of its own.
+  int? get shellPid;
+}
+
 /// A command started by [ChannelCapable.open]: its output as the bytes it
 /// wrote, its stdin, and a way to end it.
 typedef CommandChannel = ({
