@@ -38,6 +38,10 @@ func run(args []string) int {
 		return cmdStop(rest)
 	case "ws":
 		return cmdWS(rest)
+	case "sleep":
+		return cmdSleep(rest)
+	case "import":
+		return cmdImport(rest)
 	}
 	return usage()
 }
@@ -45,10 +49,12 @@ func run(args []string) int {
 func usage() int {
 	fmt.Fprintln(os.Stderr, `usage: jeansh-agent <command>
   version
-  start  --ws W --tab T --cwd DIR [--name N] [--model M] [--permission-mode M] [--resume ID] [-- claude args]
+  start  --ws W --tab T --cwd DIR [--name N] [--model M] [--permission-mode M] [--resume ID] [--idle DUR] [-- claude args]
   attach --ws W --tab T [--from SEQ] [--label L]
   list   [--ws W]
   stop   --ws W --tab T
+  sleep  --ws W --tab T | --all-idle
+  import list [--cwd P] | adopt --session S --ws W --tab T [--name N] [--stop] [--force]
   ws list | get ID | put ID [--if-updated TS] | delete ID`)
 	return 2
 }

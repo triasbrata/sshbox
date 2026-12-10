@@ -36,6 +36,10 @@ func emit(v any) {
 
 func main() {
 	args := os.Args[1:]
+	if len(args) > 0 && (args[0] == "agents" || args[0] == "stop") {
+		subcommand(args)
+		return
+	}
 	for _, a := range args {
 		if a == "--version" {
 			fmt.Println("9.9.9 (fake)")
@@ -139,6 +143,9 @@ func handle(text string, memory []string, ask func() (string, chan string), resu
 	switch {
 	case strings.Contains(text, "EXIT3"):
 		os.Exit(3)
+	case strings.Contains(text, "SLOW"):
+		time.Sleep(1500 * time.Millisecond)
+		result("slow done")
 	case strings.Contains(text, "MANY"):
 		for i := 0; i < 5000; i++ {
 			emit(map[string]any{"type": "assistant", "n": i})
@@ -176,3 +183,50 @@ func handle(text string, memory []string, ask func() (string, chan string), resu
 }
 
 func mustWd() string { d, _ := os.Getwd(); return d }
+
+// subcommand fakes `claude agents --json --all [--cwd P]` and `claude stop ID`
+// over the JSON array in $FAKE_CLAUDE_AGENTS. A stop turns the entry into a
+// stopped one (no status) and is recorded in $FAKE_CLAUDE_STATE/stops.log.
+func subcommand(args []string) {
+	file := os.Getenv("FAKE_CLAUDE_AGENTS")
+	b, err := os.ReadFile(file)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "no agents file")
+		os.Exit(1)
+	}
+	var rows []map[string]any
+	json.Unmarshal(b, &rows)
+	if args[0] == "agents" {
+		cwd := ""
+		for i, a := range args {
+			if a == "--cwd" && i+1 < len(args) {
+				cwd = args[i+1]
+			}
+		}
+		out := []map[string]any{}
+		for _, r := range rows {
+			if c, _ := r["cwd"].(string); cwd == "" || strings.HasPrefix(c, cwd) {
+				out = append(out, r)
+			}
+		}
+		b, _ := json.Marshal(out)
+		fmt.Println(string(b))
+		return
+	}
+	if len(args) < 2 {
+		os.Exit(2)
+	}
+	for _, r := range rows {
+		if r["id"] == args[1] {
+			delete(r, "status")
+			r["state"] = "stopped"
+		}
+	}
+	b, _ = json.Marshal(rows)
+	os.WriteFile(file, b, 0o600)
+	if st := os.Getenv("FAKE_CLAUDE_STATE"); st != "" {
+		f, _ := os.OpenFile(st+"/stops.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		fmt.Fprintln(f, args[1])
+		f.Close()
+	}
+}

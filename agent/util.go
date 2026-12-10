@@ -182,6 +182,8 @@ type meta struct {
 	ClaudeVersion string `json:"claude_version,omitempty"`
 	Pid           int    `json:"pid,omitempty"`
 	ClaudePid     int    `json:"claude_pid,omitempty"`
+	State         string `json:"state,omitempty"` // running | sleeping | waking | exited
+	Idle          string `json:"idle,omitempty"`  // sleep after this long idle ("0s" = never)
 	Exited        bool   `json:"exited,omitempty"`
 	ExitCode      *int   `json:"exit_code,omitempty"`
 }
