@@ -57,6 +57,32 @@ jobs:
       - name: Every passed feature has a guard
         run: python3 tool/e2e_coverage.py
 
+      # jeansh-agent (agent/, a Go module apart from the app): its tests run
+      # on this Linux runner against a fake claude, then the built
+      # linux-amd64 binary is run for real. Seconds, so no path filter: the
+      # `check` job is the required status and must always run.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: agent/go.mod
+      - name: jeansh-agent tests
+        working-directory: agent
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+      # The release build itself: its `version`, then the same fake-claude
+      # tests driving that binary instead of one built by the test.
+      - name: jeansh-agent linux-amd64 binary
+        run: |
+          tools/build_agent.sh
+          bin="$PWD/build/agent/linux-amd64/jeansh-agent"
+          out=$("$bin" version)
+          echo "$out"
+          case $out in *'"protocol":1'*) ;; *) echo "unexpected version output"; exit 1;; esac
+          cd agent && JEANSH_AGENT_BIN="$bin" CGO_ENABLED=0 go test -count=1 ./...
+
       - uses: ./.github/actions/flutter
         timeout-minutes: 15
       - run: flutter analyze
