@@ -13,8 +13,10 @@ const Protocol = 1
 
 // Version is stamped by tools/build_agent.sh with the release's X.Y.Z
 // (-ldflags -X main.Version=…), so an app of that release finds the same
-// number here. A build with none says 0.1.0.
-var Version = "0.1.0"
+// number here. A build with none says "dev", which the app does not read as a
+// version at all, so such a build is replaced by the release's on the next
+// connect rather than ever looking up to date.
+var Version = "dev"
 
 func main() {
 	os.Exit(run(os.Args[1:]))
@@ -44,6 +46,8 @@ func run(args []string) int {
 		return cmdSleep(rest)
 	case "import":
 		return cmdImport(rest)
+	case "search":
+		return cmdSearch(rest)
 	}
 	return usage()
 }
@@ -57,6 +61,7 @@ func usage() int {
   stop   --ws W --tab T
   sleep  --ws W --tab T | --all-idle
   import list [--cwd P] | adopt --session S --ws W --tab T [--name N] [--stop] [--force]
+  search [--ws W] [--limit N] [--] QUERY
   ws list | get ID | put ID [--if-updated TS] | delete ID`)
 	return 2
 }

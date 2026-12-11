@@ -185,6 +185,27 @@ void main() {
       expect(parseAgentVersion(''), isNull);
     });
 
+    test('an unstamped dev agent is not a version: it is replaced, never "up to date"', () {
+      expect(parseAgentVersion('{"protocol":1,"version":"dev"}\n'), isNull);
+      expect(
+        decideAgentAction(
+          installed: parseAgentVersion('{"protocol":1,"version":"dev"}'),
+          wanted: '1.0.70',
+          consented: true,
+        ),
+        AgentAction.install,
+      );
+      // a release-stamped agent older than the app is updated
+      expect(
+        decideAgentAction(
+          installed: parseAgentVersion('{"protocol":2,"version":"1.0.69"}'),
+          wanted: '1.0.70',
+          consented: false,
+        ),
+        AgentAction.update,
+      );
+    });
+
     test('a debug build has no release to pin to', () {
       expect(currentAgentRelease(), isNull);
     });
