@@ -5,11 +5,11 @@ import 'package:flutter/material.dart';
 import '../data/secret_store.dart';
 import '../data/known_host_store.dart' show HostKeyCheck;
 import '../db/db_session.dart';
+import '../db/safety/safety_settings.dart';
 import '../session/isolate_transport.dart';
 import '../session/terminal_session.dart' show FileBrowseCapable;
 import 'connect_sheet.dart' show confirmHostKey;
 import 'file_browser_page.dart';
-import '../db/safety/safety_settings.dart';
 import '../models/forward_setting.dart' show PortMapping;
 import '../models/host_profile.dart';
 import 'db_safety_ui.dart';
@@ -184,6 +184,7 @@ class _DbEditorState extends State<_DbEditor> {
   final _password = TextEditingController();
   late final _database = TextEditingController(text: widget.existing?.database);
   var _showPassword = false;
+  late var _safety = widget.existing?.safety ?? const DbSafety();
   var _browsing = false;
 
   /// Opens the picked host's files to choose the SQLite file in: one
@@ -233,7 +234,6 @@ class _DbEditorState extends State<_DbEditor> {
       if (mounted) setState(() => _browsing = false);
     }
   }
-  late var _safety = widget.existing?.safety ?? const DbSafety();
 
   @override
   void initState() {
