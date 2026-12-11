@@ -1,9 +1,22 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/db/safety/safety_settings.dart';
+import 'package:sshbox/src/ui/db_editor_page.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/termul/components.dart';
+
+class _NoSecrets implements SecretStore {
+  @override
+  Future<String?> read(String key) async => null;
+  @override
+  Future<void> write(String key, String? value) async {}
+  @override
+  Future<void> purgeHost(String hostId) async {}
+}
 
 Widget _app(Widget child) => MaterialApp(
   home: Scaffold(body: Center(child: child)),
@@ -126,5 +139,37 @@ void main() {
     expect(find.byKey(const ValueKey('connection-bar')), findsNothing);
     expect(find.byKey(const ValueKey('connection-safety')), findsNothing);
     expect(find.text('VIA A DELETED HOST'), findsOneWidget);
+  });
+
+  testWidgets('the connection editor picks an engine from tiles', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1000, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    late BuildContext ctx;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) {
+            ctx = context;
+            return const SizedBox();
+          },
+        ),
+      ),
+    );
+    unawaited(editDatabase(ctx, hosts: const [], secrets: _NoSecrets()));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('engine-picker')), findsOneWidget);
+    for (final k in DbKind.values) {
+      expect(find.byKey(ValueKey('engine-${k.name}')), findsOneWidget);
+    }
+    // PostgreSQL is chosen to begin with; picking MySQL moves the port.
+    Finder port() => find.widgetWithText(TextFormField, '5432');
+    expect(port(), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('engine-mysql')));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextFormField, '3306'), findsOneWidget);
+    expect(port(), findsNothing);
   });
 }

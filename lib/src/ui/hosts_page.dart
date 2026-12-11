@@ -6,6 +6,7 @@ import '../data/host_repository.dart';
 import '../data/known_host_store.dart';
 import '../data/secret_store.dart';
 import '../db/db_session.dart';
+import '../db/history/last_used.dart';
 import '../db/history/query_history.dart';
 import '../db/safety/safety_settings.dart' show DbEnvironment;
 import '../models/host_profile.dart';
@@ -132,9 +133,11 @@ class _HostsPageState extends State<HostsPage> {
   Future<Map<String, DateTime>> _used() async {
     try {
       final all = await PrefsQueryHistory().entries(limit: 1000);
-      final out = <String, DateTime>{};
+      final out = await const DbLastUsed().all();
       for (final e in all) {
-        out.putIfAbsent(e.connectionId, () => e.at);
+        // The later of the last open and the last command.
+        final seen = out[e.connectionId];
+        if (seen == null || e.at.isAfter(seen)) out[e.connectionId] = e.at;
       }
       return out;
     } on Object {

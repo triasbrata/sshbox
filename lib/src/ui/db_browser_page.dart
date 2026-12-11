@@ -11,6 +11,7 @@ import '../platform.dart';
 import 'connect_sheet.dart';
 import 'db_cell_editor.dart';
 import 'mongo/mongo_workspace.dart';
+import '../db/history/last_used.dart';
 import '../db/history/query_history.dart';
 import 'redis/redis_workspace.dart';
 import 'sql/sql_editor.dart';
@@ -375,6 +376,7 @@ class DbBrowserPageState extends State<DbBrowserPage> {
         return;
       }
       setState(() => _session = session);
+      unawaited(const DbLastUsed().stamp(widget.db.id));
       _syncReadOnly();
       await _loadObjects();
     } catch (error) {
