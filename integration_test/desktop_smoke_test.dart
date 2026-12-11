@@ -4613,6 +4613,12 @@ touch '${done.path}'
         '${tester.view.physicalSize / tester.view.devicePixelRatio}');
     await tester.tap(send, warnIfMissed: false);
     await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(seconds: 3));
+    debugPrint(
+      'ADE after send "$text": field "${tester.widget<EditableText>(input).controller.text}", '
+      'in view ${_textHas(text).evaluate().isNotEmpty}, '
+      'screen ${find.byType(Text).evaluate().map((e) => (e.widget as Text).data ?? (e.widget as Text).textSpan?.toPlainText()).whereType<String>().where((t) => t.length > 3).toList()}',
+    );
     if (tester.widget<EditableText>(input).controller.text == text) {
       debugPrint('ADE send: the tap did not send, submitting from the field');
       await tester.testTextInput.receiveAction(TextInputAction.send);

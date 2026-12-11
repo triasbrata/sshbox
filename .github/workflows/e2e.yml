@@ -2605,6 +2605,6 @@ jobs:
       - name: Drive Agent mode
         timeout-minutes: 35
         run: |
-          tools/e2e_desktop.sh linux --name 'agent mode:' \
+          tools/e2e_desktop.sh linux --name 'agent mode: (a file peeked|a path in)' \
             --dart-define=JEANSH_VERSION=1.2.3 \
             --dart-define=JEANSH_AGENT_BASE=http://127.0.0.1:8483/
