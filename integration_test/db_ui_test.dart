@@ -401,6 +401,12 @@ void main() {
             .data;
     expect(sql, contains('UPDATE "public"."people" SET "name" = E\'renamed\''));
     expect(sql, contains('WHERE "id" = E\'2\''));
+    await _tap(tester, _button('Close'), 'Close of the preview');
+    await _until(
+      tester,
+      () => !_on(find.byType(TuiDialog)),
+      'the preview gone',
+    );
     await _tap(tester, _button('Discard'), 'Discard');
     await _until(tester, () => !_on(_has('1 unsaved change')), 'Discard');
     expect(await _psql("select name from people where id = 2"), 'person2');
