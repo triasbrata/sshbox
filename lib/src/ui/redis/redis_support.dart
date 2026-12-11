@@ -50,6 +50,13 @@ Future<void> previewRedis(BuildContext context, List<List<String>> commands) =>
       builder: (ctx) => TuiDialog(
         title: 'Commands to send',
         maxWidth: 520,
+        actions: [
+          TuiButton(
+            label: 'Close',
+            variant: TuiButtonVariant.ghost,
+            onPressed: () => Navigator.pop(ctx),
+          ),
+        ],
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 320),
           child: SingleChildScrollView(
@@ -67,13 +74,6 @@ Future<void> previewRedis(BuildContext context, List<List<String>> commands) =>
             ),
           ),
         ),
-        actions: [
-          TuiButton(
-            label: 'Close',
-            variant: TuiButtonVariant.ghost,
-            onPressed: () => Navigator.pop(ctx),
-          ),
-        ],
       ),
     );
 
@@ -86,34 +86,72 @@ Future<String?> askText(
   String? hint,
   String? helper,
   String confirm = 'OK',
-}) {
-  final controller = TextEditingController(text: initial);
-  return showDialog<String>(
-    context: context,
-    builder: (ctx) => TuiDialog(
-      title: title,
-      child: TuiField(
-        label: label,
-        controller: controller,
-        hint: hint,
-        helper: helper,
-        autofocus: true,
-        autocorrect: false,
-        onSubmitted: (v) => Navigator.pop(ctx, v),
+}) => showDialog<String>(
+  context: context,
+  builder: (_) => _AskDialog(
+    title: title,
+    label: label,
+    initial: initial,
+    hint: hint,
+    helper: helper,
+    confirm: confirm,
+  ),
+);
+
+class _AskDialog extends StatefulWidget {
+  const _AskDialog({
+    required this.title,
+    required this.label,
+    required this.initial,
+    required this.hint,
+    required this.helper,
+    required this.confirm,
+  });
+
+  final String title;
+  final String label;
+  final String initial;
+  final String? hint;
+  final String? helper;
+  final String confirm;
+
+  @override
+  State<_AskDialog> createState() => _AskDialogState();
+}
+
+class _AskDialogState extends State<_AskDialog> {
+  late final _controller = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => TuiDialog(
+    title: widget.title,
+    actions: [
+      TuiButton(
+        label: 'Cancel',
+        variant: TuiButtonVariant.ghost,
+        onPressed: () => Navigator.pop(context),
       ),
-      actions: [
-        TuiButton(
-          label: 'Cancel',
-          variant: TuiButtonVariant.ghost,
-          onPressed: () => Navigator.pop(ctx),
-        ),
-        TuiButton(
-          label: confirm,
-          onPressed: () => Navigator.pop(ctx, controller.text),
-        ),
-      ],
+      TuiButton(
+        label: widget.confirm,
+        onPressed: () => Navigator.pop(context, _controller.text),
+      ),
+    ],
+    child: TuiField(
+      label: widget.label,
+      controller: _controller,
+      hint: widget.hint,
+      helper: widget.helper,
+      autofocus: true,
+      autocorrect: false,
+      onSubmitted: (v) => Navigator.pop(context, v),
     ),
-  ).whenComplete(controller.dispose);
+  );
 }
 
 /// A yes or no.

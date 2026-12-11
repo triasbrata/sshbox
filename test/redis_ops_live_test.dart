@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/db/db_session.dart';
-import 'package:sshbox/src/db/redis_ops.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 
 /// Against a throwaway Redis (JEANSH_REDIS_PORT, 56379 by default); skipped
