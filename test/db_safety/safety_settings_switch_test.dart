@@ -18,15 +18,21 @@ Future<void> open(WidgetTester t) async {
     const MaterialApp(home: SettingsPage(initialSection: 'database')),
   );
   // the saved value is read from the (real) preferences
-  await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+  await t.runAsync(
+    () => Future<void>.delayed(const Duration(milliseconds: 50)),
+  );
   await t.pumpAndSettle();
 }
 
 /// The saved value, once the write started from the page has landed.
 Future<bool?> saved(WidgetTester t) async {
-  await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+  await t.runAsync(
+    () => Future<void>.delayed(const Duration(milliseconds: 50)),
+  );
   await t.pump();
-  await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+  await t.runAsync(
+    () => Future<void>.delayed(const Duration(milliseconds: 50)),
+  );
   await t.pump();
   return t.runAsync(DbSafetyPrefs.biometricsEnabled);
 }
@@ -36,7 +42,9 @@ void main() {
   setUp(() => systemFonts = () async => null);
   tearDown(() => systemFonts = realFonts);
 
-  testWidgets('Settings › Database has the biometrics switch, on by default', (t) async {
+  testWidgets('Settings › Database has the biometrics switch, on by default', (
+    t,
+  ) async {
     SharedPreferences.setMockInitialValues({});
     await open(t);
     expect(find.text('Biometrics for safe mode'), findsWidgets);
@@ -57,7 +65,9 @@ void main() {
   });
 
   testWidgets('a saved off shows off when Settings opens', (t) async {
-    SharedPreferences.setMockInitialValues({DbSafetyPrefs.biometricsKey: false});
+    SharedPreferences.setMockInitialValues({
+      DbSafetyPrefs.biometricsKey: false,
+    });
     await open(t);
     expect(t.widget<TuiSwitch>(find.byType(TuiSwitch)).value, isFalse);
   });
