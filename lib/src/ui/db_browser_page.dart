@@ -14,6 +14,8 @@ import 'sql/sql_workspace.dart';
 import '../db/safety/risk.dart' as risk show SqlDialect;
 import '../db/sql_engine.dart' show SqlDialect;
 import '../db/safety/safety_gate.dart' hide SqlDialect;
+import 'db_safety_dialogs.dart';
+import 'db_safety_ui.dart';
 import 'right_click.dart';
 import 'terminal_page.dart' show ConnectionError, openUrl;
 import 'toast.dart';
@@ -163,19 +165,6 @@ class DbBrowserPage extends StatefulWidget {
   State<DbBrowserPage> createState() => DbBrowserPageState();
 }
 
-/// Lets every question through, until db-safe's dialogs are wired in.
-class _AllowAll implements GatePrompter {
-  @override
-  Future<GateAnswer> confirm(GateRequest request) async =>
-      const GateAnswer(confirmed: true);
-
-  @override
-  Future<bool> offerEnableWrites(ReadOnlyBlock block) async => true;
-
-  @override
-  Future<bool> typedConfirmation(String expected, String reason) async => true;
-}
-
 /// Public so the tab strip can ask [DbBrowserPageState.mayDrop] before it
 /// closes the tab out from under changes not saved.
 class DbBrowserPageState extends State<DbBrowserPage> {
@@ -282,7 +271,7 @@ class DbBrowserPageState extends State<DbBrowserPage> {
   late final DbSafetyGate _gate = SafetyGate(
     connection: widget.db,
     label: widget.title,
-    prompter: _AllowAll(),
+    prompter: DialogGatePrompter(() => context),
   );
 
   /// Whether the Filters tab is what a run sends.
@@ -888,6 +877,16 @@ class DbBrowserPageState extends State<DbBrowserPage> {
     if (!_sqlUi) return _legacyWorkspace(session);
     // The workspace stays built under the SQL tab, so what is pending in it
     // is still there when the user comes back.
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DbEnvBar(gate: _gate),
+        Expanded(child: _sqlStack(session)),
+      ],
+    );
+  }
+
+  Widget _sqlStack(DbSession session) {
     return IndexedStack(
       index: _pgTab == _PgTab.filters ? 0 : 1,
       children: [
@@ -895,11 +894,13 @@ class DbBrowserPageState extends State<DbBrowserPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _pgTabs(setTab: (tab) => setState(() => _pgTab = tab)),
-            Expanded(child: SqlWorkspace(
+            Expanded(
+              child: SqlWorkspace(
                 key: _sqlKey,
                 engine: session.sql!,
                 gate: _gate,
-              )),
+              ),
+            ),
           ],
         ),
         _legacyWorkspace(session),
@@ -1033,7 +1034,8 @@ class DbBrowserPageState extends State<DbBrowserPage> {
                     ),
                   if (!changes.isEmpty)
                     TuiButton(
-                      label: 'Discard', logName: 'Discard',
+                      label: 'Discard',
+                      logName: 'Discard',
                       variant: TuiButtonVariant.ghost,
                       onPressed: _running
                           ? null
@@ -1046,7 +1048,8 @@ class DbBrowserPageState extends State<DbBrowserPage> {
                     ),
                   const SizedBox(width: 4),
                   TuiButton(
-                    label: 'Save', logName: 'Save',
+                    label: 'Save',
+                    logName: 'Save',
                     prefix: '✓',
                     onPressed: _running || changes.isEmpty ? null : _save,
                   ),
@@ -1115,9 +1118,8 @@ class DbBrowserPageState extends State<DbBrowserPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _pgTabs(
-            setTab: (tab) => unawaited(
-              _pickTab(tab != _pgTab, () => _pgTab = tab),
-            ),
+            setTab: (tab) =>
+                unawaited(_pickTab(tab != _pgTab, () => _pgTab = tab)),
           ),
           switch (_pgTab) {
             _PgTab.sql => _commandBox(mono, session),
@@ -1164,7 +1166,8 @@ class DbBrowserPageState extends State<DbBrowserPage> {
         Row(
           children: [
             TuiButton(
-              label: 'Add condition', logName: 'Add condition',
+              label: 'Add condition',
+              logName: 'Add condition',
               prefix: '+',
               variant: TuiButtonVariant.ghost,
               onPressed: () => setState(() => _pgConditions.add(_Condition())),
@@ -1374,7 +1377,8 @@ class DbBrowserPageState extends State<DbBrowserPage> {
             builder: (anchor) => TuiTooltip(
               message: 'Add a stage',
               child: TuiButton(
-                label: 'Add stage', logName: 'Add stage',
+                label: 'Add stage',
+                logName: 'Add stage',
                 prefix: '+',
                 variant: TuiButtonVariant.ghost,
                 onPressed: () async {
@@ -1495,7 +1499,8 @@ class _ResultGrid extends StatefulWidget {
           maxWidth: 520,
           actions: [
             TuiButton(
-              label: 'Copy', logName: 'Copy',
+              label: 'Copy',
+              logName: 'Copy',
               variant: TuiButtonVariant.ghost,
               onPressed: () {
                 unawaited(Clipboard.setData(ClipboardData(text: text)));
@@ -1503,7 +1508,8 @@ class _ResultGrid extends StatefulWidget {
               },
             ),
             TuiButton(
-              label: 'Close', logName: 'Close',
+              label: 'Close',
+              logName: 'Close',
               onPressed: () => Navigator.of(context).pop(),
             ),
           ],
