@@ -1,76 +1,106 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sshbox/src/db/db_session.dart';
+import 'package:sshbox/src/db/db_session.dart' show DbChanges;
 import 'package:sshbox/src/db/sql_browse.dart';
+import 'package:sshbox/src/db/sql_engine.dart';
 import 'package:sshbox/src/db/wire.dart' show DbException;
 
+SqlTableView _view(SqlDialect d, {String schema = 'public'}) =>
+    SqlTableView(dialect: d, schema: schema, table: 'orders');
+
 void main() {
-  const view = SqlTableView(schema: 'public', table: 'orders');
+  final pg = _view(SqlDialect.postgres);
 
   test('a page reads one row more than it holds, from its offset', () {
     expect(
-      view.pageQuery((size: 100, index: 0)),
-      'SELECT * FROM public.orders LIMIT 101 OFFSET 0;',
+      pg.pageQuery((size: 100, index: 0)),
+      'SELECT * FROM "public"."orders" LIMIT 101',
     );
     expect(
-      view.pageQuery((size: 50, index: 3)),
-      'SELECT * FROM public.orders LIMIT 51 OFFSET 150;',
+      pg.pageQuery((size: 50, index: 3)),
+      'SELECT * FROM "public"."orders" LIMIT 51 OFFSET 150',
     );
   });
 
-  test('a table with an odd name is quoted, a value escaped', () {
-    const odd = SqlTableView(
-      schema: 'My Schema',
-      table: 'Order"s',
-      filters: [(on: true, column: 'Name', op: PgOp.eq, value: "o'brien")],
+  test('each engine quotes its own way', () {
+    expect(
+      _view(SqlDialect.mysql, schema: 'shop').pageQuery((size: 10, index: 0)),
+      'SELECT * FROM `shop`.`orders` LIMIT 11',
     );
     expect(
-      odd.pageQuery((size: 10, index: 0)),
-      'SELECT * FROM "My Schema"."Order""s" WHERE "Name" = E\'o\'\'brien\' '
-      'LIMIT 11 OFFSET 0;',
+      SqlTableView(
+        dialect: SqlDialect.sqlite,
+        schema: '',
+        table: 'Or"ders',
+      ).pageQuery((size: 10, index: 1)),
+      'SELECT * FROM "Or""ders" LIMIT 11 OFFSET 10',
     );
   });
 
   test('filters join by AND or OR, and a switched-off row asks nothing', () {
-    const filters = [
-      (on: true, column: 'status', op: PgOp.eq, value: 'paid'),
-      (on: false, column: 'city', op: PgOp.eq, value: 'x'),
-      (on: true, column: 'total', op: PgOp.gt, value: '100'),
+    const filters = <SqlFilter>[
+      (on: true, column: 'status', op: SqlOp.eq, value: "o'k"),
+      (on: false, column: 'city', op: SqlOp.eq, value: 'x'),
+      (on: true, column: 'total', op: SqlOp.gt, value: '100'),
     ];
-    final v = view.copyWith(filters: filters);
+    final v = pg.copyWith(filters: filters);
     expect(
       v.pageQuery((size: 10, index: 0)),
-      contains("WHERE status = E'paid' AND total > E'100' LIMIT"),
+      contains('''WHERE "status" = E'o''k' AND "total" > E'100' LIMIT'''),
     );
     expect(
       v.copyWith(any: true).pageQuery((size: 10, index: 0)),
-      contains("status = E'paid' OR total > E'100'"),
+      contains('''"status" = E'o''k' OR "total" > E'100\''''),
     );
     expect(v.filtered, isTrue);
     expect(
-      view
+      pg
           .copyWith(
-            filters: [(on: false, column: 'a', op: PgOp.eq, value: 'b')],
+            filters: [(on: false, column: 'a', op: SqlOp.eq, value: 'b')],
           )
           .filtered,
       isFalse,
     );
     // The blank row the filter bar always holds asks nothing.
     expect(
-      view
-          .copyWith(filters: [(on: true, column: '', op: PgOp.eq, value: '')])
+      pg
+          .copyWith(filters: [(on: true, column: '', op: SqlOp.eq, value: '')])
           .filtered,
       isFalse,
     );
   });
 
-  test('a half-filled row is named before anything is sent', () {
-    final v = view.copyWith(
-      filters: [(on: true, column: 'a', op: PgOp.eq, value: '')],
+  test('contains escapes the value\'s own % _ and the escape character', () {
+    String cond(SqlDialect d, SqlOp op, String v) =>
+        sqlCondition(d, 1, (on: true, column: 'n', op: op, value: v));
+    expect(
+      cond(SqlDialect.postgres, SqlOp.contains, '50%_!'),
+      '''"n"::text LIKE E'%50!%!_!!%' ESCAPE '!\'''',
     );
     expect(
-      () => v.pageQuery((size: 10, index: 0)),
-      throwsA(isA<DbException>()),
+      cond(SqlDialect.mysql, SqlOp.startsWith, 'a'),
+      '''CAST(`n` AS CHAR) LIKE 'a%' ESCAPE '!\'''',
     );
+    expect(
+      cond(SqlDialect.sqlite, SqlOp.notContains, 'a'),
+      '''CAST("n" AS TEXT) NOT LIKE '%a%' ESCAPE '!\'''',
+    );
+    expect(
+      cond(SqlDialect.postgres, SqlOp.inList, 'a, b'),
+      '''"n" IN (E'a', E'b')''',
+    );
+    expect(cond(SqlDialect.postgres, SqlOp.isNull, ''), '"n" IS NULL');
+  });
+
+  test('a half-filled row is named before anything is sent', () {
+    for (final f in <SqlFilter>[
+      (on: true, column: 'a', op: SqlOp.eq, value: ''),
+      (on: true, column: '', op: SqlOp.eq, value: 'x'),
+    ]) {
+      expect(
+        () => pg.copyWith(filters: [f]).pageQuery((size: 10, index: 0)),
+        throwsA(isA<DbException>()),
+      );
+    }
   });
 
   test('a header orders ascending, then descending, then not at all', () {
@@ -79,63 +109,20 @@ void main() {
     final d = nextSort(a, 'id');
     expect(d, (column: 'id', desc: true));
     expect(nextSort(d, 'id'), isNull);
-    // Another column starts over.
     expect(nextSort(d, 'city'), (column: 'city', desc: false));
-    final sorted = view.copyWith(sort: () => d);
     expect(
-      sorted.pageQuery((size: 10, index: 0)),
-      'SELECT * FROM public.orders ORDER BY id DESC LIMIT 11 OFFSET 0;',
-    );
-    expect(sorted.copyWith(sort: () => null).sort, isNull);
-  });
-
-  test('counts: exact under the filters, an estimate from the catalog', () {
-    expect(view.countQuery(), 'SELECT count(*) FROM public.orders;');
-    expect(
-      view
-          .copyWith(
-            filters: [(on: true, column: 'a', op: PgOp.eq, value: '1')],
-          )
-          .countQuery(),
-      "SELECT count(*) FROM public.orders WHERE a = E'1';",
-    );
-    expect(
-      const PostgresDialect().estimateQuery('public', 'orders'),
-      contains("to_regclass(E'public.orders')"),
+      pg.copyWith(sort: () => d).pageQuery((size: 10, index: 0)),
+      'SELECT * FROM "public"."orders" ORDER BY "id" DESC LIMIT 11',
     );
   });
 
-  test('a count that reads is a number, a reltuples of -1 is none', () {
+  test('the exact count follows the filters', () {
+    expect(pg.countQuery, 'SELECT count(*) FROM "public"."orders"');
     expect(
-      readCount(
-        const DbResult(
-          rows: [
-            ['12400'],
-          ],
-        ),
-      ),
-      12400,
-    );
-    expect(
-      readCount(
-        const DbResult(
-          rows: [
-            ['-1'],
-          ],
-        ),
-      ),
-      isNull,
-    );
-    expect(readCount(const DbResult(rows: [])), isNull);
-    expect(
-      readCount(
-        const DbResult(
-          rows: [
-            [null],
-          ],
-        ),
-      ),
-      isNull,
+      pg
+          .copyWith(filters: [(on: true, column: 'a', op: SqlOp.eq, value: '1')])
+          .countQuery,
+      '''SELECT count(*) FROM "public"."orders" WHERE "a" = E'1\'''',
     );
   });
 
@@ -144,5 +131,58 @@ void main() {
     expect(pageLabel(0, 100, const SqlTotal(12400, exact: true)), '1 / 124');
     expect(pageLabel(4, 100, const SqlTotal(120)), '≈ 5 / 5');
     expect(pageLabel(2, 100, const SqlTotal.unknown()), '3');
+  });
+
+  group('pending changes as statements', () {
+    final rows = <List<String?>>[
+      ['1', 'ann', 'x'],
+      ['2', null, 'y'],
+      ['3', 'cy', 'z'],
+    ];
+    SqlEditTarget target(SqlDialect d) => (
+      dialect: d,
+      schema: 'public',
+      table: 'people',
+      columns: ['id', 'Name', 'note'],
+      key: [0],
+    );
+
+    test('deletes, updates, then inserts, each found by its key', () {
+      final c = DbChanges()
+        ..deleted.add(2)
+        ..set(rows, 0, 1, "o'neil")
+        ..set(rows, 1, 2, null)
+        ..added.add({1: 'new'});
+      expect(sqlStatements(target(SqlDialect.postgres), c, rows), [
+        'DELETE FROM "public"."people" WHERE "id" = E\'3\';',
+        'UPDATE "public"."people" SET "Name" = E\'o\'\'neil\' WHERE "id" = E\'1\';',
+        'UPDATE "public"."people" SET "note" = NULL WHERE "id" = E\'2\';',
+        'INSERT INTO "public"."people" ("Name") VALUES (E\'new\');',
+      ]);
+    });
+
+    test('an empty new row takes every default, as each engine says it', () {
+      final c = DbChanges()..added.add({});
+      expect(
+        sqlStatements(target(SqlDialect.postgres), c, rows).single,
+        'INSERT INTO "public"."people" DEFAULT VALUES;',
+      );
+      expect(
+        sqlStatements(target(SqlDialect.mysql), c, rows).single,
+        'INSERT INTO `public`.`people` () VALUES ();',
+      );
+    });
+
+    test('an edit that sets a cell back to what it was is no change', () {
+      final c = DbChanges()
+        ..set(rows, 0, 1, 'x')
+        ..set(rows, 0, 1, 'ann');
+      expect(c.isEmpty, isTrue);
+      expect(sqlStatements(target(SqlDialect.postgres), c, rows), isEmpty);
+    });
+
+    test('a duplicate copies every column but the key', () {
+      expect(duplicateOf(rows, 0, [0]), {1: 'ann', 2: 'x'});
+    });
   });
 }

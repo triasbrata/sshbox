@@ -10,6 +10,7 @@ import '../db/db_session.dart';
 import '../platform.dart';
 import 'connect_sheet.dart';
 import 'db_cell_editor.dart';
+import 'sql/sql_workspace.dart';
 import 'right_click.dart';
 import 'terminal_page.dart' show ConnectionError, openUrl;
 import 'toast.dart';
@@ -229,6 +230,12 @@ class DbBrowserPageState extends State<DbBrowserPage> {
 
   bool get _pg => widget.db.kind == DbKind.postgres;
 
+  /// Whether PostgreSQL is browsed by the SQL workspace: any engine behind
+  /// [DbSession.sql]. A session without one keeps the older Filters tab.
+  bool get _sqlUi => _pg && _session?.sql != null;
+
+  final _sqlKey = GlobalKey<SqlWorkspaceState>();
+
   /// Whether the Filters tab is what a run sends.
   bool get _onFilters => _pg && _pgTab == _PgTab.filters;
 
@@ -328,6 +335,11 @@ class DbBrowserPageState extends State<DbBrowserPage> {
     final session = _session;
     if (session == null || !await mayDrop()) return;
     _scaffold.currentState?.closeEndDrawer();
+    if (_sqlUi) {
+      setState(() => _pgTab = _PgTab.filters);
+      await _sqlKey.currentState?.openTable(group, name);
+      return;
+    }
     try {
       _query.text = await session.queryFor(group, name);
     } catch (error) {
@@ -379,7 +391,7 @@ class DbBrowserPageState extends State<DbBrowserPage> {
   /// Shows another tab of the editor, once whatever is not saved may go:
   /// the grid shown belongs to the tab that ran it.
   Future<void> _pickTab(bool changing, void Function() show) async {
-    if (!changing || !await mayDrop() || !mounted) return;
+    if (!changing || !await _legacyMayDrop() || !mounted) return;
     setState(() {
       show();
       if (_changes != null) _changes = DbChanges();
@@ -396,6 +408,13 @@ class DbBrowserPageState extends State<DbBrowserPage> {
   /// so. Asked before a run, another table, a reconnect and the tab's close,
   /// each of which reads the rows afresh and leaves nothing of them.
   Future<bool> mayDrop() async {
+    if (!await (_sqlKey.currentState?.mayDrop() ?? Future.value(true))) {
+      return false;
+    }
+    return _legacyMayDrop();
+  }
+
+  Future<bool> _legacyMayDrop() async {
     final changes = _changes;
     if (changes == null || changes.isEmpty || !mounted) return true;
     return showTuiConfirmDialog(
@@ -793,6 +812,37 @@ class DbBrowserPageState extends State<DbBrowserPage> {
   }
 
   Widget _workspace(DbSession session) {
+    if (!_sqlUi) return _legacyWorkspace(session);
+    // The workspace stays built under the SQL tab, so what is pending in it
+    // is still there when the user comes back.
+    return IndexedStack(
+      index: _pgTab == _PgTab.filters ? 0 : 1,
+      children: [
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _pgTabs(setTab: (tab) => setState(() => _pgTab = tab)),
+            Expanded(child: SqlWorkspace(key: _sqlKey, engine: session.sql!)),
+          ],
+        ),
+        _legacyWorkspace(session),
+      ],
+    );
+  }
+
+  Widget _pgTabs({required void Function(_PgTab) setTab}) => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+    child: Align(
+      alignment: Alignment.centerLeft,
+      child: TuiTabs(
+        tabs: [_sqlUi ? 'Data' : 'Filters', 'SQL'],
+        index: _PgTab.values.indexOf(_pgTab),
+        onChanged: (i) => setTab(_PgTab.values[i]),
+      ),
+    ),
+  );
+
+  Widget _legacyWorkspace(DbSession session) {
     final theme = Theme.of(context);
     final result = _result;
     final error = _runError;
@@ -987,18 +1037,9 @@ class DbBrowserPageState extends State<DbBrowserPage> {
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: TuiTabs(
-                tabs: const ['Filters', 'SQL'],
-                index: _PgTab.values.indexOf(_pgTab),
-                onChanged: (i) => _pickTab(
-                  _PgTab.values[i] != _pgTab,
-                  () => _pgTab = _PgTab.values[i],
-                ),
-              ),
+          _pgTabs(
+            setTab: (tab) => unawaited(
+              _pickTab(tab != _pgTab, () => _pgTab = tab),
             ),
           ),
           switch (_pgTab) {

@@ -1,0 +1,372 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sshbox/src/db/sql_browse.dart';
+import 'package:sshbox/src/db/sql_engine.dart';
+import 'package:sshbox/src/ui/sql/sql_workspace.dart';
+import 'package:sshbox/src/ui/toast.dart';
+import 'package:sshbox/src/ui/tui.dart';
+
+/// A PostgreSQL stand-in with [total] rows `id, name`, keeping every
+/// statement it is asked to run and every transaction it is handed.
+class _Engine implements SqlEngine {
+  _Engine({this.total = 250, this.primaryKey = true});
+
+  final int total;
+  final bool primaryKey;
+  final runs = <String>[];
+  final transactions = <List<String>>[];
+
+  @override
+  SqlDialect get dialect => SqlDialect.postgres;
+
+  @override
+  Future<List<SqlResultSet>> run(String sql, {int maxRows = 1000}) async {
+    runs.add(sql);
+    final limit = int.parse(RegExp(r'LIMIT (\d+)').firstMatch(sql)!.group(1)!);
+    final offset = int.tryParse(
+          RegExp(r'OFFSET (\d+)').firstMatch(sql)?.group(1) ?? '',
+        ) ??
+        0;
+    final desc = sql.contains('DESC');
+    final ids = [for (var i = 1; i <= total; i++) i];
+    if (desc) ids.sort((a, b) => b.compareTo(a));
+    return [
+      SqlResultSet(
+        columns: ['id', 'name'],
+        rows: [
+          for (final i in ids.skip(offset).take(limit)) ['$i', 'n$i'],
+        ],
+      ),
+    ];
+  }
+
+  @override
+  Future<SqlTableInfo> describe(String schema, String table) async =>
+      SqlTableInfo(
+        schema: schema,
+        name: table,
+        columns: [
+          SqlColumnInfo(name: 'id', type: 'bigint', primaryKey: primaryKey),
+          const SqlColumnInfo(name: 'name', type: 'text'),
+        ],
+      );
+
+  @override
+  Future<List<SqlRelation>> relations({String? schema}) async => [
+    SqlRelation(schema: 'public', name: 'people', rowEstimate: total),
+  ];
+
+  @override
+  Future<void> runInTransaction(List<String> statements) async =>
+      transactions.add(statements);
+
+  @override
+  Future<String> serverVersion() async => '16';
+  @override
+  Future<List<String>> schemas() async => ['public'];
+  @override
+  Future<String> explain(String sql, {bool analyze = false}) async => '';
+  @override
+  bool get canCancel => false;
+  @override
+  Future<void> cancel() async {}
+  @override
+  Future<void> close() async {}
+}
+
+final _key = GlobalKey<SqlWorkspaceState>();
+
+Future<void> _open(
+  WidgetTester tester,
+  _Engine engine, {
+  SqlWriteGate? gate,
+}) async {
+  tester.view.physicalSize = const Size(1200, 900);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    MaterialApp(
+      builder: (context, child) => ToastLayer(child: child!),
+      home: Scaffold(
+        body: SqlWorkspace(key: _key, engine: engine, gate: gate),
+      ),
+    ),
+  );
+  await _key.currentState!.openTable('public', 'people');
+  await tester.pumpAndSettle();
+}
+
+Finder _btn(String label) => find.byWidgetPredicate(
+  (w) => w is TuiButton && w.label == label,
+);
+
+Future<void> _type(WidgetTester tester, Finder cell, String text) async {
+  await tester.tap(cell);
+  await tester.pumpAndSettle();
+  await tester.enterText(
+    find.descendant(of: find.byType(TuiDialog), matching: find.byType(TextField)),
+    text,
+  );
+  await tester.tap(find.bySemanticsLabel('OK'));
+  await tester.pumpAndSettle();
+}
+
+String _label(WidgetTester tester) =>
+    (tester.widget(find.byKey(const ValueKey('rows-label'))) as Text).data!;
+
+void main() {
+  testWidgets('opens on page one, the total an estimate, the next page there', (
+    tester,
+  ) async {
+    final e = _Engine();
+    await _open(tester, e);
+    expect(e.runs.single, 'SELECT * FROM "public"."people" LIMIT 101');
+    expect(find.text('n1'), findsOneWidget);
+    expect(find.text('n101'), findsNothing);
+    expect(_label(tester), startsWith('1–100 of ≈ 250 rows'));
+    expect(
+      (tester.widget(find.byKey(const ValueKey('page-label'))) as Text).data,
+      '≈ 1 / 3',
+    );
+    await tester.tap(find.byTooltip('Next page'));
+    await tester.pumpAndSettle();
+    expect(
+      e.runs.last,
+      'SELECT * FROM "public"."people" LIMIT 101 OFFSET 100',
+    );
+    expect(find.text('n101'), findsOneWidget);
+    expect(find.text('n1'), findsNothing);
+  });
+
+  testWidgets('the last page knows the exact total and has no next', (
+    tester,
+  ) async {
+    final e = _Engine(total: 30);
+    await _open(tester, e);
+    expect(_label(tester), startsWith('1–30 of 30 rows'));
+    final next = tester.widget<IconButton>(
+      find.ancestor(
+        of: find.text('›'),
+        matching: find.byType(IconButton),
+      ),
+    );
+    expect(next.onPressed, isNull);
+  });
+
+  testWidgets('a header orders ascending, descending, then no order', (
+    tester,
+  ) async {
+    final e = _Engine(total: 5);
+    await _open(tester, e);
+    await tester.tap(find.text('id'));
+    await tester.pumpAndSettle();
+    expect(e.runs.last, contains('ORDER BY "id" ASC'));
+    expect(find.byKey(const ValueKey('sort-asc')), findsOneWidget);
+    await tester.tap(find.text('id'));
+    await tester.pumpAndSettle();
+    expect(e.runs.last, contains('ORDER BY "id" DESC'));
+    expect(find.byKey(const ValueKey('sort-desc')), findsOneWidget);
+    await tester.tap(find.text('id'));
+    await tester.pumpAndSettle();
+    expect(e.runs.last, isNot(contains('ORDER BY')));
+    expect(find.byKey(const ValueKey('sort-asc')), findsNothing);
+    expect(find.byKey(const ValueKey('sort-desc')), findsNothing);
+  });
+
+  testWidgets('a filter narrows the query; Clear takes it away', (
+    tester,
+  ) async {
+    final e = _Engine(total: 5);
+    await _open(tester, e);
+    await tester.tap(_btn('Filter'));
+    await tester.pumpAndSettle();
+    // Nothing filled in: Apply asks nothing more than the table.
+    await tester.tap(_btn('Apply'));
+    await tester.pumpAndSettle();
+    expect(e.runs.last, isNot(contains('WHERE')));
+
+    await tester.tap(find.text('Column'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('name').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Value 1'),
+      "o'k",
+    );
+    await tester.tap(_btn('Apply'));
+    await tester.pumpAndSettle();
+    expect(e.runs.last, contains('''WHERE "name" = E'o''k' LIMIT'''));
+
+    await tester.tap(_btn('Clear'));
+    await tester.pumpAndSettle();
+    expect(e.runs.last, isNot(contains('WHERE')));
+  });
+
+  testWidgets('a half-filled filter says which, and sends nothing', (
+    tester,
+  ) async {
+    final e = _Engine(total: 5);
+    await _open(tester, e);
+    final before = e.runs.length;
+    await tester.tap(_btn('Filter'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Column'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('name').last);
+    await tester.pumpAndSettle();
+    await tester.tap(_btn('Apply'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Condition 1 (=) has no value'), findsOneWidget);
+    expect(e.runs.length, before);
+  });
+
+  group('pending changes', () {
+    testWidgets('an edit waits: marked, previewed as exact SQL, not sent', (
+      tester,
+    ) async {
+      final e = _Engine(total: 5);
+      await _open(tester, e);
+      expect(find.byType(TuiPendingBar), findsNothing);
+      await _type(tester, find.text('n2'), "o'k");
+      expect(find.text('1 unsaved change'), findsOneWidget);
+      expect(find.text("o'k"), findsOneWidget);
+      // Nothing was sent: the edit is only in the grid.
+      expect(e.transactions, isEmpty);
+      expect(e.runs, hasLength(1));
+
+      await tester.tap(_btn('Preview SQL'));
+      await tester.pumpAndSettle();
+      final sql = (tester.widget(find.byKey(const ValueKey('sql-preview')))
+              as SelectableText)
+          .data;
+      expect(
+        sql,
+        '''UPDATE "public"."people" SET "name" = E'o''k' WHERE "id" = E'2';''',
+      );
+      expect(e.transactions, isEmpty);
+    });
+
+    testWidgets('the pending edit is never part of a query that reads', (
+      tester,
+    ) async {
+      final e = _Engine(total: 5);
+      await _open(tester, e);
+      await _type(tester, find.text('n2'), 'PENDING');
+      await tester.tap(find.text('id'));
+      await tester.pumpAndSettle();
+      // Asked first; keeping the edit leaves the sort unsent.
+      expect(find.text('Discard 1 change?'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Keep editing'));
+      await tester.pumpAndSettle();
+      expect(e.runs, hasLength(1));
+      expect(find.text('1 unsaved change'), findsOneWidget);
+
+      await tester.tap(find.text('id'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(of: find.byType(TuiDialog), matching: _btn('Discard')),
+      );
+      await tester.pumpAndSettle();
+      expect(e.runs, hasLength(2));
+      for (final q in e.runs) {
+        expect(q, isNot(contains('PENDING')));
+      }
+      expect(find.byType(TuiPendingBar), findsNothing);
+      expect(find.text('PENDING'), findsNothing);
+    });
+
+    testWidgets('Discard drops them with nothing sent', (tester) async {
+      final e = _Engine(total: 5);
+      await _open(tester, e);
+      await _type(tester, find.text('n2'), 'x');
+      await tester.tap(_btn('Discard'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TuiPendingBar), findsNothing);
+      expect(find.text('n2'), findsOneWidget);
+      expect(e.transactions, isEmpty);
+    });
+
+    testWidgets('rows are added, duplicated and deleted, all pending', (
+      tester,
+    ) async {
+      final e = _Engine(total: 3);
+      await _open(tester, e);
+      await tester.tap(_btn('Row'));
+      await tester.pumpAndSettle();
+      expect(find.text('DEFAULT'), findsNWidgets(2));
+
+      await tester.longPress(find.text('n2'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Duplicate row'));
+      await tester.pumpAndSettle();
+      await tester.longPress(find.text('n3').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete row'));
+      await tester.pumpAndSettle();
+      expect(find.text('3 unsaved changes'), findsOneWidget);
+
+      await tester.tap(_btn('Preview SQL'));
+      await tester.pumpAndSettle();
+      final sql = (tester.widget(find.byKey(const ValueKey('sql-preview')))
+              as SelectableText)
+          .data;
+      expect(sql, '''DELETE FROM "public"."people" WHERE "id" = E'3';
+INSERT INTO "public"."people" ("name") VALUES (E'n2');
+INSERT INTO "public"."people" DEFAULT VALUES;''');
+    });
+
+    testWidgets('Save goes through the gate, then one transaction', (
+      tester,
+    ) async {
+      final e = _Engine(total: 5);
+      final asked = <SqlWrite>[];
+      await _open(
+        tester,
+        e,
+        gate: (w) async {
+          // The transaction has not run when the gate is asked.
+          expect(e.transactions, isEmpty);
+          asked.add(w);
+          return true;
+        },
+      );
+      await _type(tester, find.text('n2'), 'x');
+      await tester.tap(_btn('Save'));
+      await tester.pumpAndSettle();
+      expect(asked.single.target, '"public"."people"');
+      expect(asked.single.statements, [
+        '''UPDATE "public"."people" SET "name" = E'x' WHERE "id" = E'2';''',
+      ]);
+      expect(e.transactions, [asked.single.statements]);
+      // Read back, nothing left to save.
+      expect(e.runs, hasLength(2));
+      expect(find.byType(TuiPendingBar), findsNothing);
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('a gate that says no sends nothing and keeps the edits', (
+      tester,
+    ) async {
+      final e = _Engine(total: 5);
+      await _open(tester, e, gate: (w) async => false);
+      await _type(tester, find.text('n2'), 'x');
+      await tester.tap(_btn('Save'));
+      await tester.pumpAndSettle();
+      expect(e.transactions, isEmpty);
+      expect(e.runs, hasLength(1));
+      expect(find.text('1 unsaved change'), findsOneWidget);
+    });
+  });
+
+  testWidgets('a table with no primary key reads only, and says why', (
+    tester,
+  ) async {
+    await _open(tester, _Engine(total: 3, primaryKey: false));
+    await tester.tap(find.text('n2'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TuiDialog), findsNothing);
+    expect(find.byType(TuiPendingBar), findsNothing);
+    expect(find.byTooltip('Add row'), findsNothing);
+    expect(find.byIcon(Icons.lock_outline), findsOneWidget);
+  });
+}

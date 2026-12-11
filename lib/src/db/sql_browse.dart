@@ -1,54 +1,42 @@
 /// What the SQL browser asks of a database: the page of a table, in its
-/// order and under its filters, how many rows there are, and how a column
-/// header's taps sort. Pure text in and out, so every query is proved
-/// without a database.
-///
-/// PostgreSQL's dialect first; the engines that follow bring their own
-/// quoting through [SqlDialect].
+/// order and under its filters, and the statements a set of pending changes
+/// makes. Pure text in and out over [SqlDialect], so every query is proved
+/// without a database, and the same for every relational engine.
 library;
 
-import 'db_session.dart';
+import 'db_session.dart' show DbChanges;
+import 'sql_engine.dart';
 import 'wire.dart' show DbException;
 
-/// How an engine writes what the browser needs: names, values, and the
-/// two questions a page asks.
-abstract class SqlDialect {
-  const SqlDialect();
+/// What a condition in the filter bar asks. [sql] is the operator where the
+/// condition is `<column> <sql> <value>`, and empty where it is built
+/// another way.
+enum SqlOp {
+  eq('=', '='),
+  ne('≠', '<>'),
+  gt('>', '>'),
+  lt('<', '<'),
+  ge('≥', '>='),
+  le('≤', '<='),
+  contains('contains', ''),
+  notContains('not contains', ''),
+  startsWith('starts with', ''),
+  endsWith('ends with', ''),
+  inList('in', ''),
+  notInList('not in', ''),
+  isNull('is null', 'IS NULL'),
+  isNotNull('is not null', 'IS NOT NULL');
 
-  String identifier(String name);
+  const SqlOp(this.label, this.sql);
 
-  String literal(String? value);
+  final String label;
+  final String sql;
 
-  /// `schema.table`, each part quoted where it must be.
-  String table(String schema, String table) => schema.isEmpty
-      ? identifier(table)
-      : '${identifier(schema)}.${identifier(table)}';
-
-  /// The conditions a filter bar's ticked rows make.
-  List<String> conditions(List<PgFilter> filters);
-
-  /// What the engine believes the table's row count is, in one cheap
-  /// query, or null where it keeps no such number.
-  String? estimateQuery(String schema, String table);
+  bool get needsValue => this != isNull && this != isNotNull;
 }
 
-class PostgresDialect extends SqlDialect {
-  const PostgresDialect();
-
-  @override
-  String identifier(String name) => pgIdentifier(name);
-
-  @override
-  String literal(String? value) => pgLiteral(value);
-
-  @override
-  List<String> conditions(List<PgFilter> filters) => pgConditions(filters);
-
-  @override
-  String estimateQuery(String schema, String table) =>
-      'SELECT reltuples::bigint FROM pg_class '
-      'WHERE oid = to_regclass(${pgLiteral(this.table(schema, table))})';
-}
+/// One row of the filter bar: its tick, the column, what it asks, the value.
+typedef SqlFilter = ({bool on, String column, SqlOp op, String value});
 
 /// A column's order: [desc] false is ascending.
 typedef SqlSort = ({String column, bool desc});
@@ -71,9 +59,14 @@ const sqlPageSizes = [50, 100, 300, 500, 1000];
 
 const sqlDefaultPageSize = 100;
 
+/// A filter row that asks nothing: ticked off, or nothing filled in.
+bool _idle(SqlFilter f) =>
+    !f.on || (f.column.isEmpty && f.value.isEmpty && f.op.needsValue);
+
 /// Where in the table, in what order and under which conditions.
 class SqlTableView {
   const SqlTableView({
+    required this.dialect,
     required this.schema,
     required this.table,
     this.filters = const [],
@@ -81,25 +74,25 @@ class SqlTableView {
     this.sort,
   });
 
+  final SqlDialect dialect;
   final String schema;
   final String table;
-  final List<PgFilter> filters;
+  final List<SqlFilter> filters;
 
   /// Whether the filters are joined by OR rather than AND.
   final bool any;
   final SqlSort? sort;
 
-  /// Whether any ticked, filled-in row narrows what is read: a count of
-  /// the whole table is no longer the count of this view.
-  bool get filtered => filters.any(
-    (f) => f.on && !(f.column.isEmpty && f.value.isEmpty),
-  );
+  /// Whether any ticked, filled-in row narrows what is read: the estimate
+  /// of the whole table is no longer the size of this view.
+  bool get filtered => filters.any((f) => !_idle(f));
 
   SqlTableView copyWith({
-    List<PgFilter>? filters,
+    List<SqlFilter>? filters,
     bool? any,
     SqlSort? Function()? sort,
   }) => SqlTableView(
+    dialect: dialect,
     schema: schema,
     table: table,
     filters: filters ?? this.filters,
@@ -107,29 +100,74 @@ class SqlTableView {
     sort: sort == null ? this.sort : sort(),
   );
 
-  String _where(SqlDialect dialect) {
-    final where = dialect.conditions(filters);
+  String get qualified => dialect.qualified(schema, table);
+
+  String get _where {
+    final where = [
+      for (final (i, f) in filters.indexed)
+        if (!_idle(f)) sqlCondition(dialect, i + 1, f),
+    ];
     return where.isEmpty ? '' : ' WHERE ${where.join(any ? ' OR ' : ' AND ')}';
   }
 
   /// The rows of [page], one more than a page holds: that extra row is how
   /// the next page is known to be there without counting.
-  String pageQuery(SqlPage page, [SqlDialect dialect = const PostgresDialect()]) {
+  String pageQuery(SqlPage page) {
     if (table.isEmpty) {
       throw const DbException('Tap a table in the list to read it.');
     }
     final order = sort == null
         ? ''
-        : ' ORDER BY ${dialect.identifier(sort!.column)} '
+        : ' ORDER BY ${dialect.quote(sort!.column)} '
               '${sort!.desc ? 'DESC' : 'ASC'}';
-    return 'SELECT * FROM ${dialect.table(schema, table)}'
-        '${_where(dialect)}$order'
-        ' LIMIT ${page.size + 1} OFFSET ${page.size * page.index};';
+    return dialect.page(
+      'SELECT * FROM $qualified$_where$order',
+      limit: page.size + 1,
+      offset: page.size * page.index,
+    );
   }
 
   /// The exact number of rows under the conditions.
-  String countQuery([SqlDialect dialect = const PostgresDialect()]) =>
-      'SELECT count(*) FROM ${dialect.table(schema, table)}${_where(dialect)};';
+  String get countQuery => 'SELECT count(*) FROM $qualified$_where';
+}
+
+/// Filter row [row] (counting from 1) as a condition. Throws a
+/// [DbException] naming a row that is half filled in.
+String sqlCondition(SqlDialect d, int row, SqlFilter f) {
+  if (f.column.isEmpty) {
+    throw DbException('Condition $row has no column picked.');
+  }
+  final column = d.quote(f.column);
+  if (!f.op.needsValue) return '$column ${f.op.sql}';
+  if (f.value.isEmpty) {
+    throw DbException('Condition $row (${f.op.label}) has no value.');
+  }
+  // LIKE takes the value as itself: its own %, _ and the escape are
+  // escaped with !, which every engine reads the same, and the column is
+  // read as text so a number can be searched too.
+  String text(String x) => d.isMysqlFamily
+      ? 'CAST($x AS CHAR)'
+      : d == SqlDialect.sqlite
+      ? 'CAST($x AS TEXT)'
+      : '$x::text';
+  String like(String pattern, {bool not = false}) =>
+      "${text(column)} ${not ? 'NOT ' : ''}LIKE ${d.literal(pattern)} ESCAPE '!'";
+  final escaped = f.value
+      .replaceAll('!', '!!')
+      .replaceAll('%', '!%')
+      .replaceAll('_', '!_');
+  String list() =>
+      '(${[for (final item in f.value.split(',')) d.literal(item.trim())].join(', ')})';
+  return switch (f.op) {
+    SqlOp.contains => like('%$escaped%'),
+    SqlOp.notContains => like('%$escaped%', not: true),
+    SqlOp.startsWith => like('$escaped%'),
+    SqlOp.endsWith => like('%$escaped'),
+    // ponytail: a comma separates the items, so an item cannot hold one.
+    SqlOp.inList => '$column IN ${list()}',
+    SqlOp.notInList => '$column NOT IN ${list()}',
+    _ => '$column ${f.op.sql} ${d.literal(f.value)}',
+  };
 }
 
 /// How many rows a view holds, as far as is known.
@@ -144,14 +182,6 @@ class SqlTotal {
   int? pages(int size) => rows == null ? null : (rows! + size - 1) ~/ size;
 }
 
-/// The count a one-cell result holds, or null where it holds none that
-/// reads: PostgreSQL's reltuples is -1 for a table never analysed.
-int? readCount(DbResult result) {
-  final cell = result.rows.firstOrNull?.firstOrNull;
-  final n = cell == null ? null : int.tryParse(cell);
-  return n == null || n < 0 ? null : n;
-}
-
 /// The paging text of the status bar: `1 / 1.240`, `≈ 1 / 1.240` when the
 /// total is an estimate, or just the page where it is not known.
 String pageLabel(int index, int size, SqlTotal total) {
@@ -159,4 +189,75 @@ String pageLabel(int index, int size, SqlTotal total) {
   if (pages == null) return '${index + 1}';
   final shown = pages < index + 1 ? index + 1 : pages;
   return '${total.exact ? '' : '≈ '}${index + 1} / $shown';
+}
+
+/// A table the browser edits, as the catalog describes it: its columns
+/// (the result's columns are the table's, name for name) and which of them
+/// make the primary key.
+typedef SqlEditTarget = ({
+  SqlDialect dialect,
+  String schema,
+  String table,
+  List<String> columns,
+  List<int> key,
+});
+
+/// The statements that make [changes] to [rows] of [t], in the order they
+/// run: deletes, updates, then inserts, each row found by its primary key as
+/// it was read. This text is what the preview shows and what is sent.
+List<String> sqlStatements(
+  SqlEditTarget t,
+  DbChanges changes,
+  List<List<String?>> rows,
+) {
+  final d = t.dialect;
+  final name = d.qualified(t.schema, t.table);
+  String col(int c) => d.quote(t.columns[c]);
+  String where(int r) => [
+    for (final c in t.key)
+      rows[r][c] == null
+          ? '${col(c)} IS NULL'
+          : '${col(c)} = ${d.literal(rows[r][c])}',
+  ].join(' AND ');
+  return [
+    for (final r in changes.deleted.toList()..sort())
+      'DELETE FROM $name WHERE ${where(r)};',
+    for (final r in changes.updated.toList()..sort())
+      'UPDATE $name SET ${[
+        for (final MapEntry(key: c, :value) in changes.edits[r]!.entries) '${col(c)} = ${d.literal(value)}',
+      ].join(', ')} WHERE ${where(r)};',
+    for (final cells in changes.added)
+      cells.isEmpty
+          ? (d.isMysqlFamily
+                ? 'INSERT INTO $name () VALUES ();'
+                : 'INSERT INTO $name DEFAULT VALUES;')
+          : 'INSERT INTO $name '
+                '(${[for (final c in cells.keys) col(c)].join(', ')}) '
+                'VALUES (${[for (final v in cells.values) d.literal(v)].join(', ')});',
+  ];
+}
+
+/// A copy of row [r] for Duplicate: every column but the primary key, which
+/// the database makes.
+Map<int, String?> duplicateOf(
+  List<List<String?>> rows,
+  int r,
+  Iterable<int> key,
+) => {
+  for (var c = 0; c < rows[r].length; c++)
+    if (!key.contains(c)) c: rows[r][c],
+};
+
+/// What the safety layer is asked before statements that change data go
+/// out: the exact statements and the table they change. True lets them go;
+/// false means the user said no, or could not be asked.
+typedef SqlWriteGate = Future<bool> Function(SqlWrite write);
+
+class SqlWrite {
+  const SqlWrite({required this.statements, required this.target});
+
+  final List<String> statements;
+
+  /// `schema.table`, for the confirmation's words.
+  final String target;
 }
