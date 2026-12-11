@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -128,6 +129,22 @@ type env struct {
 	Ev  map[string]any
 }
 
+var headRe = regexp.MustCompile(`^\{"seq":(\d+),"ev":\{"type":"([a-z_]+)"`)
+
+// bigHead builds an env from the start of an oversized line.
+func bigHead(line []byte) env {
+	n := len(line)
+	if n > 200 {
+		n = 200
+	}
+	m := headRe.FindSubmatch(line[:n])
+	if m == nil {
+		return env{}
+	}
+	seq, _ := strconv.ParseUint(string(m[1]), 10, 64)
+	return env{Seq: seq, Ev: map[string]any{"type": string(m[2])}}
+}
+
 func (e env) typ() string {
 	if s, ok := e.Ev["type"].(string); ok {
 		return s
@@ -167,7 +184,15 @@ func (r *rig) attachArgs(args []string) *attached {
 			line, err := br.ReadBytes('\n')
 			if len(line) > 0 {
 				var e env
-				if json.Unmarshal(line, &e) == nil {
+				if len(line) > 64<<10 {
+					// Huge payload lines: reading just the head keeps this
+					// helper from becoming the bottleneck (the race detector
+					// makes a full parse of 30 MB very slow).
+					e = bigHead(line)
+				} else if json.Unmarshal(line, &e) != nil {
+					e = env{}
+				}
+				if e.Ev != nil {
 					a.mu.Lock()
 					a.seen = append(a.seen, e)
 					a.mu.Unlock()
@@ -503,9 +528,17 @@ func TestSlowClientDoesNotStallOthers(t *testing.T) {
 	for i := 0; i < 3; i++ { // ~30 MB of output, more than a client queue holds
 		good.user(fmt.Sprintf("BIG %d", i))
 	}
+	defer func() {
+		if t.Failed() {
+			t.Logf("good client saw %d events: %v", len(good.snapshot()), types(good.snapshot()))
+		}
+	}()
 	waitFor(t, "three big results on the good client", 60*time.Second, func() bool {
 		n := 0
 		for _, e := range good.snapshot() {
+			if e.typ() == "relay:dropped" {
+				t.Fatalf("the reading client was dropped: %v", e.Ev)
+			}
 			if resultText("big done")(e) {
 				n++
 			}
