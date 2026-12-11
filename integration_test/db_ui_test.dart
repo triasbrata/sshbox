@@ -321,9 +321,14 @@ void main() {
       '${find.byType(StringEditor).evaluate().length}, editable: '
       '${find.byType(EditableText).evaluate().length}',
     );
-    await tester.tap(field.last);
+    final mine = find.descendant(
+      of: find.byType(StringEditor),
+      matching: find.byType(EditableText),
+    );
+    await tester.tap(mine.first);
     await tester.pump(const Duration(milliseconds: 300));
     tester.testTextInput.enterText('bye');
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pump();
     await _tap(tester, _button('Save now'), 'Save now');
     await _until(tester, () => !_on(_button('Save now')), 'the save');
