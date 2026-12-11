@@ -4978,6 +4978,12 @@ touch '${done.path}'
         );
       } catch (_) {
         debugPrint('ADE terminal text: ${_text(view)}');
+        debugPrint(
+          'ADE tmux: ${await adeSh('env -u TMUX_TMPDIR tmux ls; '
+              'for s in \$(env -u TMUX_TMPDIR tmux ls -F "#{session_name}"); do '
+              'env -u TMUX_TMPDIR tmux capture-pane -p -t "\$s"; done; '
+              'echo HOME=\$HOME; ls -ld ~/.config 2>&1')}',
+        );
         rethrow;
       }
       const tmux = 'env -u TMUX_TMPDIR tmux';
@@ -5085,15 +5091,27 @@ touch '${done.path}'
         'the second agent',
       );
       await adeSend(tester, 'EXIT3 giraffe');
-      await _until(
-        tester,
-        () => find
-            .bySemanticsLabel(RegExp(r'zed, stopped$'))
-            .evaluate()
-            .isNotEmpty,
-        'zed to show as stopped',
-        timeout: const Duration(seconds: 40),
-      );
+      try {
+        await _until(
+          tester,
+          () => find
+              .bySemanticsLabel(RegExp(r'zed, stopped$'))
+              .evaluate()
+              .isNotEmpty,
+          'zed to show as stopped',
+          timeout: const Duration(seconds: 40),
+        );
+      } catch (_) {
+        debugPrint(
+          'ADE chips: ${[
+            for (final w in find.byWidgetPredicate((w) => w is Semantics && (w.properties.label ?? '').contains(', ')).evaluate().map((e) => e.widget as Semantics)) w.properties.label,
+          ]}',
+        );
+        debugPrint(
+          'ADE list: ${await adeSh('$adeHome/.local/share/jeansh/jeansh-agent list')}',
+        );
+        rethrow;
+      }
       final zed = adeAgents(await adeWsFile()).firstWhere((a) => a['name'] == 'zed');
       await adeTranscript('${zed['session']}', [
         (role: 'user', uuid: 'z-1', content: 'EXIT3 giraffe'),
@@ -5224,8 +5242,6 @@ touch '${done.path}'
             .first,
         'edits',
       );
-      await tester.tap(find.text('Ask for each tool'));
-      await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(_label('Accept edits').last);
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(_label('Add agent'));
