@@ -65,7 +65,7 @@ String _fold(String path) {
 List<ChangedFile> changedFiles(List<ChatEntry> entries, {String root = '/'}) {
   final byPath = <String, ChangedFile>{};
   for (final (i, e) in entries.indexed) {
-    if (e is! ChatToolRun || !e.done || e.failed) continue;
+    if (e is! ChatToolRun || !e.done) continue;
     final input = e.input;
     String? file;
     final edits = <FileEdit>[];
