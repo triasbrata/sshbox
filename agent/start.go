@@ -145,12 +145,33 @@ func cmdStart(args []string) int {
 	}
 }
 
-func printRunning(dir, agent string) int {
-	m, err := readMeta(dir)
-	if err != nil {
-		return fail(1, "start: agent is running but has no meta: %v", err)
+// metaWait is how long a start waits for the meta of an agent that holds its
+// lock but is still setting up (JEANSH_AGENT_META_WAIT overrides, for tests).
+func metaWait() time.Duration {
+	if d, err := time.ParseDuration(os.Getenv("JEANSH_AGENT_META_WAIT")); err == nil && d > 0 {
+		return d
 	}
-	return printJSON(map[string]any{"session_id": m.SessionID, "agent": agent})
+	return 5 * time.Second
+}
+
+func printRunning(dir, agent string) int {
+	deadline := time.Now().Add(metaWait())
+	for {
+		m, err := readMeta(dir)
+		if err == nil && m.SessionID != "" {
+			return printJSON(map[string]any{"session_id": m.SessionID, "agent": agent})
+		}
+		if !agentRunning(dir) {
+			return fail(1, "start: the agent stopped before it wrote its meta")
+		}
+		if time.Now().After(deadline) {
+			if err == nil {
+				err = fmt.Errorf("no session id yet")
+			}
+			return fail(1, "start: agent is running but has no meta after %v: %v", metaWait(), err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // validSession accepts what Claude Code uses for session ids: a UUID.
