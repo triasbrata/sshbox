@@ -441,10 +441,18 @@ class _StringEditorState extends State<StringEditor> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-          child: TuiSelect<ValueFormat>(
-            options: [for (final f in ValueFormat.values) (f, f.label)],
-            value: _format,
-            onChanged: _pick,
+          child: Row(
+            children: [
+              Expanded(
+                child: TuiSelect<ValueFormat>(
+                  options: [for (final f in ValueFormat.values) (f, f.label)],
+                  value: _format,
+                  onChanged: _pick,
+                ),
+              ),
+              if (dirty)
+                TuiButton(label: 'Save now', onPressed: _busy ? null : _save),
+            ],
           ),
         ),
         Expanded(
@@ -634,14 +642,16 @@ class _TableEditorState extends State<TableEditor> {
     if (_kind == TableKind.list && column == 0) return;
     final isScore = _kind == TableKind.zset && column == 1;
     final current = column == 0 ? r.a : r.b;
-    final text = await askText(
+    // One edit and nothing else pending can be written at once.
+    final answer = await askEdit(
       context,
       title: isScore ? 'Score' : (column == 0 ? _kind.first : 'Value'),
       label: isScore ? 'A number, like 1.5' : 'New value',
       initial: current,
-      confirm: 'Set',
+      offerNow: _pending == 0 || (r.changed && _pending == 1),
     );
-    if (text == null || !mounted) return;
+    if (answer == null || !mounted) return;
+    final text = answer.text;
     if (isScore && double.tryParse(text.trim()) == null) {
       showToast(
         context,
@@ -657,6 +667,7 @@ class _TableEditorState extends State<TableEditor> {
       r.b = isScore ? text.trim() : text;
     }
     _touch();
+    if (answer.now && _pending == 1) await _save();
   }
 
   Future<void> _add({bool head = false}) async {

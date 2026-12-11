@@ -98,8 +98,36 @@ Future<String?> askText(
   ),
 );
 
+/// What a one-value edit answers: the text, and whether it is to be written
+/// at once ("Save now") rather than left pending.
+typedef EditAnswer = ({String text, bool now});
+
+/// [askText] for editing one value: with [offerNow] there is a "Save now"
+/// beside "Set", and Enter means Save now.
+Future<EditAnswer?> askEdit(
+  BuildContext context, {
+  required String title,
+  required String label,
+  String initial = '',
+  bool offerNow = true,
+}) => showDialog<EditAnswer>(
+  context: context,
+  builder: (_) => _AskDialog(
+    title: title,
+    label: label,
+    initial: initial,
+    hint: null,
+    helper: null,
+    confirm: 'Set',
+    offerNow: offerNow,
+    asEdit: true,
+  ),
+);
+
 class _AskDialog extends StatefulWidget {
   const _AskDialog({
+    this.offerNow = false,
+    this.asEdit = false,
     required this.title,
     required this.label,
     required this.initial,
@@ -114,6 +142,8 @@ class _AskDialog extends StatefulWidget {
   final String? hint;
   final String? helper;
   final String confirm;
+  final bool offerNow;
+  final bool asEdit;
 
   @override
   State<_AskDialog> createState() => _AskDialogState();
@@ -139,8 +169,13 @@ class _AskDialogState extends State<_AskDialog> {
       ),
       TuiButton(
         label: widget.confirm,
-        onPressed: () => Navigator.pop(context, _controller.text),
+        variant: widget.offerNow
+            ? TuiButtonVariant.ghost
+            : TuiButtonVariant.primary,
+        onPressed: () => _done(false),
       ),
+      if (widget.offerNow)
+        TuiButton(label: 'Save now', onPressed: () => _done(true)),
     ],
     child: TuiField(
       label: widget.label,
@@ -149,8 +184,13 @@ class _AskDialogState extends State<_AskDialog> {
       helper: widget.helper,
       autofocus: true,
       autocorrect: false,
-      onSubmitted: (v) => Navigator.pop(context, v),
+      onSubmitted: (_) => _done(widget.offerNow),
     ),
+  );
+
+  void _done(bool now) => Navigator.pop<Object>(
+    context,
+    widget.asEdit ? (text: _controller.text, now: now) : _controller.text,
   );
 }
 

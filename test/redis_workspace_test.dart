@@ -428,4 +428,71 @@ void main() {
       expect(find.text('plain'), findsNothing);
     },
   );
+
+  testWidgets('Save now writes one edited value at once through the gate; a '
+      'refusal sends nothing and leaves it pending', (tester) async {
+    final ops = _Ops();
+    final gate = _Gate();
+    await _pump(tester, ops, gate);
+    await tester.tap(find.text('h'));
+    await tester.pumpAndSettle();
+
+    // Refused (read-only): checked, not sent, still pending.
+    gate.allow = false;
+    await tester.tap(find.text('ann'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'bob');
+    await tester.tap(findTuiButton('Save now'));
+    await tester.pumpAndSettle();
+    expect(gate.checked.last, ['HSET h name bob']);
+    expect(ops.executed, isEmpty);
+    expect(find.text('1 unsaved change'), findsOneWidget);
+
+    // Allowed: Enter in the editor is Save now.
+    gate.allow = true;
+    await tester.tap(find.text('bob'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'cy');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(ops.executed.single, [
+      ['HSET', 'h', 'name', 'cy'],
+    ]);
+
+    // With another change already pending there is no Save now.
+    await tester.tap(find.text('age'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('3'));
+    await tester.pumpAndSettle();
+    expect(findTuiButton('Save now'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, '4');
+    await tester.tap(findTuiButton('Set'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ann'));
+    await tester.pumpAndSettle();
+    expect(findTuiButton('Save now'), findsNothing);
+  });
+
+  testWidgets('a string edit offers Save now beside the format row', (
+    tester,
+  ) async {
+    final ops = _Ops();
+    final gate = _Gate()..allow = false;
+    await _pump(tester, ops, gate);
+    await tester.tap(find.text('plain'));
+    await tester.pumpAndSettle();
+    expect(findTuiButton('Save now'), findsNothing);
+    await tester.enterText(find.byType(TextField).last, 'bye');
+    await tester.pumpAndSettle();
+    await tester.tap(findTuiButton('Save now'));
+    await tester.pumpAndSettle();
+    expect(gate.checked.single, ['SET plain bye KEEPTTL']);
+    expect(ops.executed, isEmpty);
+    gate.allow = true;
+    await tester.tap(findTuiButton('Save now'));
+    await tester.pumpAndSettle();
+    expect(ops.executed.single, [
+      ['SET', 'plain', 'bye', 'KEEPTTL'],
+    ]);
+  });
 }
