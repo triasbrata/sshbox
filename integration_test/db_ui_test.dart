@@ -17,6 +17,7 @@ import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/db/safety/safety_settings.dart';
 import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/ui/tui.dart' show TuiDialog;
 
 const _step = Duration(milliseconds: 100);
 
@@ -171,6 +172,61 @@ DbConnection _db(
   safety: safety,
 );
 
+Future<String> _psql(String sql) async {
+  final r = await Process.run('docker', [
+    'exec',
+    'dbe2e-pg',
+    'psql',
+    '-U',
+    'postgres',
+    '-d',
+    'jeansh',
+    '-At',
+    '-c',
+    sql,
+  ]);
+  return (r.stdout as String).trim();
+}
+
+Future<void> _openPeople(
+  WidgetTester tester, {
+  DbSafety safety = const DbSafety(),
+  String name = 'PG e2e',
+}) async {
+  await _launchWith(tester, [
+    (
+      _db(
+        'p',
+        DbKind.postgres,
+        _pgPort,
+        user: 'postgres',
+        database: 'jeansh',
+        name: name,
+        safety: safety,
+      ),
+      'pgsecret',
+    ),
+  ], name);
+  await _until(tester, () => _on(_has('people', exact: true)), 'the tables');
+  await tester.tap(_has('people', exact: true).first);
+  await _until(tester, () => _on(_has('person1', exact: true)), 'the rows');
+}
+
+/// Edits the cell showing [from] to [to] through the cell dialog.
+Future<void> _editCell(WidgetTester tester, String from, String to) async {
+  await tester.tap(_has(from, exact: true).first);
+  await tester.pumpAndSettle(_step);
+  await tester.enterText(
+    find.descendant(
+      of: find.byType(TuiDialog),
+      matching: find.byType(TextField),
+    ),
+    to,
+  );
+  await tester.tap(find.bySemanticsLabel('OK'));
+  await tester.pumpAndSettle(_step);
+}
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -305,5 +361,137 @@ void main() {
     );
     final prev = _iconButton('Previous page');
     expect(tester.widget<IconButton>(prev).onPressed, isNotNull);
+  });
+
+  // ---- db-sql 2: sort ----------------------------------------------------
+  _test('PostgreSQL: a header sorts up, down, then not at all', (tester) async {
+    await _openPeople(tester);
+    final asc = find.byKey(const ValueKey('sort-asc'));
+    final desc = find.byKey(const ValueKey('sort-desc'));
+    await tester.tap(_has('id', exact: true).first);
+    await _until(tester, () => _on(asc), 'the ascending arrow');
+    expect(_on(desc), isFalse);
+    await tester.tap(_has('id', exact: true).first);
+    await _until(tester, () => _on(desc), 'the descending arrow');
+    expect(_on(asc), isFalse);
+    expect(_on(_has('person250', exact: true)), isTrue);
+    await tester.tap(_has('id', exact: true).first);
+    await _until(tester, () => !_on(desc), 'no sort');
+    expect(_on(asc), isFalse);
+    expect(_on(_has('person1', exact: true)), isTrue);
+  });
+
+  // ---- db-sql 4: an edit waits, previews, discards, saves --------------------
+  _test('PostgreSQL: an edit waits as a preview; Discard changes nothing; Save '
+      'writes it', (tester) async {
+    await _openPeople(tester);
+    await _editCell(tester, 'person2', 'renamed');
+    expect(_on(_has('1 unsaved change')), isTrue);
+    // Nothing was sent yet.
+    expect(await _psql("select name from people where id = 2"), 'person2');
+    await _tap(tester, _button('Preview SQL'), 'Preview SQL');
+    await _until(
+      tester,
+      () => _on(find.byKey(const ValueKey('sql-preview'))),
+      'the preview',
+    );
+    final sql =
+        (find.byKey(const ValueKey('sql-preview')).evaluate().first.widget
+                as SelectableText)
+            .data;
+    expect(sql, contains('UPDATE "public"."people" SET "name" = E\'renamed\''));
+    expect(sql, contains('WHERE "id" = E\'2\''));
+    await _tap(tester, _button('Discard'), 'Discard');
+    await _until(tester, () => !_on(_has('1 unsaved change')), 'Discard');
+    expect(await _psql("select name from people where id = 2"), 'person2');
+    expect(_on(_has('renamed', exact: true)), isFalse);
+    // Now for real.
+    await _editCell(tester, 'person2', 'renamed');
+    await _tap(tester, _button('Save'), 'Save');
+    await _until(
+      tester,
+      () => !_on(_has('1 unsaved change')),
+      'the save to finish',
+    );
+    expect(await _psql("select name from people where id = 2"), 'renamed');
+    await _psql("update people set name = 'person2' where id = 2");
+  });
+
+  // ---- db-safe: level 3 asks with the exact command; Cancel changes nothing --
+  _test('PostgreSQL level 3: Save asks with the exact UPDATE; Cancel keeps '
+      'the row, Send writes it', (tester) async {
+    await _openPeople(
+      tester,
+      name: 'PG staging',
+      safety: const DbSafety(env: DbEnvironment.staging, level: 3),
+    );
+    await _editCell(tester, 'person3', 'gated');
+    await _tap(tester, _button('Save'), 'Save');
+    await _until(tester, () => _on(find.byType(TuiDialog)), 'the confirmation');
+    expect(_on(_has('UPDATE "public"."people"')), isTrue);
+    expect(_on(_has('1 row')), isTrue);
+    await _tap(tester, _button('Cancel'), 'Cancel');
+    await _until(tester, () => !_on(find.byType(TuiDialog)), 'the dialog gone');
+    expect(await _psql("select name from people where id = 3"), 'person3');
+    expect(_on(_has('1 unsaved change')), isTrue);
+    await _tap(tester, _button('Save'), 'Save');
+    await _until(tester, () => _on(find.byType(TuiDialog)), 'the dialog');
+    await _tap(tester, _button('Send'), 'Send');
+    await _until(
+      tester,
+      () => !_on(_has('1 unsaved change')),
+      'the write to finish',
+    );
+    expect(await _psql("select name from people where id = 3"), 'gated');
+    await _psql("update people set name = 'person3' where id = 3");
+  });
+
+  // ---- SQLite (DB-SQL-19) -------------------------------------------------
+  _test('SQLite: a file on the host opens through sqlite3 and lists its rows', (
+    tester,
+  ) async {
+    await _launchWith(tester, [
+      (
+        DbConnection(
+          id: 's',
+          kind: DbKind.sqlite,
+          hostId: _hostId,
+          name: 'SQLite e2e',
+          port: 0,
+          database: '/home/e2e/db/shop.sqlite',
+        ),
+        '',
+      ),
+    ], 'SQLite e2e');
+    await _until(tester, () => _on(_has('people', exact: true)), 'the tables');
+    await tester.tap(_has('people', exact: true).first);
+    await _until(tester, () => _on(_has('ann', exact: true)), 'the rows');
+    expect(_on(_has('sqlite3')), isFalse); // no "missing sqlite3" notice
+  });
+
+  _test('SQLite: a missing file says so and lists nothing', (tester) async {
+    await _launchWith(tester, [
+      (
+        DbConnection(
+          id: 's',
+          kind: DbKind.sqlite,
+          hostId: _hostId,
+          name: 'SQLite none',
+          port: 0,
+          database: '/home/e2e/db/nope.sqlite',
+        ),
+        '',
+      ),
+    ], 'SQLite none');
+    await _until(
+      tester,
+      () =>
+          _on(_has('unable to open')) ||
+          _on(_has('no such')) ||
+          _on(_has('not found')) ||
+          _on(_has('Could not')),
+      'a refusal',
+    );
+    expect(_on(_has('people', exact: true)), isFalse);
   });
 }
