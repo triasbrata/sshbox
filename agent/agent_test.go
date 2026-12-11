@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -128,6 +129,22 @@ type env struct {
 	Ev  map[string]any
 }
 
+var headRe = regexp.MustCompile(`^\{"seq":(\d+),"ev":\{"type":"([a-z_]+)"`)
+
+// bigHead builds an env from the start of an oversized line.
+func bigHead(line []byte) env {
+	n := len(line)
+	if n > 200 {
+		n = 200
+	}
+	m := headRe.FindSubmatch(line[:n])
+	if m == nil {
+		return env{}
+	}
+	seq, _ := strconv.ParseUint(string(m[1]), 10, 64)
+	return env{Seq: seq, Ev: map[string]any{"type": string(m[2])}}
+}
+
 func (e env) typ() string {
 	if s, ok := e.Ev["type"].(string); ok {
 		return s
@@ -167,7 +184,15 @@ func (r *rig) attachArgs(args []string) *attached {
 			line, err := br.ReadBytes('\n')
 			if len(line) > 0 {
 				var e env
-				if json.Unmarshal(line, &e) == nil {
+				if len(line) > 64<<10 {
+					// Huge payload lines: reading just the head keeps this
+					// helper from becoming the bottleneck (the race detector
+					// makes a full parse of 30 MB very slow).
+					e = bigHead(line)
+				} else if json.Unmarshal(line, &e) != nil {
+					e = env{}
+				}
+				if e.Ev != nil {
 					a.mu.Lock()
 					a.seen = append(a.seen, e)
 					a.mu.Unlock()
@@ -503,9 +528,17 @@ func TestSlowClientDoesNotStallOthers(t *testing.T) {
 	for i := 0; i < 3; i++ { // ~30 MB of output, more than a client queue holds
 		good.user(fmt.Sprintf("BIG %d", i))
 	}
+	defer func() {
+		if t.Failed() {
+			t.Logf("good client saw %d events: %v", len(good.snapshot()), types(good.snapshot()))
+		}
+	}()
 	waitFor(t, "three big results on the good client", 60*time.Second, func() bool {
 		n := 0
 		for _, e := range good.snapshot() {
+			if e.typ() == "relay:dropped" {
+				t.Fatalf("the reading client was dropped: %v", e.Ev)
+			}
 			if resultText("big done")(e) {
 				n++
 			}
@@ -904,5 +937,52 @@ func TestWorkspaceRejectsBadInput(t *testing.T) {
 	}
 	if l, _ := r.run(nil, "ws", "list"); l != `{"workspaces":[]}` {
 		t.Errorf("a refused put left something: %s", l)
+	}
+}
+
+// A client that merely lags behind a burst of small events (a loaded host, a
+// slow link, a busy app) must not be dropped: only a client that falls a
+// whole byte budget behind is. Before, 1024 queued lines was the limit, so
+// 5000 small events fell over any reader that paused for a moment.
+func TestLaggingReaderSurvivesBurst(t *testing.T) {
+	r := newRig(t)
+	r.start("w", "t")
+	driver := r.attach("driver")
+	driver.mustWait("live", isType("relay:live"))
+
+	lag := r.cmd("attach", "--ws", "w", "--tab", "t", "--label", "lagging")
+	lin, _ := lag.StdinPipe()
+	lout, _ := lag.StdoutPipe()
+	if err := lag.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { lin.Close(); lag.Process.Kill(); lag.Wait() })
+	time.Sleep(300 * time.Millisecond)
+
+	driver.user("MANY")
+	driver.mustWait("many done on the driver", resultText("many done"))
+	time.Sleep(500 * time.Millisecond) // the lagging reader has read nothing yet
+
+	br := bufio.NewReaderSize(lout, 1<<20)
+	events, dropped, done := 0, false, false
+	deadline := time.Now().Add(30 * time.Second)
+	for !done && time.Now().Before(deadline) {
+		line, err := br.ReadBytes('\n')
+		if len(line) > 0 {
+			var e env
+			if json.Unmarshal(line, &e) == nil {
+				events++
+				if e.typ() == "relay:dropped" {
+					dropped = true
+				}
+				done = resultText("many done")(e)
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	if dropped || !done {
+		t.Fatalf("lagging reader: dropped=%v sawResult=%v after %d events", dropped, done, events)
 	}
 }

@@ -61,7 +61,7 @@ Permissions: every control request from Claude goes to all clients; the first
 `answered`; later ones are dropped (that client gets `dropped_answer`). Nothing is
 ever auto-allowed.
 
-Every client has a bounded queue (1024 lines / 16 MiB). One that does not read is
+Every client has a bounded queue (16384 lines / 16 MiB; a lone bigger line is still accepted). One that does not read is
 sent `dropped` and disconnected — it never delays Claude or the others — and
 reattaches with `--from <last seq + 1>`.
 

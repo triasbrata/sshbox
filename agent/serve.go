@@ -23,7 +23,7 @@ import (
 const (
 	defaultLogMax  = 16 << 20 // per segment; the replay window is one to two segments
 	maxInputLine   = 32 << 20 // one line a client may send
-	queueLines     = 1024     // per-client queue, lines
+	queueLines     = 16384    // per-client queue, lines (a burst of small events must fit)
 	queueBytes     = 16 << 20 // per-client queue, bytes
 	userEchoLimit  = 256 << 10
 	rawLineLimit   = 64 << 10
@@ -586,7 +586,9 @@ func (s *server) enqueueLocked(c *client, line []byte) {
 	if c.dropped.Load() {
 		return
 	}
-	if c.bytes.Add(int64(len(line))) > queueBytes {
+	// A single line is always accepted, however big; the byte budget bounds
+	// what piles up behind it.
+	if c.bytes.Add(int64(len(line))) > queueBytes && c.bytes.Load() > int64(len(line)) {
 		s.dropLocked(c)
 		return
 	}
