@@ -14,6 +14,7 @@ import 'postgres.dart';
 import 'postgres_engine.dart';
 import 'sql_engine.dart';
 import 'redis.dart';
+import 'safety/safety_settings.dart';
 import 'wire.dart';
 
 enum DbKind {
@@ -44,6 +45,7 @@ class DbConnection {
     required this.port,
     this.user = '',
     this.database = '',
+    this.safety = const DbSafety(),
   });
 
   final String id;
@@ -61,6 +63,10 @@ class DbConnection {
   /// PostgreSQL's database, MongoDB's authentication database, Redis's
   /// database number.
   final String database;
+
+  /// Environment tag, read-only switch and safe-mode level. A connection saved
+  /// before these existed opens writable at level 1.
+  final DbSafety safety;
 
   static String passwordKey(String id) => 'sshbox.db.password.$id';
 
@@ -83,6 +89,7 @@ class DbConnection {
     'port': port,
     'user': user,
     'database': database,
+    'safety': safety.toJson(),
   };
 
   factory DbConnection.fromJson(Map<String, dynamic> json) {
@@ -99,6 +106,7 @@ class DbConnection {
       port: json['port'] as int? ?? kind.port,
       user: json['user'] as String? ?? '',
       database: json['database'] as String? ?? '',
+      safety: DbSafety.fromJson(json['safety']),
     );
   }
 }
