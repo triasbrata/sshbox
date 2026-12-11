@@ -26,4 +26,13 @@ void main() {
     final json = host.toJson()..remove('recordPanes');
     expect(HostProfile.fromJson(json).recordPanes, isTrue);
   });
+
+  test('Agent mode is off for a new host and survives a save', () {
+    expect(host.agentMode, isFalse);
+    final back = HostProfile.fromJson(host.copyWith(agentMode: true).toJson());
+    expect(back.agentMode, isTrue);
+    expect(back.copyWith(useTmux: true).agentMode, isTrue);
+    final json = host.toJson()..remove('agentMode');
+    expect(HostProfile.fromJson(json).agentMode, isFalse);
+  });
 }

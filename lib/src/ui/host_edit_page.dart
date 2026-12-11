@@ -230,6 +230,7 @@ class _HostEditPageState extends State<HostEditPage> {
   late SshAuthMethod _authMethod;
   late bool _forwardPorts;
   late bool _useTmux;
+  late bool _agentMode;
   late bool _recordPanes;
   late bool _installOpenCommand;
   late String _jumpHostId;
@@ -264,6 +265,7 @@ class _HostEditPageState extends State<HostEditPage> {
     _authMethod = existing?.authMethod ?? SshAuthMethod.password;
     _forwardPorts = existing?.forwardPorts ?? false;
     _useTmux = existing?.useTmux ?? false;
+    _agentMode = existing?.agentMode ?? false;
     _recordPanes = existing?.recordPanes ?? false;
     _installOpenCommand =
         existing?.installOpenCommand ?? installOpenCommandDefault;
@@ -568,6 +570,7 @@ class _HostEditPageState extends State<HostEditPage> {
       fileRoot: _fileRoot.text.trim(),
       forwardPorts: _forwardPorts,
       useTmux: _useTmux,
+      agentMode: _agentMode,
       recordPanes: _recordPanes,
       installOpenCommand: _installOpenCommand,
       jumpHostId: _jumpHostId,
@@ -792,6 +795,21 @@ class _HostEditPageState extends State<HostEditPage> {
                             'the host.',
                         value: _useTmux,
                         onChanged: (value) => setState(() => _useTmux = value),
+                      ),
+                      const SizedBox(height: 28),
+                      TuiSwitch(
+                        label: 'Agent mode',
+                        logName: 'Agent mode',
+                        hint:
+                            'Opens this host in its own window for Claude '
+                            'Code agents. Agents and workspaces live on the '
+                            'server, keep working when you close the app, '
+                            'and show up on every device. Installs a small '
+                            'helper, jeansh-agent, in your home folder, '
+                            'after asking.',
+                        value: _agentMode,
+                        onChanged: (value) =>
+                            setState(() => _agentMode = value),
                       ),
                       if (_useTmux) ...[
                         const SizedBox(height: 28),

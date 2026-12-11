@@ -317,6 +317,21 @@ void main() {
       );
     });
 
+    test('an Agent mode window knows its host and is never saved', () async {
+      final runner = _Runner();
+      final set = _set(runner);
+      await set.start();
+      final agent = await set.openNew(agentHost: _plain.copyWith(agentMode: true));
+      final tabs = await set.openNew();
+      expect(agent!.agentHost?.id, 'plain');
+      expect(tabs!.agentHost, isNull);
+      final saved = jsonDecode((await _pref(WindowRegistry.prefsKey))!);
+      expect(
+        [for (final w in saved['windows']) w['key']],
+        ['sshbox.tabs.v1', tabs.key],
+      );
+    });
+
     test('a window\'s tabs are saved under its own key and no other', () async {
       final set = _set(_Runner());
       await set.start();
