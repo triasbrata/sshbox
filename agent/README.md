@@ -14,7 +14,7 @@ Every command prints JSON on stdout; errors are `{"error":"…"}` with a non-zer
 
 | command | |
 |---|---|
-| `version` | `{"version","protocol"}`; the app uploads a newer build when this differs |
+| `version` | `{"version","protocol"}` (`version` is the release's X.Y.Z stamped by build_agent.sh, `dev` when unstamped); the app uploads a newer build when this differs |
 | `start --ws W --tab T --cwd DIR [--name N] [--model M] [--permission-mode M] [--resume ID] [--idle DUR] [-- claude args]` | detaches a daemon, prints `{"session_id","agent"}`, exits 0. Already running: same output, nothing started. New tab: `--session-id <uuid v4> --name N`; resume: `--resume ID` |
 | `attach --ws W --tab T [--from SEQ] [--label L]` | bridges stdin/stdout to the agent (what the app's exec channel runs); stdin closing ends the attach, the agent carries on |
 | `list [--ws W]` | `{"agents":[{ws,tab,session,pid,claude_pid,alive,state,cwd,name,started,exited,exit_code}]}`; `state` is `running`, `sleeping` or `exited` |
@@ -42,6 +42,38 @@ left). Reading never rewrites a v1 file; the next `put` stores v2.
 The host stamps `updated` on every `put`; `--if-updated TS` refuses (exit 3,
 `{"error":"conflict","updated":<stored>}`) unless the stored `updated` equals TS
 (`new` = must not exist yet), so the app reloads.
+
+## Search
+
+`search [--ws W] [--limit N=50] [--] QUERY...` searches the conversations of every
+tab that has a `session` in the workspace files on this host (any schema, sleeping
+and stopped agents included). Output is JSON lines, newest first, then a last line
+`{"done":true,"scanned":N,"truncated":bool}` (`scanned` = transcripts read;
+`truncated` = more hits existed than `--limit`).
+
+Hit: `{ws, ws_name, project, project_name, tab, tab_name, session, model, path,
+uuid, role, time, snippet, match}`. `role` is `user`, `assistant` or `meta`; `uuid`
+is the transcript message uuid (empty for `meta`); `time` is the message's
+timestamp; `path` is the project folder. `snippet` is about 160 characters around
+the first word, whitespace collapsed; `match` is `[[start,end],...]` (end exclusive)
+for every query word inside the snippet, in UTF-16 code units, which is what Dart
+strings index by.
+
+Rules: case-insensitive, every word must occur in the same message. Only what was
+said counts: a user's own text and an assistant's `text` blocks. Tool calls and results,
+thinking, meta lines, sub-agent (sidechain) lines, compact summaries and injected
+`<command-...>` / `<system-reminder>` text are skipped. A `meta` hit means every
+word occurs in the workspace, project or agent name, the model or the folder; its
+snippet is `workspace › project › agent`. A tab whose transcript is missing is
+skipped (it still gets its `meta` hit). Transcripts are found in
+`${CLAUDE_CONFIG_DIR:-~/.claude}/projects/<folder encoded>/<session>.jsonl`, else by
+session id in any project folder; they are only ever read.
+
+Speed: files are streamed, lines that cannot hold the longest ASCII word are skipped
+before JSON decoding, and files are read in parallel. On a 200 MB transcript
+(warm cache, 8 cores) a rare word takes about 35 ms and a phrase that matches a large
+share of all messages about 1.1 s. `JEANSH_AGENT_BENCH=<MB> go test -run TestSearchBenchmark -v`
+measures it.
 
 ## Attach protocol
 

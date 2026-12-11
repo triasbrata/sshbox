@@ -336,6 +336,42 @@ func waitFor(t *testing.T, what string, d time.Duration, f func() bool) {
 
 // ---- tests -----------------------------------------------------------------
 
+// The version the app compares with comes from the release: build_agent.sh
+// stamps it with -X, and a build with no stamp says "dev".
+func TestVersionStamp(t *testing.T) {
+	root, _ := filepath.Abs("..")
+	build := func(ldflags string) string {
+		bin := filepath.Join(t.TempDir(), "ja")
+		args := []string{"build", "-o", bin}
+		if ldflags != "" {
+			args = append(args, "-ldflags", ldflags)
+		}
+		c := exec.Command("go", append(args, ".")...)
+		c.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("build: %v\n%s", err, out)
+		}
+		out, err := exec.Command(bin, "version").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v struct{ Version string }
+		json.Unmarshal(out, &v)
+		return v.Version
+	}
+	if got := build("-X main.Version=1.2.3"); got != "1.2.3" {
+		t.Errorf("stamped build says %q", got)
+	}
+	if got := build(""); got != "dev" {
+		t.Errorf("unstamped build says %q", got)
+	}
+	// the script the release runs passes the stamp through
+	sh, _ := os.ReadFile(filepath.Join(root, "tools", "build_agent.sh"))
+	if !strings.Contains(string(sh), "-X main.Version=$JEANSH_AGENT_VERSION") {
+		t.Error("tools/build_agent.sh no longer stamps the version")
+	}
+}
+
 func TestVersion(t *testing.T) {
 	r := newRig(t)
 	out, code := r.run(nil, "version")
