@@ -349,6 +349,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final terminal = key == LogicalKeyboardKey.keyJ;
     if (!terminal && panel != keys.isShiftPressed) return false;
     if (!mounted || !WindowKey.of(context)) return false;
+    // MUTATION: as before ca4afbc6, a shortcut under the page's own focus.
+    final held = FocusManager.instance.primaryFocus?.context;
+    if (!panel && (held == null || held.findAncestorStateOfType<_AgentWorkspaceViewState>() != this)) return false;
     if (ModalRoute.of(context)?.isCurrent == false) return false;
     if (terminal) {
       final now = agentLayout.terminal;
