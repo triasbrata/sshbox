@@ -88,6 +88,37 @@ void main() {
     );
   });
 
+  testWidgets('a SQLite connection tagged Production saves read-only at 3, '
+      'Development saves writable', (tester) async {
+    tester.view.physicalSize = const Size(900, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final (label, readOnly, level) in [
+      ('Production', true, 3),
+      ('Development', false, 1),
+    ]) {
+      SharedPreferences.setMockInitialValues({});
+      await open(tester, InMemorySecretStore());
+      await tester.tap(findTuiButton('SQLite'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(findTuiButton(label));
+      await tester.tap(findTuiButton(label));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byWidgetPredicate(
+          (w) =>
+              w is TextField && w.decoration?.hintText == '~/data/app.sqlite',
+        ),
+        '/x/a.db',
+      );
+      await tester.tap(find.text('SAVE'));
+      await tester.pumpAndSettle();
+      final saved = (await loadDatabases()).single;
+      expect((saved.safety.readOnly, saved.safety.level), (readOnly, level),
+          reason: label);
+    }
+  });
+
   testWidgets('MySQL keeps the server fields and its 3306', (tester) async {
     tester.view.physicalSize = const Size(900, 1800);
     tester.view.devicePixelRatio = 1;
