@@ -5676,6 +5676,12 @@ touch '${done.path}'
       await tester.tap(_label('Full file'));
       await adeWait(tester, inPanel('first-body'), 'the file read');
       expect(find.byKey(const ValueKey('peek-banner')), findsNothing);
+      await adeWait(
+        tester,
+        adeChip('main, sleeping'),
+        'the agent to sleep before the next message',
+      );
+      await tester.pump(const Duration(seconds: 1));
       await adeSend(tester, 'EDIT notes.txt first-body second-body');
       await adeAnswer(tester, 'edited notes.txt');
       await adeWait(
@@ -5719,6 +5725,12 @@ touch '${done.path}'
         'the peek of the path',
       );
       await adeWait(tester, inPanel('l4'), 'the file read in the peek');
+      await adeWait(
+        tester,
+        adeChip('main, sleeping'),
+        'the agent to sleep before the next message',
+      );
+      await tester.pump(const Duration(seconds: 1));
       await adeSend(tester, 'SAY https://example.com/readme.txt');
       await adeAnswer(tester, 'https://example.com/readme.txt');
       await tester.tap(
