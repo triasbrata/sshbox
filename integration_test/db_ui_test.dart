@@ -527,4 +527,186 @@ void main() {
     await dbUntil(tester, () => rangeText().contains('30'), 'the 30 pending');
     expect(rangeText(), startsWith('1–25'));
   });
+
+  // ---- Home: last used ------------------------------------------------------
+  dbTest('Home: a connection shows "last used" only after it has been opened', (
+    tester,
+  ) async {
+    await dbLaunchWith(
+      tester,
+      [
+        (
+          dbConn(
+            'm',
+            DbKind.mysql,
+            dbMysqlPort,
+            user: 'root',
+            database: 'jeansh',
+            name: 'Last used e2e',
+          ),
+          'mysecret',
+        ),
+      ],
+      'Last used e2e',
+      openCard: false,
+    );
+    await dbUntil(tester, () => dbOn(dbHas('Last used e2e')), 'the card');
+    expect(dbOn(dbHas('last used')), isFalse);
+    await dbTap(tester, dbHas('Last used e2e'), 'the card');
+    await dbUntil(
+      tester,
+      () => dbOn(dbHas('people', exact: true)),
+      'the tables',
+    );
+    await dbTap(tester, dbHas('Home', exact: true), 'the Home tab');
+    await dbUntil(tester, () => dbOn(dbHas('last used')), 'the stamp');
+  });
+
+  // ---- Connection editor: engine tiles move the port ----------------------
+  dbTest('Editor: an engine tile sets that engine\'s default port; SQLite has '
+      'no port', (tester) async {
+    await dbLaunchWith(tester, const [], 'none', openCard: false);
+    await dbTap(tester, dbHas('Add', exact: true), 'Add');
+    await dbTap(tester, dbHas('Database', exact: true), 'Database');
+    Finder port(String v) => find.byWidgetPredicate(
+      (w) => w is TextField && w.controller?.text == v,
+    );
+    await dbUntil(
+      tester,
+      () => dbOn(find.byKey(const ValueKey('engine-mysql'))),
+      'the engine tiles',
+    );
+    await tester.tap(find.byKey(const ValueKey('engine-mysql')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(dbOn(port('3306')), isTrue);
+    expect(dbOn(port('5432')), isFalse);
+    await tester.tap(find.byKey(const ValueKey('engine-postgres')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(dbOn(port('5432')), isTrue);
+    expect(dbOn(port('3306')), isFalse);
+    await tester.tap(find.byKey(const ValueKey('engine-redis')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(dbOn(port('6379')), isTrue);
+    await tester.tap(find.byKey(const ValueKey('engine-sqlite')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(dbOn(port('6379')), isFalse);
+    expect(dbOn(dbHas('File', exact: false)), isTrue);
+  });
+
+  // ---- Redis CLI -----------------------------------------------------------
+  Future<String> redisCli(List<String> args) async =>
+      ((await Process.run('docker', [
+                'exec',
+                'dbe2e-redis',
+                'redis-cli',
+                ...args,
+              ])).stdout
+              as String)
+          .trim();
+
+  dbTest('Redis CLI: Tab completes, a read answers, KEYS asks first (Cancel '
+      'runs nothing, Run KEYS does)', (tester) async {
+    await redisCli(['CONFIG', 'RESETSTAT']);
+    await dbLaunchWith(tester, [
+      (
+        dbConn(
+          'r',
+          DbKind.redis,
+          dbRedisPort,
+          database: '0',
+          name: 'Redis cli',
+        ),
+        '',
+      ),
+    ], 'Redis cli');
+    await dbUntil(tester, () => dbOn(dbHas('user', exact: true)), 'the tree');
+    await dbTap(tester, dbHas('CLI', exact: true), 'the CLI tab');
+    final box = find.byType(TextField).last;
+    await dbUntil(tester, () => dbOn(box), 'the command line');
+    await tester.enterText(box, 'hgeta');
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    expect(tester.widget<TextField>(box).controller!.text, 'HGETALL ');
+    await tester.enterText(box, 'GET plain');
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await dbUntil(tester, () => dbOn(dbHas('hello')), 'the answer');
+    // Up brings the last command back.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    expect(tester.widget<TextField>(box).controller!.text, 'GET plain');
+    // KEYS: asked first; Cancel runs nothing.
+    await tester.enterText(box, 'KEYS *');
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await dbUntil(
+      tester,
+      () => dbOn(dbHas('KEYS blocks the server')),
+      'the warning',
+    );
+    await dbTap(tester, dbButton('cancel'), 'cancel');
+    await dbUntil(
+      tester,
+      () => !dbOn(dbHas('KEYS blocks the server')),
+      'it closing',
+    );
+    expect(
+      await redisCli(['INFO', 'commandstats']),
+      isNot(contains('cmdstat_keys')),
+    );
+    await tester.enterText(box, 'KEYS *');
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await dbUntil(
+      tester,
+      () => dbOn(dbButton('Run KEYS')),
+      'the warning again',
+    );
+    await dbTap(tester, dbButton('Run KEYS'), 'Run KEYS');
+    await dbUntil(tester, () => dbOn(dbHas('user:1')), 'the key list');
+    expect(await redisCli(['INFO', 'commandstats']), contains('cmdstat_keys'));
+  });
+
+  dbTest('Redis: delete keys matching counts first; Cancel deletes nothing, '
+      'Continue unlinks exactly those', (tester) async {
+    await redisCli(['MSET', 'bulk:1', 'a', 'bulk:2', 'b', 'bulk:3', 'c']);
+    await dbLaunchWith(tester, [
+      (
+        dbConn(
+          'r',
+          DbKind.redis,
+          dbRedisPort,
+          database: '0',
+          name: 'Redis bulk',
+        ),
+        '',
+      ),
+    ], 'Redis bulk');
+    await dbUntil(tester, () => dbOn(dbHas('bulk', exact: true)), 'the tree');
+    await tester.enterText(find.byType(TextField).first, 'bulk:*');
+    await tester.pump(const Duration(milliseconds: 800));
+    Future<void> menu() async {
+      await dbTap(tester, find.byTooltip('More'), 'More');
+      await dbTap(
+        tester,
+        dbHas('Delete keys matching…'),
+        'Delete keys matching',
+      );
+    }
+
+    await menu();
+    await dbUntil(tester, () => dbOn(dbHas('Delete 3 keys?')), 'the count');
+    await dbTap(tester, dbButton('cancel'), 'cancel');
+    await dbUntil(tester, () => !dbOn(dbHas('Delete 3 keys?')), 'it closing');
+    expect(await redisCli(['EXISTS', 'bulk:1', 'bulk:2', 'bulk:3']), '3');
+    await menu();
+    await dbUntil(tester, () => dbOn(dbButton('Continue')), 'the question');
+    await dbTap(tester, dbButton('Continue'), 'Continue');
+    for (var i = 0; i < 100; i++) {
+      if (await redisCli(['EXISTS', 'bulk:1', 'bulk:2', 'bulk:3']) == '0') {
+        break;
+      }
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    expect(await redisCli(['EXISTS', 'bulk:1', 'bulk:2', 'bulk:3']), '0');
+    // Only those: the others are still there.
+    expect(await redisCli(['EXISTS', 'user:1', 'plain']), '2');
+  });
 }

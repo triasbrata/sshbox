@@ -102,8 +102,9 @@ const dbRedisPort = 56379;
 Future<void> dbLaunchWith(
   WidgetTester tester,
   List<(DbConnection, String)> dbs,
-  String open,
-) async {
+  String open, {
+  bool openCard = true,
+}) async {
   tester.view.physicalSize = const Size(1400, 1300);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -140,6 +141,7 @@ Future<void> dbLaunchWith(
   );
   if (dbOn(skip)) await tester.tap(skip.first);
   await tester.pumpAndSettle(dbStep);
+  if (!openCard) return;
   await dbTap(tester, dbHas(open), 'the card $open');
   // The first connection of a run asks to trust the host key.
   await dbUntil(tester, () {
