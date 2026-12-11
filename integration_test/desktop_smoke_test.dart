@@ -15369,7 +15369,7 @@ touch '${done.path}'
       debugPrint(
         'one-menu 4 after the first chip click: tab ${shown(tabMenu)}, '
         'Ungroup ${shown('Ungroup')}, Focus group ${shown('Focus group')}, '
-        'chip at ${tester.getCenter(chip())}, group at '
+        'chip at ${chip()}, group at '
         '${tester.getCenter(find.byTooltip('Tab group'))}',
       );
       if (!shown(tabMenu)) await chipMenu();
