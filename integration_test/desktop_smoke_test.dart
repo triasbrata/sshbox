@@ -5201,9 +5201,25 @@ touch '${done.path}'
     (tester) async {
       await adeStart(tester);
       expect(adeStatus('AGENTS'), findsNothing);
+      // The agent tab's menu no longer offers it: Settings does.
       await tester.tap(adeTabs().first, buttons: kSecondaryMouseButton);
       await tester.pump(const Duration(milliseconds: 500));
-      await tester.tap(_label('Move tabs to the side'));
+      expect(_label('Move tabs to the side'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.comma);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await adeWait(tester, _label('Tabs'), 'Settings');
+      await tester.tap(_label('Tabs').first);
+      await tester.pump(const Duration(milliseconds: 500));
+      await adeWait(tester, _label('Side'), 'Agent tabs: Side');
+      await tester.tap(_label('Side'));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.comma);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump(const Duration(milliseconds: 600));
       await _until(
         tester,
         () => adeStatus('AGENTS').evaluate().isNotEmpty,
