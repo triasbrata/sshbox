@@ -480,7 +480,7 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Right'));
     await tester.pump();
     expect(tabPosition.value, TabPosition.right);
-    await tester.tap(find.bySemanticsLabel('Top'));
+    await tester.tap(find.bySemanticsLabel('Top').first);
     await tester.pump();
     expect(tabPosition.value, TabPosition.top);
     final prefs = await SharedPreferences.getInstance();

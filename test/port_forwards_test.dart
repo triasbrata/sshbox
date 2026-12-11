@@ -310,6 +310,7 @@ void main() {
       'altHost': '',
       'recordPanes': true,
       'installOpenCommand': false,
+      'agentMode': false,
     });
 
     // Once: a setting deleted since stays deleted.
