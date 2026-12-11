@@ -4592,14 +4592,18 @@ touch '${done.path}'
   }
 
   Future<void> adeSend(WidgetTester tester, String text) async {
+    // The conversation's box, not a field of the panel beside it.
+    final box = find.byWidgetPredicate(
+      (w) => w is TuiInput && w.hint.startsWith('Message'),
+    );
     await _until(
       tester,
-      () => find.byType(TuiInput).evaluate().isNotEmpty,
+      () => box.evaluate().isNotEmpty,
       "the agent's message box",
       timeout: const Duration(seconds: 40),
     );
     final input = find.descendant(
-      of: find.byType(TuiInput).last,
+      of: box.last,
       matching: find.byType(EditableText),
     );
     await tester.enterText(input, text);
