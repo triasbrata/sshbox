@@ -6114,7 +6114,8 @@ touch '${done.path}'
       'pkill',
       '-KILL',
       '-f',
-      '[s]shd-session: $user',
+      // OpenSSH 9.8 and later name the process sshd-session, older ones sshd.
+      '[s]shd(-session)?: $user',
     ]);
     debugPrint('pkill: ${killed.exitCode} ${killed.stderr}');
     await tester.pump(const Duration(seconds: 3));
@@ -11877,17 +11878,19 @@ touch '${done.path}'
       await _launch(tester);
       await _closeTabs(tester);
       await tester.tap(_homeCard('e2e sshd'));
+      // The first connection of a run asks to trust the host key; one after
+      // an earlier test of the shard finds it already trusted.
       await _until(
         tester,
-        () => _label('Trust').evaluate().isNotEmpty,
-        "the host key's Trust",
-      );
-      await tester.tap(_label('Trust'));
-      await _until(
-        tester,
-        () => find.byTooltip('Chat with Claude').evaluate().isNotEmpty,
+        () {
+          if (_label('Trust').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust'));
+            return false;
+          }
+          return find.byTooltip('Chat with Claude').evaluate().isNotEmpty;
+        },
         'the SSH tab, connected',
-        timeout: const Duration(seconds: 40),
+        timeout: const Duration(seconds: 60),
       );
       await tester.tap(find.byTooltip('Chat with Claude'));
       await _until(
@@ -15333,7 +15336,7 @@ touch '${done.path}'
       await groupMenu();
       check(
         '4',
-        shown('Ungroup'),
+        shown('Ungroup') && !shown(tabMenu),
         "a right-click on the group button opens the group's menu",
       );
       await help();
@@ -15354,7 +15357,7 @@ touch '${done.path}'
       if (!shown('Ungroup')) await groupMenu();
       check(
         '4',
-        shown('Ungroup') && !shown(helpMenu),
+        shown('Ungroup') && !shown(tabMenu) && !shown(helpMenu),
         'a group menu after ⋯ is the only one',
       );
       await none();
@@ -15362,13 +15365,15 @@ touch '${done.path}'
       await chipMenu();
       check(
         '4',
-        !(shown(tabMenu) && shown('Ungroup')),
+        // A grouped tab's own menu offers Ungroup too (#451), so both menus
+        // open would show it twice.
+        _label('Ungroup').evaluate().length < 2,
         'never the tab and group menus together',
       );
       if (!shown(tabMenu)) await chipMenu();
       check(
         '4',
-        shown(tabMenu) && !shown('Ungroup'),
+        shown(tabMenu) && _label('Ungroup').evaluate().length == 1,
         'the tab menu replaces the group menu',
       );
       await none();
