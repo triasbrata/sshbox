@@ -4620,12 +4620,24 @@ touch '${done.path}'
     }
   }
 
-  Future<void> adeAnswer(WidgetTester tester, String text) => _until(
-    tester,
-    () => _textHas(text).evaluate().isNotEmpty,
-    '"$text" in the conversation',
-    timeout: const Duration(seconds: 40),
-  );
+  Future<void> adeAnswer(WidgetTester tester, String text) async {
+    try {
+      await _until(
+        tester,
+        () => _textHas(text).evaluate().isNotEmpty,
+        '"$text" in the conversation',
+        timeout: const Duration(seconds: 40),
+      );
+    } catch (_) {
+      debugPrint(
+        'ADE agents: ${await adeSh('$adeHome/.local/share/jeansh/jeansh-agent list')}',
+      );
+      debugPrint(
+        'ADE fake: ${await adeSh('ls -la $adeState; cat $adeState/*.txt 2>&1 | tail -5; ps -u e2e -o pid,args | cut -c1-120')}',
+      );
+      rethrow;
+    }
+  }
 
   /// The one workspace's file on the host, as the agent keeps it.
   Future<Map<String, dynamic>> adeWsFile() async {
