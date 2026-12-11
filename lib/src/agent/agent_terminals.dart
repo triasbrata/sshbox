@@ -6,9 +6,10 @@ import '../session/tmux.dart' show TmuxSession;
 import 'agent_cli.dart' show agentQuote;
 
 /// The tmux session of terminal number [n] of a project:
-/// `ade-<workspace>-<project>-<n>`, the same from every device.
+/// `ade_<workspace>_<project>_<n>`, the same from every device. Ids are
+/// letters, digits and dashes, so the underscore tells the parts apart.
 String agentTerminalSession(String ws, String project, int n) =>
-    'ade-$ws-$project-$n';
+    'ade_${ws}_${project}_$n';
 
 /// One terminal tab of a project, as the host's tmux lists it.
 class TerminalTab {
@@ -24,18 +25,21 @@ class TerminalTab {
 }
 
 /// The terminal tabs of [ws]'s [project] in [out], the answer of
-/// [terminalListCommand]: sessions named `ade-<ws>-<project>-<n>`, by number.
-/// A name that only looks like one (another project whose name starts with
-/// this one's, a session of the user's own) is not a tab.
+/// [terminalListCommand]: sessions named `ade_<ws>_<project>_<n>`, by number.
+/// A name is split on its underscores into exactly four parts, so a name that
+/// only looks like one (another project whose id starts with this one's, a
+/// session of the user's own, the `ade-…` names of earlier builds) is not a
+/// tab.
 List<TerminalTab> parseTerminalList(String out, String ws, String project) {
-  final prefix = 'ade-$ws-$project-';
   final tabs = <TerminalTab>[];
   for (final line in out.split('\n')) {
     final space = line.indexOf(' ');
     final name = (space < 0 ? line : line.substring(0, space)).trim();
-    if (!name.startsWith(prefix)) continue;
-    final n = int.tryParse(name.substring(prefix.length));
-    if (n == null || n < 1 || '$n' != name.substring(prefix.length)) continue;
+    final parts = name.split('_');
+    if (parts.length != 4 || parts[0] != 'ade') continue;
+    if (parts[1] != ws || parts[2] != project) continue;
+    final n = int.tryParse(parts[3]);
+    if (n == null || n < 1 || '$n' != parts[3]) continue;
     final title = space < 0 ? '' : line.substring(space + 1).trim();
     tabs.add(TerminalTab(n, name, title));
   }

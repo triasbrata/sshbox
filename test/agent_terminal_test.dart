@@ -104,7 +104,7 @@ class _Ptys {
 
   Future<CommandChannel> open(String command, int cols, int rows) async {
     final name =
-        RegExp(r"sh '(ade-[^']+)'").firstMatch(command)?.group(1) ?? command;
+        RegExp(r"sh '(ade_[^']+)'").firstMatch(command)?.group(1) ?? command;
     opened.add(name);
     final c = StreamController<Uint8List>();
     controllers.add(c);
@@ -225,12 +225,12 @@ void main() {
       return const LineSplitter().convert(r.stdout as String);
     }
 
-    expect(await run('ade-blur-svc-1', weird.path), [
+    expect(await run('ade_blur_svc_1', weird.path), [
       '[-u]',
       '[new-session]',
       '[-A]',
       '[-s]',
-      '[ade-blur-svc-1]',
+      '[ade_blur_svc_1]',
       '[-c]',
       '[${weird.path}]',
     ]);
@@ -250,7 +250,7 @@ void main() {
             ? SizedBox(
                 height: 300,
                 child: AgentTerminalView(
-                  name: 'ade-blur-svc-1',
+                  name: 'ade_blur_svc_1',
                   folder: '/srv/svc',
                   open: ptys.open,
                 ),
@@ -260,11 +260,11 @@ void main() {
     );
     await tester.pumpWidget(app());
     await tester.pump(const Duration(milliseconds: 100));
-    expect(ptys.opened, ['ade-blur-svc-1']);
+    expect(ptys.opened, ['ade_blur_svc_1']);
     await tester.pump(const Duration(milliseconds: 100));
     expect(ptys.opened, hasLength(1));
     await tester.pumpWidget(app(show: false));
-    expect(ptys.closed, ['ade-blur-svc-1']);
+    expect(ptys.closed, ['ade_blur_svc_1']);
   });
 
   group('the project\'s terminal', () {
@@ -272,8 +272,8 @@ void main() {
         'workspace and project', (tester) async {
       final h = _Harness();
       await _pump(tester, h);
-      expect(h.tmux.created, ['ade-blur-svc-1']);
-      expect(h.ptys.opened, ['ade-blur-svc-1']);
+      expect(h.tmux.created, ['ade_blur_svc_1']);
+      expect(h.ptys.opened, ['ade_blur_svc_1']);
       expect(find.text('Terminal 1'), findsOneWidget);
       await _end(tester);
     });
@@ -288,12 +288,12 @@ void main() {
       expect(find.text('VIEW svc/b'), findsOneWidget);
       await _select(tester, 'agent-tab-svc-a');
       // One terminal for the project, opened once.
-      expect(h.tmux.created, ['ade-blur-svc-1']);
-      expect(h.ptys.opened, ['ade-blur-svc-1']);
+      expect(h.tmux.created, ['ade_blur_svc_1']);
+      expect(h.ptys.opened, ['ade_blur_svc_1']);
 
       await _select(tester, 'project-blur-media');
-      expect(h.tmux.created, ['ade-blur-svc-1', 'ade-blur-media-1']);
-      expect(h.ptys.opened, ['ade-blur-svc-1', 'ade-blur-media-1']);
+      expect(h.tmux.created, ['ade_blur_svc_1', 'ade_blur_media_1']);
+      expect(h.ptys.opened, ['ade_blur_svc_1', 'ade_blur_media_1']);
       // Back: the first is still there, not opened again, and not ended.
       await _select(tester, 'project-blur-svc');
       expect(h.ptys.opened, hasLength(2));
@@ -334,9 +334,9 @@ void main() {
       await _pump(tester, h);
       await tester.tap(_k('terminal-add'));
       await _frames(tester);
-      expect(tmux.created, ['ade-blur-svc-1', 'ade-blur-svc-2']);
+      expect(tmux.created, ['ade_blur_svc_1', 'ade_blur_svc_2']);
       expect(find.text('Terminal 2'), findsOneWidget);
-      expect(h.ptys.opened, ['ade-blur-svc-1', 'ade-blur-svc-2']);
+      expect(h.ptys.opened, ['ade_blur_svc_1', 'ade_blur_svc_2']);
 
       // A second device, on the same host's tmux, reads the same two.
       final other = AgentTerminals(tmux.run, 'blur', 'svc', '/srv/svc');
@@ -355,9 +355,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Close…'));
       await _frames(tester, 10);
-      expect(tmux.killed, ['ade-blur-svc-2']);
+      expect(tmux.killed, ['ade_blur_svc_2']);
       expect(find.text('Terminal 2'), findsNothing);
-      expect(h.ptys.closed, ['ade-blur-svc-2']);
+      expect(h.ptys.closed, ['ade_blur_svc_2']);
       await _end(tester);
     });
 
@@ -367,7 +367,7 @@ void main() {
       final tmux = _Tmux();
       final h = _Harness(tmux: tmux);
       await _pump(tester, h);
-      tmux.sessions['ade-blur-svc-1'] = (title: '', running: 'vim');
+      tmux.sessions['ade_blur_svc_1'] = (title: '', running: 'vim');
       await tester.longPress(_k('terminal-tab-1'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Close…'));
@@ -387,7 +387,7 @@ void main() {
       await _frames(tester, 6);
       await tester.tap(find.bySemanticsLabel('Close'));
       await _frames(tester, 8);
-      expect(tmux.killed, ['ade-blur-svc-1']);
+      expect(tmux.killed, ['ade_blur_svc_1']);
       await _end(tester);
     });
 
@@ -402,7 +402,7 @@ void main() {
       await tester.tap(find.bySemanticsLabel('Save'));
       await _frames(tester, 8);
       expect(find.text('logs'), findsOneWidget);
-      expect(h.tmux.sessions['ade-blur-svc-1']!.title, 'logs');
+      expect(h.tmux.sessions['ade_blur_svc_1']!.title, 'logs');
       await _end(tester);
     });
   });
@@ -421,7 +421,7 @@ void main() {
       await tester.tap(_k('terminal-fold'));
       await _frames(tester, 10);
       expect(agentLayout.terminal, AgentTerminalSize.normal);
-      expect(h.tmux.created, ['ade-blur-svc-1']);
+      expect(h.tmux.created, ['ade_blur_svc_1']);
       await _end(tester);
     });
 

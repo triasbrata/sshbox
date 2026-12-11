@@ -546,7 +546,7 @@ Subsystem sftp ${_sftpServer()}
       TerminalRun runOn(LiveSession s) => LiveAgentRemote(s).exec;
       final ta = AgentTerminals(runOn(a), 'blur', 'svc', home);
       await ta.ensureOne();
-      expect(ta.tabs.single.session, 'ade-blur-svc-1');
+      expect(ta.tabs.single.session, 'ade_blur_svc_1');
       await ta.add();
       final tb = AgentTerminals(runOn(b), 'blur', 'svc', home);
       await tb.refresh();
@@ -557,7 +557,7 @@ Subsystem sftp ${_sftpServer()}
 
       // A pty in the first: its shell is in the folder and answers.
       final pty = await a.openPty(
-        terminalAttachCommand('ade-blur-svc-1', home),
+        terminalAttachCommand('ade_blur_svc_1', home),
         columns: 100,
         rows: 20,
       );

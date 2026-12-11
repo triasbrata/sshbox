@@ -8,14 +8,17 @@ void main() {
     test('keeps this project\'s sessions by number, with their titles, and '
         'nothing that only looks like them', () {
       const out = '''
-ade-blur-svc-2 build server
-ade-blur-svc-1 
-ade-blur-svc-10 
-ade-blur-svc-x 
-ade-blur-svc-01 
-ade-blur-svc-api-1 
-ade-blur-media-1 
-ade-other-svc-1 
+ade_blur_svc_2 build server
+ade_blur_svc_1 
+ade_blur_svc_10 
+ade_blur_svc_x 
+ade_blur_svc_01 
+ade_blur_svc-api_1 
+ade_blur_svc_1_2 
+ade_blur_svc 
+ade_blur_media_1 
+ade_other_svc_1 
+ade-blur-svc-3 
 work
 ''';
       final tabs = parseTerminalList(out, 'blur', 'svc');
@@ -24,9 +27,24 @@ work
         [for (final t in tabs) t.label],
         ['Terminal 1', 'build server', 'Terminal 10'],
       );
-      expect(tabs.first.session, 'ade-blur-svc-1');
+      expect(tabs.first.session, 'ade_blur_svc_1');
       expect(parseTerminalList(out, 'blur', 'media').single.n, 1);
       expect(parseTerminalList('', 'blur', 'svc'), isEmpty);
+    });
+
+    test('a workspace or project id with dashes cannot be mistaken for '
+        'another: the underscore is the separator', () {
+      expect(agentTerminalSession('a-b', 'c', 1), 'ade_a-b_c_1');
+      expect(agentTerminalSession('a', 'b-c', 1), 'ade_a_b-c_1');
+      const out = 'ade_a-b_c_1 \nade_a_b-c_1 one\nade_a_b-c_2 \n';
+      expect(parseTerminalList(out, 'a-b', 'c').map((t) => t.session), [
+        'ade_a-b_c_1',
+      ]);
+      expect(parseTerminalList(out, 'a', 'b-c').map((t) => t.session), [
+        'ade_a_b-c_1',
+        'ade_a_b-c_2',
+      ]);
+      expect(parseTerminalList(out, 'a', 'b'), isEmpty);
     });
 
     test('a shell at its prompt is not busy, anything else is', () {
@@ -83,7 +101,7 @@ work
         expect(terminals.selected, 2);
         // A session of the user's own, and another project's, are not tabs.
         await run('tmux new-session -d -s work');
-        await run('tmux new-session -d -s ade-blur-media-1');
+        await run('tmux new-session -d -s ade_blur_media_1');
         await terminals.refresh();
         expect(terminals.tabs.map((t) => t.n), [1, 2]);
         expect(File('${dir.path}/pwned').existsSync(), isFalse);
@@ -91,7 +109,7 @@ work
 
         // Its folder: the session started there.
         final pwd = await run(
-          'tmux list-panes -s -t =ade-blur-svc-1: -F "#{pane_current_path}"',
+          'tmux list-panes -s -t =ade_blur_svc_1: -F "#{pane_current_path}"',
         );
         expect(pwd.trim(), contains("it's a"));
 
@@ -103,7 +121,7 @@ work
         // A shell at its prompt is idle; a running program is not.
         await Future<void>.delayed(const Duration(milliseconds: 300));
         expect(await terminals.busy(terminals.tabs.first), isFalse);
-        await run('tmux send-keys -t =ade-blur-svc-2: "sleep 30" Enter');
+        await run('tmux send-keys -t =ade_blur_svc_2: "sleep 30" Enter');
         await Future<void>.delayed(const Duration(milliseconds: 500));
         expect(await terminals.busy(terminals.tabs.last), isTrue);
 
@@ -115,7 +133,7 @@ work
         // The other sessions were not touched.
         final left = await run('tmux list-sessions -F "#{session_name}"');
         expect(left, contains('work'));
-        expect(left, contains('ade-blur-media-1'));
+        expect(left, contains('ade_blur_media_1'));
         terminals.dispose();
       },
       skip: tmux ? false : 'no tmux here',
