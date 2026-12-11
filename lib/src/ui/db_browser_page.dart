@@ -10,6 +10,7 @@ import '../db/db_session.dart';
 import '../platform.dart';
 import 'connect_sheet.dart';
 import 'db_cell_editor.dart';
+import 'mongo/mongo_workspace.dart';
 import 'sql/sql_workspace.dart';
 import '../db/safety/risk.dart' as risk show SqlDialect;
 import '../db/sql_engine.dart' show SqlDialect;
@@ -251,6 +252,7 @@ class DbBrowserPageState extends State<DbBrowserPage> {
   bool get _sqlUi => _pg && _session?.sql != null;
 
   final _sqlKey = GlobalKey<SqlWorkspaceState>();
+  final _mongoKey = GlobalKey<MongoWorkspaceState>();
 
   /// What stands between the user and a command that changes data. One per
   /// tab; its dialogs are db-safe's, and until they land it lets through
@@ -459,6 +461,9 @@ class DbBrowserPageState extends State<DbBrowserPage> {
     if (!await (_sqlKey.currentState?.mayDrop() ?? Future.value(true))) {
       return false;
     }
+    if (!await (_mongoKey.currentState?.mayDrop() ?? Future.value(true))) {
+      return false;
+    }
     return _legacyMayDrop();
   }
 
@@ -625,7 +630,7 @@ class DbBrowserPageState extends State<DbBrowserPage> {
               ],
             ),
             actions: [
-              if (session != null && !wide)
+              if (session != null && !wide && session.mongo == null)
                 IconButton(
                   tooltip: objectsLabel,
                   onPressed: () => _scaffold.currentState?.openEndDrawer(),
@@ -638,11 +643,19 @@ class DbBrowserPageState extends State<DbBrowserPage> {
               ),
             ],
           ),
-          endDrawer: session != null && !wide
+          endDrawer: session != null && !wide && session.mongo == null
               ? Drawer(child: SafeArea(child: _objectsPane(objectsLabel)))
               : null,
           body: session == null
               ? _connecting()
+              : session.mongo != null
+              // MongoDB's browser has its own tree, views and editor.
+              ? MongoWorkspace(
+                  key: _mongoKey,
+                  engine: session.mongo!,
+                  gate: _gate,
+                  prefsKey: widget.db.id,
+                )
               : wide
               ? Row(
                   children: [
