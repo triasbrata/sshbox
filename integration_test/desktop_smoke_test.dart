@@ -72,6 +72,10 @@ import 'package:sshbox/src/update/updater.dart'
 import 'package:sshbox/src/ui/file_download.dart'
     show downloadFile, openDownload;
 import 'package:sshbox/src/ui/file_editor_page.dart' show FileEditorPage;
+import 'package:sshbox/src/agent/agent_ensure.dart' show ensureAgent;
+import 'package:sshbox/src/agent/agent_install.dart'
+    show AgentInstall, AgentStatus, agentConsent, agentTrustKey;
+import 'package:sshbox/src/ui/tabs_shell.dart' show TabsShell;
 import 'package:sshbox/src/ui/duplicate_tab.dart'
     show DuplicateTabMode, duplicateTab, duplicateTrust;
 import 'package:sshbox/src/ui/git_diff_page.dart' show GitDiffPage;
@@ -4071,6 +4075,337 @@ touch '${done.path}'
     );
     return (dir: dir, root: root, tag: tag, program: program);
   }
+
+  // ---- #483: installing jeansh-agent on a host -------------------------------
+  // The job builds the real agent three times (AGENT_BIN_NEW is the app's own
+  // version, JEANSH_VERSION, AGENT_BIN_OLD an older one, AGENT_BIN_NEWER a
+  // newer one) and the app is built with JEANSH_AGENT_BASE pointing at the
+  // loopback server this test starts. ensureAgent is called on a connected SSH
+  // session of the job's own sshd; the app has no screen that calls it yet.
+  final agentSkip = !Platform.isLinux
+      ? "the job's own sshd is the Linux job's"
+      : (Platform.environment['SSH_USER'] ?? '').isEmpty ||
+            (Platform.environment['AGENT_BIN_NEW'] ?? '').isEmpty ||
+            (Platform.environment['AGENT_BIN_OLD'] ?? '').isEmpty ||
+            (Platform.environment['AGENT_BIN_NEWER'] ?? '').isEmpty
+      ? 'needs the job\'s sshd and the three built agents'
+      : null;
+  const agentHostId = 'e2e-ssh-agent';
+  const agentHostName = 'e2e agent sshd';
+  const agentHome = '/home/e2e';
+  const agentDir = '$agentHome/.local/share/jeansh';
+
+  Future<String> agentSh(String command) async {
+    final r = await Process.run('sudo', [
+      '-n',
+      '-u',
+      'e2e',
+      'sh',
+      '-c',
+      command,
+    ]);
+    return '${r.stdout}${r.stderr}'.trim();
+  }
+
+  ({
+    Future<HttpServer> server,
+    List<String> requests,
+    void Function(bool) tamper,
+  })
+  agentFiles() {
+    final requests = <String>[];
+    var tampered = false;
+    final real = File(Platform.environment['AGENT_BIN_NEW']!).readAsBytesSync();
+    final sum = sha256.convert(real).toString();
+    final sums = '$sum  jeansh-agent-linux-amd64\n';
+    final server = HttpServer.bind('127.0.0.1', 8483).then((s) {
+      s.listen((request) async {
+        final name = request.uri.pathSegments.isEmpty
+            ? ''
+            : request.uri.pathSegments.last;
+        requests.add('${request.method} $name');
+        List<int>? body;
+        if (name == 'jeansh-agent.SHA256SUMS') {
+          body = utf8.encode(sums);
+        } else if (name == 'jeansh-agent-linux-amd64') {
+          body = [...real];
+          // Same length, one byte different: the hash is what refuses it.
+          if (tampered) body[body.length ~/ 2] ^= 0xff;
+        }
+        if (body == null) {
+          request.response.statusCode = 404;
+        } else {
+          request.response.contentLength = body.length;
+          if (request.method != 'HEAD') request.response.add(body);
+        }
+        await request.response.close();
+      });
+      return s;
+    });
+    return (
+      server: server,
+      requests: requests,
+      tamper: (v) => tampered = v,
+    );
+  }
+
+  Future<
+    ({
+      LiveSession session,
+      BuildContext ctx,
+      String key,
+      List<String> requests,
+      void Function(bool) tamper,
+    })
+  >
+  agentStart(WidgetTester tester, {bool noDownloader = false}) async {
+    final files = agentFiles();
+    final server = await files.server;
+    addTearDown(() => server.close(force: true));
+    await agentSh('rm -rf $agentDir');
+    addTearDown(() => agentSh('rm -rf $agentDir'));
+    if (noDownloader) {
+      // Neither curl nor wget on the sshd's PATH, so the host cannot fetch.
+      for (final tool in ['curl', 'wget']) {
+        final path = (await Process.run('which', [tool])).stdout
+            .toString()
+            .trim();
+        if (path.isEmpty) continue;
+        await Process.run('sudo', ['-n', 'mv', path, '$path.e2e-off']);
+        addTearDown(
+          () => Process.run('sudo', ['-n', 'mv', '$path.e2e-off', path]),
+        );
+      }
+    }
+    await _sshTab(tester, id: agentHostId, label: agentHostName);
+    final shell = find.byType(TabsShell);
+    final session = tester
+        .widget<TabsShell>(shell)
+        .sessions
+        .sessionsFor(agentHostId)
+        .first;
+    final pins = await KnownHostStore().pinsFor(session.host);
+    final key = agentTrustKey(
+      username: session.host.username,
+      address: session.host.host,
+      port: session.host.port,
+      fingerprints: [for (final p in pins) p.fingerprint],
+    )!;
+    // A clean slate for this host: no yes saved, no Not now remembered.
+    await agentConsent.accept(key);
+    await agentConsent.forget(key);
+    return (
+      session: session,
+      ctx: tester.element(shell),
+      key: key,
+      requests: files.requests,
+      tamper: files.tamper,
+    );
+  }
+
+  /// ensureAgent started, its answer kept where the test can poll it.
+  ({Future<void> started, AgentInstall? Function() result}) agentRun(
+    LiveSession session,
+    BuildContext ctx,
+  ) {
+    AgentInstall? answer;
+    final started = ensureAgent(session, ctx: ctx).then((r) => answer = r);
+    return (started: started, result: () => answer);
+  }
+
+  Future<void> agentPlace(String source, String name) async {
+    await agentSh(
+      'mkdir -p $agentDir && cp $source $agentDir/$name && '
+      'chmod 700 $agentDir/$name',
+    );
+  }
+
+  Finder agentDialog() => _label('Install jeansh-agent on $agentHostName?');
+
+  _test(
+    'agent install: the question names the place and the release, and Install '
+    'puts a 0700 agent on the host that reports the release version',
+    skip: agentSkip,
+    (tester) async {
+      final a = await agentStart(tester);
+      final run = agentRun(a.session, a.ctx);
+      await _until(
+        tester,
+        () => agentDialog().evaluate().isNotEmpty,
+        'the question before the first install',
+        timeout: const Duration(seconds: 40),
+      );
+      expect(_textHas('~/.local/share/jeansh/'), findsWidgets);
+      expect(_textHas('No sudo'), findsWidgets);
+      expect(_textHas('github.com/triasbrata/sshbox/releases'), findsWidgets);
+      // Nothing is on the host while it asks.
+      expect(await agentSh('[ -e $agentDir/jeansh-agent ] && echo there'), '');
+      await tester.tap(_label('Install'));
+      await _until(
+        tester,
+        () => run.result() != null,
+        'the install to finish',
+        timeout: const Duration(seconds: 90),
+      );
+      final r = run.result()!;
+      expect(r.status, AgentStatus.installed, reason: '${r.message}');
+      expect(r.version, '1.2.3');
+      expect(
+        await agentSh('$agentDir/jeansh-agent version'),
+        contains('"version":"1.2.3"'),
+      );
+      expect(await agentSh('stat -c %a $agentDir/jeansh-agent'), '700');
+      expect(a.requests, contains('GET jeansh-agent.SHA256SUMS'));
+    },
+  );
+
+  _test(
+    'agent install: Not now writes nothing on the host, and asking again in '
+    'the same run shows no question',
+    skip: agentSkip,
+    (tester) async {
+      final a = await agentStart(tester);
+      final first = agentRun(a.session, a.ctx);
+      await _until(
+        tester,
+        () => agentDialog().evaluate().isNotEmpty,
+        'the question',
+        timeout: const Duration(seconds: 40),
+      );
+      await tester.tap(_label('Not now'));
+      await _until(
+        tester,
+        () => first.result() != null,
+        'the answer to Not now',
+      );
+      expect(first.result()!.status, AgentStatus.declined);
+      expect(await agentSh('[ -e $agentDir ] && echo there'), '');
+      a.requests.clear();
+      final again = agentRun(a.session, a.ctx);
+      await _until(
+        tester,
+        () => again.result() != null,
+        'the second ask to answer by itself',
+        timeout: const Duration(seconds: 40),
+      );
+      expect(again.result()!.status, AgentStatus.declined);
+      expect(agentDialog().evaluate(), isEmpty, reason: 'no second question');
+      expect(await agentSh('[ -e $agentDir ] && echo there'), '');
+      expect(a.requests, isEmpty, reason: 'nothing fetched');
+    },
+  );
+
+  for (final noDownloader in [false, true]) {
+    _test(
+      'agent install: a tampered binary is refused and not installed '
+      '(${noDownloader ? 'no curl or wget, over SFTP' : 'the host downloads'})',
+      skip: agentSkip,
+      (tester) async {
+        final a = await agentStart(tester, noDownloader: noDownloader);
+        await agentConsent.accept(a.key);
+        a.tamper(true);
+        final run = agentRun(a.session, a.ctx);
+        await _until(
+          tester,
+          () => run.result() != null,
+          'the refusal',
+          timeout: const Duration(seconds: 90),
+        );
+        final r = run.result()!;
+        expect(r.status, AgentStatus.failed);
+        expect(r.message, contains('did not match its checksum'));
+        expect(
+          await agentSh('ls $agentDir 2>/dev/null'),
+          '',
+          reason: 'no binary and no temp file left',
+        );
+        await agentConsent.forget(a.key);
+      },
+    );
+  }
+
+  _test(
+    'agent install: with no curl or wget the SFTP path installs the real binary',
+    skip: agentSkip,
+    (tester) async {
+      final a = await agentStart(tester, noDownloader: true);
+      await agentConsent.accept(a.key);
+      final run = agentRun(a.session, a.ctx);
+      await _until(
+        tester,
+        () => run.result() != null,
+        'the install over SFTP',
+        timeout: const Duration(seconds: 90),
+      );
+      final r = run.result()!;
+      expect(r.status, AgentStatus.installed, reason: '${r.message}');
+      expect(
+        appLog.current,
+        contains('agent install: sftp path said installed'),
+      );
+      expect(
+        await agentSh('$agentDir/jeansh-agent version'),
+        contains('"version":"1.2.3"'),
+      );
+      await agentConsent.forget(a.key);
+    },
+  );
+
+  _test(
+    'agent install: an older agent is updated without a question and with a '
+    'toast, and a newer one is left alone with nothing fetched',
+    skip: agentSkip,
+    (tester) async {
+      final a = await agentStart(tester);
+      await agentPlace(Platform.environment['AGENT_BIN_OLD']!, 'jeansh-agent');
+      expect(
+        await agentSh('$agentDir/jeansh-agent version'),
+        contains('"version":"1.0.0"'),
+      );
+      final up = agentRun(a.session, a.ctx);
+      await _until(
+        tester,
+        () => up.result() != null,
+        'the update to finish',
+        timeout: const Duration(seconds: 90),
+      );
+      expect(agentDialog().evaluate(), isEmpty, reason: 'updates ask nothing');
+      expect(up.result()!.status, AgentStatus.installed);
+      expect(up.result()!.updated, isTrue);
+      await _until(
+        tester,
+        () => _textHas(
+          'jeansh-agent updated to 1.2.3 on $agentHostName',
+        ).evaluate().isNotEmpty,
+        'the update toast',
+      );
+      expect(
+        await agentSh('$agentDir/jeansh-agent version'),
+        contains('"version":"1.2.3"'),
+      );
+
+      await agentPlace(
+        Platform.environment['AGENT_BIN_NEWER']!,
+        'jeansh-agent',
+      );
+      a.requests.clear();
+      final keep = agentRun(a.session, a.ctx);
+      await _until(
+        tester,
+        () => keep.result() != null,
+        'the newer agent to be left alone',
+        timeout: const Duration(seconds: 40),
+      );
+      expect(keep.result()!.status, AgentStatus.installed);
+      expect(keep.result()!.updated, isFalse);
+      expect(keep.result()!.version, '9.0.0');
+      expect(
+        await agentSh('$agentDir/jeansh-agent version'),
+        contains('"version":"9.0.0"'),
+      );
+      expect(a.requests, isEmpty, reason: 'nothing fetched for a newer agent');
+    },
+  );
 
   _test(
     'duplicate run: on an SSH host the question shows the exact command, '
