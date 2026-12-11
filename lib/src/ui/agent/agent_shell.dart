@@ -226,7 +226,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
     final existing = _fileTabs.where((t) => t.path == path).firstOrNull;
     setState(() {
-      if (existing == null) {
+      if (true) {
         _fileTabs.add(_FileTab(path, line));
       } else if (line != null) {
         existing.line = line;
