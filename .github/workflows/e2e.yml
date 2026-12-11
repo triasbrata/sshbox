@@ -2139,9 +2139,13 @@ jobs:
 
       - name: Drive the database UI
         timeout-minutes: 35
-        env:
-          E2E_TESTS: integration_test/db_ui_test.dart
-        run: tools/e2e_desktop.sh linux --name 'db ui:'
+        run: |
+          rc=0
+          for f in integration_test/db_ui*_test.dart; do
+            echo "== $f"
+            E2E_TESTS="$f" tools/e2e_desktop.sh linux --name 'db ui:' || rc=1
+          done
+          exit $rc
 
 
   desktop-macos-wrap:
