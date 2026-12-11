@@ -147,7 +147,16 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
     final session = _session;
     if (_phase == _Phase.ready && session != null) {
       return widget.body?.call(context, session) ??
-          AgentWorkspaceView(session: session, onClose: _close);
+          AgentWorkspaceView(
+            session: session,
+            onClose: _close,
+            onReconnect: () => connectInSheet(
+              context,
+              session,
+              secrets: widget.secrets,
+              inTab: (_) {},
+            ),
+          );
     }
     return switch (_phase) {
       _Phase.declined => _Notice(

@@ -67,11 +67,15 @@ class _Harness {
     session = SessionManager().create(_host);
   }
 
+  /// Counts the Reconnect presses when given.
+  Future<bool> Function()? reconnect;
+
   Widget app({PickFolder? pick}) => MaterialApp(
     theme: jeanshTheme(TermulPalette.paper),
     home: AgentWorkspaceView(
       session: session,
       onClose: () => closed.add(1),
+      onReconnect: reconnect,
       workspaces: ws,
       pickFolder: pick ?? (start) async => '/picked/folder',
       pollEvery: const Duration(days: 1),
@@ -336,6 +340,28 @@ void main() {
     expect(find.text('/home/me/dev/media · 2 agents'), findsNothing);
     expect(find.text('/x/new · 0 agents'), findsNothing);
     await tester.pump(const Duration(seconds: 10));
+    await _end(tester);
+  });
+
+  testWidgets('a dropped connection says so and Reconnect asks to connect '
+      'again; with nothing to reconnect with there is no bar', (tester) async {
+    final h = _Harness();
+    await _pump(tester, h);
+    expect(find.byKey(const ValueKey('agent-reconnect-bar')), findsNothing);
+    await _end(tester);
+
+    var presses = 0;
+    h.reconnect = () async {
+      presses++;
+      return true;
+    };
+    await tester.pumpWidget(h.app());
+    await tester.pumpAndSettle();
+    // The harness's session is not connected: that is the dropped case.
+    expect(find.byKey(const ValueKey('agent-reconnect-bar')), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Reconnect'));
+    await tester.pumpAndSettle();
+    expect(presses, 1);
     await _end(tester);
   });
 }

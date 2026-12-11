@@ -18,6 +18,7 @@ import '../toast.dart';
 import '../tui.dart';
 import 'agent_dialogs.dart';
 import 'agent_tab_view.dart';
+import 'agent_terminal.dart';
 
 /// What a tab chip says its agent is doing.
 enum AgentTabStatus { working, running, sleeping, waking, exited, notStarted }
@@ -42,6 +43,7 @@ class AgentWorkspaceView extends StatefulWidget {
     super.key,
     required this.session,
     required this.onClose,
+    this.onReconnect,
     @visibleForTesting this.workspaces,
     @visibleForTesting this.pickFolder,
     @visibleForTesting this.tabView,
@@ -51,6 +53,10 @@ class AgentWorkspaceView extends StatefulWidget {
 
   final LiveSession session;
   final VoidCallback onClose;
+
+  /// Connects the session again after it dropped, in the connect sheet. Null
+  /// where nothing can, which then shows no bar.
+  final Future<bool> Function()? onReconnect;
   final AgentWorkspaces? workspaces;
   final PickFolder? pickFolder;
 
@@ -83,6 +89,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
   void initState() {
     super.initState();
     _ws.addListener(_changed);
+    widget.session.addListener(_changed);
     agentLayout.addListener(_changed);
     unawaited(agentLayout.load());
     unawaited(_ws.load().then((_) => _openSelected()));
@@ -95,6 +102,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
   void dispose() {
     _poll?.cancel();
     _ws.removeListener(_changed);
+    widget.session.removeListener(_changed);
     agentLayout.removeListener(_changed);
     for (final chat in _chats.values) {
       chat.dispose();
@@ -345,6 +353,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
         child: Column(
           children: [
             _header(wide),
+            if (widget.onReconnect != null && !widget.session.isConnected)
+              _reconnectBar(),
             Expanded(
               child: wide
                   ? Row(
@@ -358,6 +368,43 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  bool _reconnecting = false;
+
+  Widget _reconnectBar() {
+    final p = TermulThemeData.of(context).palette;
+    return Container(
+      key: const ValueKey('agent-reconnect-bar'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      color: p.sidebar,
+      child: Row(
+        children: [
+          const Expanded(
+            child: TuiText(
+              'Connection to the host lost. The agents keep running there.',
+              tone: TuiTextTone.yellow,
+              size: 12,
+            ),
+          ),
+          TuiButton(
+            label: 'Reconnect',
+            logName: 'Agent reconnect',
+            onPressed: _reconnecting
+                ? null
+                : () async {
+                    setState(() => _reconnecting = true);
+                    final ok = await widget.onReconnect!();
+                    if (!mounted) return;
+                    setState(() => _reconnecting = false);
+                    if (ok) {
+                      await _ws.load();
+                    }
+                  },
+          ),
+        ],
       ),
     );
   }
@@ -536,7 +583,20 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
   }
 
   Widget _defaultTabView(BuildContext context, AgentTabContext tab) =>
-      AgentTabView(tabContext: tab);
+      AgentTabView(
+        tabContext: tab,
+        terminal: (context, t) => AgentTerminal(
+          key: ValueKey('terminal-${t.workspace.id}-${t.tab.id}'),
+          workspace: t.workspace,
+          project: t.project,
+          tab: t.tab,
+          startOpen:
+              MediaQuery.sizeOf(context).width >=
+              AgentLayoutSetting.narrowBelow,
+          open: (command, cols, rows) =>
+              widget.session.openPty(command, columns: cols, rows: rows),
+        ),
+      );
 }
 
 typedef AgentEntryRef = ({AgentProject project, AgentTab tab});

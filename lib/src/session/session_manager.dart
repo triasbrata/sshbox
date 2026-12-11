@@ -599,6 +599,25 @@ class LiveSession extends ChangeNotifier {
     return (session as ChannelCapable).open(command);
   }
 
+  /// A command with a terminal of its own on the host, beside the shell:
+  /// Agent mode's tmux under an agent. Throws where the connection is down or
+  /// cannot carry one. Its size is the one it opens at.
+  Future<CommandChannel> openPty(
+    String command, {
+    int columns = 120,
+    int rows = 24,
+  }) async {
+    final session = _session;
+    if (session is! TerminalChannelCapable || !isConnected) {
+      throw const SshSessionException('Not connected.');
+    }
+    return (session as TerminalChannelCapable).openTerminal(
+      command,
+      columns: columns,
+      rows: rows,
+    );
+  }
+
   ClaudeChat? _chat;
 
   /// The conversation the chat tab shows, made the first time it is asked
