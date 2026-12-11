@@ -41,6 +41,8 @@ class RedisOps {
     String? type,
     int count = 500,
   }) async {
+    final keysAll = await client.command(['KEYS', match]);
+    if (keysAll is List) return (cursor: '0', items: keysAll.cast<String>());
     final reply = await client.command([
       'SCAN',
       cursor,
