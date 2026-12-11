@@ -70,6 +70,9 @@ Finder _has(String text, {bool exact = false}) => find.byWidgetPredicate((w) {
       : s.toLowerCase().contains(text.toLowerCase());
 });
 
+Finder _iconButton(String tip) =>
+    find.byWidgetPredicate((w) => w is IconButton && w.tooltip == tip);
+
 bool _on(Finder f) => f.evaluate().isNotEmpty;
 
 Future<void> _tap(WidgetTester tester, Finder f, [String? what]) async {
@@ -99,7 +102,7 @@ Future<void> _launchWith(
   List<(DbConnection, String)> dbs,
   String open,
 ) async {
-  tester.view.physicalSize = const Size(1400, 900);
+  tester.view.physicalSize = const Size(1400, 1300);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   SharedPreferences.setMockInitialValues({});
@@ -294,14 +297,14 @@ void main() {
         '';
     await _until(tester, () => pageLabel().isNotEmpty, 'the page label');
     expect(pageLabel(), contains('1'));
-    final next = find.byTooltip('Next page');
+    final next = _iconButton('Next page');
     await tester.tap(next);
     await tester.pump(const Duration(milliseconds: 600));
     await tester.tap(next);
     await _until(tester, () => pageLabel().contains('3'), 'page 3');
     // The last page: no next.
     expect(tester.widget<IconButton>(next).onPressed, isNull);
-    final prev = find.byTooltip('Previous page');
+    final prev = _iconButton('Previous page');
     expect(tester.widget<IconButton>(prev).onPressed, isNotNull);
   });
 }

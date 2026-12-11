@@ -17,6 +17,7 @@ import 'sql/sql_workspace.dart';
 import '../db/safety/risk.dart' as risk show SqlDialect;
 import '../db/sql_engine.dart' show SqlDialect;
 import '../db/safety/safety_gate.dart' hide SqlDialect;
+import 'db_editor_page.dart' show DbBadge;
 import 'db_safety_dialogs.dart';
 import 'db_safety_ui.dart';
 import 'right_click.dart';
@@ -272,6 +273,18 @@ class DbBrowserPageState extends State<DbBrowserPage> {
 
   final _sqlKey = GlobalKey<SqlWorkspaceState>();
 
+  /// On a phone, a SQL connection is a flow of one panel at a time: the
+  /// tables, then a table, then a row's detail over it. Whether the tables
+  /// are the panel on show.
+  var _phoneList = true;
+
+  /// One step back in that flow: out of the detail, then to the tables.
+  Future<void> _phoneBack() async {
+    if (_sqlKey.currentState?.closeDetail() ?? false) return;
+    if (!await mayDrop()) return;
+    if (mounted) setState(() => _phoneList = true);
+  }
+
   /// Every run of the SQL box is kept here, on this device.
   static final QueryHistory _history = PrefsQueryHistory();
 
@@ -402,7 +415,10 @@ class DbBrowserPageState extends State<DbBrowserPage> {
     if (session == null || !await mayDrop()) return;
     _scaffold.currentState?.closeEndDrawer();
     if (_sqlUi) {
-      setState(() => _pgTab = _PgTab.filters);
+      setState(() {
+        _pgTab = _PgTab.filters;
+        _phoneList = false;
+      });
       await _sqlKey.currentState?.openTable(group, name);
       return;
     }
@@ -642,9 +658,18 @@ class DbBrowserPageState extends State<DbBrowserPage> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide = constraints.maxWidth >= 720;
+        // A phone's SQL connection: tables, then a table, one at a time.
+        final flow = !wide && _sqlUi && session != null;
         return Scaffold(
           key: _scaffold,
           appBar: TuiAppBar(
+            leading: flow && !_phoneList
+                ? TermulTextAction(
+                    label: 'Back',
+                    text: '←',
+                    onTap: () => unawaited(_phoneBack()),
+                  )
+                : null,
             title: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -665,7 +690,7 @@ class DbBrowserPageState extends State<DbBrowserPage> {
               ],
             ),
             actions: [
-              if (session != null && !wide && !_redisUi)
+              if (session != null && !wide && !flow && !_redisUi)
                 IconButton(
                   tooltip: objectsLabel,
                   onPressed: () => _scaffold.currentState?.openEndDrawer(),
@@ -678,7 +703,7 @@ class DbBrowserPageState extends State<DbBrowserPage> {
               ),
             ],
           ),
-          endDrawer: session != null && !wide && !_redisUi
+          endDrawer: session != null && !wide && !flow && !_redisUi
               ? Drawer(child: SafeArea(child: _objectsPane(objectsLabel)))
               : null,
           body: session == null
@@ -689,6 +714,11 @@ class DbBrowserPageState extends State<DbBrowserPage> {
                   ops: session.redis!,
                   gate: _gate,
                   history: _history,
+                )
+              : flow
+              ? IndexedStack(
+                  index: _phoneList ? 0 : 1,
+                  children: [_phoneTables(objectsLabel), _workspace(session)],
                 )
               : wide
               ? Row(
@@ -701,6 +731,27 @@ class DbBrowserPageState extends State<DbBrowserPage> {
               : _workspace(session),
         );
       },
+    );
+  }
+
+  /// The tables as a phone's first panel: the engine and where it is reached,
+  /// over the list.
+  Widget _phoneTables(String label) {
+    final host = widget.db.summary;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+          child: TuiEngineTile(
+            key: const ValueKey('phone-engine'),
+            mark: DbBadge(widget.db.kind, size: 28),
+            name: widget.db.kind.label,
+            subtitle: host,
+          ),
+        ),
+        Expanded(child: _objectsPane(label)),
+      ],
     );
   }
 

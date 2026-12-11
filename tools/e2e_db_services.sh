@@ -69,7 +69,7 @@ docker exec dbe2e-maria mariadb -uroot -pmysecret -e \
   "CREATE USER 'ed'@'%' IDENTIFIED VIA ed25519 USING PASSWORD('edsecret'); GRANT ALL ON jeansh.* TO 'ed'@'%'"
 
 # Redis: a tree, a hash with a TTL'd string beside it.
-docker exec dbe2e-redis redis-cli <<'REDIS'
+docker exec -i dbe2e-redis redis-cli <<'REDIS'
 SET user:1 one
 SET user:2 two
 SET user:3 three

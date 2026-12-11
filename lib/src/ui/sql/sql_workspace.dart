@@ -128,6 +128,13 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
 
   /// Opens [table] of [schema] on its first page, once whatever is not
   /// saved may go.
+  /// Closes the row detail if it is open; false when there was none.
+  bool closeDetail() {
+    if (!_detail) return false;
+    setState(() => _detail = false);
+    return true;
+  }
+
   Future<void> openTable(
     String schema,
     String table, {
