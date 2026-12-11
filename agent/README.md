@@ -32,7 +32,13 @@ State is under `~/.local/state/jeansh/agents/<ws>/<tab>/` (0700): `sock` (unix,
 0600), `log` and `log.1` (event log), `pid` (`daemon claude`), `meta.json`,
 `lock` (the daemon's flock: held = running), `claude.err`, `agent.err`.
 Workspaces: `~/.local/share/jeansh/workspaces/<id>.json` (0600, dir 0700), written
-atomically (tmp + rename) under a lock. Schema v1: `{v,id,name,folder,tabs:[{id,name,session,model}],updated,by}`.
+atomically (tmp + rename) under a lock. Schema v2: `{v:2,id,name,projects:[{id,name,path,tabs:[{id,name,session,model}]}],updated,by}`.
+A project `path` is any absolute or `~`-relative folder (no shared parent needed); project ids
+are `[a-z0-9-]{1,64}` and unique, tab ids are unique across the whole workspace. Agent state
+stays at `<ws>/<tab>`. `ws put` accepts v2 and the older v1 (`folder` + `tabs`); `ws get` and
+`ws list` always return v2, turning a v1 file into one project whose id and name come from
+the folder's basename (id lowercased, other characters become `-`, `project` if nothing is
+left). Reading never rewrites a v1 file; the next `put` stores v2.
 The host stamps `updated` on every `put`; `--if-updated TS` refuses (exit 3,
 `{"error":"conflict","updated":<stored>}`) unless the stored `updated` equals TS
 (`new` = must not exist yet), so the app reloads.
