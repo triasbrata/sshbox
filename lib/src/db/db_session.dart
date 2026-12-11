@@ -11,6 +11,7 @@ import '../session/isolate_transport.dart';
 import '../session/session_manager.dart' show LiveSession;
 import '../session/terminal_session.dart';
 import 'mongo.dart';
+import 'mongo_engine.dart';
 import 'mysql.dart';
 import 'mysql_engine.dart';
 import 'postgres.dart';
@@ -562,6 +563,9 @@ abstract class DbSession {
   /// The Redis commands behind the key browser, for a Redis session.
   RedisOps? get redis => null;
 
+  /// MongoDB's engine behind the document browser; null for the others.
+  MongoEngine? get mongo => null;
+
   /// The query box's hint.
   String get hint;
 
@@ -1096,6 +1100,12 @@ class _MongoSession extends DbSession {
   _MongoSession(this._client, this._authSource);
 
   final MongoClient _client;
+
+  @override
+  late final MongoEngine mongo = MongoEngine(
+    _client.command,
+    authSource: _authSource,
+  );
 
   /// Where commands without a `$db` of their own run, and whose
   /// collections are listed when the user may not list databases.

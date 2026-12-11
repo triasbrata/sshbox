@@ -10,6 +10,7 @@ import '../db/db_session.dart';
 import '../platform.dart';
 import 'connect_sheet.dart';
 import 'db_cell_editor.dart';
+import 'mongo/mongo_workspace.dart';
 import '../db/history/query_history.dart';
 import 'redis/redis_workspace.dart';
 import 'sql/sql_editor.dart';
@@ -272,6 +273,7 @@ class DbBrowserPageState extends State<DbBrowserPage> {
   bool get _sqlUi => widget.db.kind.isSql && _session?.sql != null;
 
   final _sqlKey = GlobalKey<SqlWorkspaceState>();
+  final _mongoKey = GlobalKey<MongoWorkspaceState>();
 
   /// On a phone, a SQL connection is a flow of one panel at a time: the
   /// tables, then a table, then a row's detail over it. Whether the tables
@@ -515,6 +517,9 @@ class DbBrowserPageState extends State<DbBrowserPage> {
     if (!await (_sqlKey.currentState?.mayDrop() ?? Future.value(true))) {
       return false;
     }
+    if (!await (_mongoKey.currentState?.mayDrop() ?? Future.value(true))) {
+      return false;
+    }
     return _legacyMayDrop();
   }
 
@@ -690,7 +695,11 @@ class DbBrowserPageState extends State<DbBrowserPage> {
               ],
             ),
             actions: [
-              if (session != null && !wide && !flow && !_redisUi)
+              if (session != null &&
+                  !wide &&
+                  !flow &&
+                  !_redisUi &&
+                  session.mongo == null)
                 IconButton(
                   tooltip: objectsLabel,
                   onPressed: () => _scaffold.currentState?.openEndDrawer(),
@@ -703,7 +712,12 @@ class DbBrowserPageState extends State<DbBrowserPage> {
               ),
             ],
           ),
-          endDrawer: session != null && !wide && !flow && !_redisUi
+          endDrawer:
+              session != null &&
+                  !wide &&
+                  !flow &&
+                  !_redisUi &&
+                  session.mongo == null
               ? Drawer(child: SafeArea(child: _objectsPane(objectsLabel)))
               : null,
           body: session == null
@@ -714,6 +728,14 @@ class DbBrowserPageState extends State<DbBrowserPage> {
                   ops: session.redis!,
                   gate: _gate,
                   history: _history,
+                )
+              : session.mongo != null
+              // MongoDB's browser has its own tree, views and editor.
+              ? MongoWorkspace(
+                  key: _mongoKey,
+                  engine: session.mongo!,
+                  gate: _gate,
+                  prefsKey: widget.db.id,
                 )
               : flow
               ? IndexedStack(

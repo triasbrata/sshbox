@@ -161,7 +161,13 @@ CommandClass classifyMongoCommand(Map<String, Object?> command) {
     return destructive(db is String && db.isNotEmpty ? db : 'database', name);
   }
   if (lower == 'dropindexes') {
-    return destructive(qualified(collection), 'dropIndexes');
+    // The index is what goes: its name is what is typed to confirm. All of
+    // them ("*") is the collection's indexes.
+    final index = command['index'];
+    return destructive(
+      index is String && index != '*' ? index : qualified(collection),
+      'dropIndexes on ${qualified(collection)}',
+    );
   }
   if (_destructiveCommands.contains(lower)) {
     return destructive(target is String ? target : name, name);
