@@ -490,4 +490,39 @@ INSERT INTO "public"."people" DEFAULT VALUES;''');
       expect(find.byType(TuiPendingBar), findsNothing);
     });
   });
+
+  group('phone', () {
+    Future<void> openPhone(WidgetTester tester, _Engine e) async {
+      await _open(tester, e);
+      tester.view.physicalSize = const Size(400, 800);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('rows are cards; a tap opens the detail over the list', (
+      tester,
+    ) async {
+      await openPhone(tester, _Engine(total: 5));
+      expect(find.byType(TuiDataGrid), findsNothing);
+      expect(find.byKey(const ValueKey('row-cards')), findsOneWidget);
+      expect(find.text('name: n2'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('row-card-1')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('detail-panel')), findsOneWidget);
+      expect(find.byKey(const ValueKey('detail-value-name')), findsOneWidget);
+      expect(find.byKey(const ValueKey('row-cards')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('detail-panel')), findsNothing);
+    });
+
+    testWidgets('a long press on a card opens the row menu; a card is a '
+        '48 dp target', (tester) async {
+      await openPhone(tester, _Engine(total: 5));
+      final size = tester.getSize(find.byKey(const ValueKey('row-card-0')));
+      expect(size.height, greaterThanOrEqualTo(48));
+      await tester.longPress(find.byKey(const ValueKey('row-card-0')));
+      await tester.pumpAndSettle();
+      expect(find.text('Show details'), findsOneWidget);
+    });
+  });
 }

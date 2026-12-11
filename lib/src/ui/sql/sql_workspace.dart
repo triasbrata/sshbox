@@ -47,6 +47,9 @@ class _Cond {
   void dispose() => value.dispose();
 }
 
+/// Below this width a phone's one-panel flow replaces the grid.
+const _phone = 600.0;
+
 enum _Tab { data, structure }
 
 class SqlWorkspaceState extends State<SqlWorkspace> {
@@ -1183,6 +1186,72 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
       );
     }
 
+    // A phone reads rows as cards, one tap to its detail, as the design has.
+    if (MediaQuery.sizeOf(context).width < _phone) {
+      return ContentText(
+        child: ListView.builder(
+          key: const ValueKey('row-cards'),
+          padding: const EdgeInsets.all(12),
+          itemCount: count,
+          itemBuilder: (context, d) {
+            final cells = row(d);
+            final shown = [
+              for (var c = 1; c < result.columns.length && c < 4; c++)
+                '${result.columns[c]}: ${cells.cells[c].value ?? 'NULL'}',
+            ];
+            final style = TextStyle(
+              fontFamily: TermulFonts.mono,
+              fontSize: 12,
+              color: cells.deleted ? p.dim : p.muted,
+              decoration: cells.deleted ? TextDecoration.lineThrough : null,
+            );
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: GestureDetector(
+                onLongPressStart: (e) =>
+                    unawaited(_rowMenu(d, e.globalPosition)),
+                child: InkWell(
+                  key: ValueKey('row-card-$d'),
+                  onTap: () => setState(() {
+                    _sel = d;
+                    _detail = true;
+                  }),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      border: Border.all(
+                        color: cells.isNew ? p.green : p.border,
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          cells.cells.first.value ?? 'NULL',
+                          style: style.copyWith(
+                            fontSize: 14,
+                            color: cells.deleted ? p.dim : p.text,
+                          ),
+                        ),
+                        for (final line in shown)
+                          Text(
+                            line,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: style,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    }
+
     return ContentText(
       child: TuiDataGrid(
         minColumnWidth: 64,
@@ -1225,6 +1294,8 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
         : '${from + 1}–${from + rows} of '
               '${_total.rows == null ? '?' : '${_total.exact ? '' : '≈ '}${_total.rows}'}'
               ' rows · $_ms ms';
+    // A phone's targets keep their 48 dp.
+    final dense = MediaQuery.sizeOf(context).width >= _phone;
     return DecoratedBox(
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: p.border)),
@@ -1237,8 +1308,8 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
           spacing: 8,
           children: [
             Text(label, style: small, key: const ValueKey('rows-label')),
-            Row(
-              mainAxisSize: MainAxisSize.min,
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
               spacing: 4,
               children: [
                 if (result != null && !_total.exact && _hasMore)
@@ -1255,7 +1326,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                 ),
                 IconButton(
                   tooltip: 'Previous page',
-                  visualDensity: VisualDensity.compact,
+                  visualDensity: dense ? VisualDensity.compact : null,
                   onPressed: _running || _index == 0
                       ? null
                       : () => unawaited(_go(_index - 1)),
@@ -1268,7 +1339,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                 ),
                 IconButton(
                   tooltip: 'Next page',
-                  visualDensity: VisualDensity.compact,
+                  visualDensity: dense ? VisualDensity.compact : null,
                   onPressed: _running || !_hasMore
                       ? null
                       : () => unawaited(_go(_index + 1)),
