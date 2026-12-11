@@ -77,8 +77,10 @@ void main() {
     await tester.tap(find.text('SAVE'));
     await tester.pumpAndSettle();
     final saved = (await loadDatabases()).single;
-    expect((saved.kind, saved.port, saved.user, saved.database, saved.hostId),
-        (DbKind.sqlite, 0, '', '~/data/app.sqlite', 'h'));
+    expect(
+      (saved.kind, saved.port, saved.user, saved.database, saved.hostId),
+      (DbKind.sqlite, 0, '', '~/data/app.sqlite', 'h'),
+    );
   });
 
   testWidgets('MySQL keeps the server fields and its 3306', (tester) async {

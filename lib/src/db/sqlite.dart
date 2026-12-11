@@ -305,15 +305,24 @@ cat "$d/e"
         continue;
       } else if (n == 'u') {
         width = 4;
-        code = int.tryParse(s.substring(i + 2, _min(i + 6, s.length)), radix: 16);
+        code = int.tryParse(
+          s.substring(i + 2, _min(i + 6, s.length)),
+          radix: 16,
+        );
         i += 2;
       } else if (n == 'U') {
         width = 8;
-        code = int.tryParse(s.substring(i + 2, _min(i + 10, s.length)), radix: 16);
+        code = int.tryParse(
+          s.substring(i + 2, _min(i + 10, s.length)),
+          radix: 16,
+        );
         i += 2;
       } else {
         width = 4;
-        code = int.tryParse(s.substring(i + 1, _min(i + 5, s.length)), radix: 16);
+        code = int.tryParse(
+          s.substring(i + 1, _min(i + 5, s.length)),
+          radix: 16,
+        );
         i += 1;
       }
       if (code == null) {
@@ -377,7 +386,11 @@ cat "$d/e"
   @override
   Future<SqlTableInfo> describe(String schema, String table) async {
     final t = _d.literal(table);
-    final [columns, indexes, foreign] = await _run([
+    final [
+      columns,
+      indexes,
+      foreign,
+    ] = await _run([
       'SELECT name, type, "notnull", dflt_value, pk '
           'FROM pragma_table_info($t) ORDER BY cid',
       'SELECT il.name, il."unique", il.origin, ii.name '
@@ -386,13 +399,21 @@ cat "$d/e"
           'ORDER BY il.seq, ii.seqno',
       'SELECT id, "table", "from", "to", on_update, on_delete '
           'FROM pragma_foreign_key_list($t) ORDER BY id, seq',
-    ]).then((s) => s.length == 3 ? s : throw const DbException('Structure unreadable.'));
+    ]).then(
+      (s) =>
+          s.length == 3 ? s : throw const DbException('Structure unreadable.'),
+    );
 
-    final byIndex = <String, ({bool unique, bool primary, List<String> cols})>{};
+    final byIndex =
+        <String, ({bool unique, bool primary, List<String> cols})>{};
     for (final [name, unique, origin, column] in indexes.rows) {
       final entry = byIndex.putIfAbsent(
         name!,
-        () => (unique: unique == '1', primary: origin == "'pk'" || origin == 'pk', cols: <String>[]),
+        () => (
+          unique: unique == '1',
+          primary: origin == "'pk'" || origin == 'pk',
+          cols: <String>[],
+        ),
       );
       if (column != null) entry.cols.add(column);
     }
@@ -460,7 +481,8 @@ cat "$d/e"
   @override
   Future<List<SqlResultSet>> run(String sql, {int maxRows = 1000}) async {
     final statements = splitSqlStatements(sql);
-    if (statements.isEmpty) return const [SqlResultSet(note: 'Nothing to run.')];
+    if (statements.isEmpty)
+      return const [SqlResultSet(note: 'Nothing to run.')];
     final segments = await _run(statements);
     final results = <SqlResultSet>[];
     for (final (i, seg) in segments.indexed) {
@@ -496,9 +518,12 @@ cat "$d/e"
             note: write
                 ? 'OK, $changed row${changed == 1 ? '' : 's'} affected'
                 : 'OK',
-            insertId: write &&
-                    RegExp(r'^\s*(insert|replace)\b', caseSensitive: false)
-                        .hasMatch(statements[i])
+            insertId:
+                write &&
+                    RegExp(
+                      r'^\s*(insert|replace)\b',
+                      caseSensitive: false,
+                    ).hasMatch(statements[i])
                 ? rowId
                 : null,
           ),

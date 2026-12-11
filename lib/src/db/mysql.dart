@@ -132,7 +132,9 @@ class MysqlClient {
     if (caps & _secureConnection != 0) {
       scramble.add(r.bytes(max(13, dataLength - 8)));
     }
-    var plugin = caps & _pluginAuth != 0 ? r.cString() : 'mysql_native_password';
+    var plugin = caps & _pluginAuth != 0
+        ? r.cString()
+        : 'mysql_native_password';
     var nonce = Uint8List.fromList(scramble.toBytes().take(20).toList());
 
     final flags =
@@ -215,9 +217,7 @@ class MysqlClient {
         final a = sha256.convert(pw).bytes;
         final b = sha256.convert(sha256.convert(a).bytes).bytes;
         final c = sha256.convert([...b, ...nonce]).bytes;
-        return Uint8List.fromList([
-          for (var i = 0; i < 32; i++) a[i] ^ c[i],
-        ]);
+        return Uint8List.fromList([for (var i = 0; i < 32; i++) a[i] ^ c[i]]);
       default:
         throw DbException(
           'The server signs in with $plugin, which this app does not do. '
@@ -232,7 +232,8 @@ class MysqlClient {
     final der = base64.decode(
       pem.replaceAll(RegExp(r'-----[A-Z ]+-----|\s'), ''),
     );
-    final spki = ASN1Parser(Uint8List.fromList(der)).nextObject() as ASN1Sequence;
+    final spki =
+        ASN1Parser(Uint8List.fromList(der)).nextObject() as ASN1Sequence;
     final bits = spki.elements![1] as ASN1BitString;
     final key =
         ASN1Parser(Uint8List.fromList(bits.stringValues!)).nextObject()
@@ -244,7 +245,10 @@ class MysqlClient {
       for (var i = 0; i < plain.length; i++) plain[i] ^ nonce[i % nonce.length],
     ]);
     final cipher = OAEPEncoding(RSAEngine())
-      ..init(true, PublicKeyParameter<RSAPublicKey>(RSAPublicKey(modulus, exponent)));
+      ..init(
+        true,
+        PublicKeyParameter<RSAPublicKey>(RSAPublicKey(modulus, exponent)),
+      );
     return cipher.process(mixed);
   }
 
@@ -325,7 +329,8 @@ class MysqlClient {
             }
             final r = _Reader(row);
             rows.add([
-              for (var c = 0; c < count; c++) _cell(r.lenencBytes(), binary[c], types[c]),
+              for (var c = 0; c < count; c++)
+                _cell(r.lenencBytes(), binary[c], types[c]),
             ]);
           }
           results.add((
@@ -345,7 +350,11 @@ class MysqlClient {
 
   static String? _cell(Uint8List? bytes, bool binary, String type) {
     if (bytes == null) return null;
-    if (binary && (type.endsWith('blob') || type == 'binary' || type == 'varbinary' || type == 'geometry')) {
+    if (binary &&
+        (type.endsWith('blob') ||
+            type == 'binary' ||
+            type == 'varbinary' ||
+            type == 'geometry')) {
       final hex = [
         for (final b in bytes.take(256)) b.toRadixString(16).padLeft(2, '0'),
       ].join();

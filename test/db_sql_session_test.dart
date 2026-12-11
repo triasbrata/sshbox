@@ -21,8 +21,11 @@ Future<SqliteProcess> _localExec(String command) async {
 
 Future<Tunnel?> _dial(int port) async {
   try {
-    final socket = await Socket.connect('127.0.0.1', port,
-        timeout: const Duration(seconds: 2));
+    final socket = await Socket.connect(
+      '127.0.0.1',
+      port,
+      timeout: const Duration(seconds: 2),
+    );
     return (output: socket, input: socket);
   } on SocketException {
     return null;
@@ -33,22 +36,47 @@ void main() {
   group('Import URI', () {
     test('mysql, mariadb', () {
       final my = parseDbUri('mysql://app:p%40ss@db.internal:3307/shop');
-      expect((my.kind, my.address, my.port, my.user, my.password, my.database),
-          (DbKind.mysql, 'db.internal', 3307, 'app', 'p@ss', 'shop'));
+      expect(
+        (my.kind, my.address, my.port, my.user, my.password, my.database),
+        (DbKind.mysql, 'db.internal', 3307, 'app', 'p@ss', 'shop'),
+      );
       final ma = parseDbUri('mariadb://root@localhost/');
-      expect((ma.kind, ma.port, ma.user, ma.password, ma.database),
-          (DbKind.mariadb, 3306, 'root', null, ''));
+      expect(
+        (ma.kind, ma.port, ma.user, ma.password, ma.database),
+        (DbKind.mariadb, 3306, 'root', null, ''),
+      );
     });
 
     test('sqlite names a file on the host', () {
-      expect(parseDbUri('sqlite:///var/lib/app/a.db').database, '/var/lib/app/a.db');
-      expect(parseDbUri('sqlite:////var/lib/app/a.db').database, '/var/lib/app/a.db');
-      expect(parseDbUri('sqlite://~/data/a%20b.db?mode=ro').database, '~/data/a b.db');
+      expect(
+        parseDbUri('sqlite:///var/lib/app/a.db').database,
+        '/var/lib/app/a.db',
+      );
+      expect(
+        parseDbUri('sqlite:////var/lib/app/a.db').database,
+        '/var/lib/app/a.db',
+      );
+      expect(
+        parseDbUri('sqlite://~/data/a%20b.db?mode=ro').database,
+        '~/data/a b.db',
+      );
       expect(parseDbUri('sqlite://a.db').database, 'a.db');
       final u = parseDbUri('sqlite:///x.db');
-      expect((u.kind, u.port, u.user, u.password), (DbKind.sqlite, 0, '', null));
+      expect(
+        (u.kind, u.port, u.user, u.password),
+        (DbKind.sqlite, 0, '', null),
+      );
       expect(() => parseDbUri('sqlite://'), throwsFormatException);
-      expect(() => parseDbUri('oracle://x'), throwsA(isA<FormatException>().having((e) => e.message, 'm', contains('sqlite://'))));
+      expect(
+        () => parseDbUri('oracle://x'),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'm',
+            contains('sqlite://'),
+          ),
+        ),
+      );
     });
   });
 
@@ -57,7 +85,13 @@ void main() {
     expect(DbKind.sqlite.isSql, isTrue);
     expect(DbKind.redis.dialect, isNull);
     expect(DbKind.sqlite.port, 0);
-    const sqlite = DbConnection(id: 'a', kind: DbKind.sqlite, hostId: 'h', port: 0, database: '~/a.db');
+    const sqlite = DbConnection(
+      id: 'a',
+      kind: DbKind.sqlite,
+      hostId: 'h',
+      port: 0,
+      database: '~/a.db',
+    );
     expect(sqlite.summary, '~/a.db');
     expect(sqlite.displayName(null), 'SQLite on a deleted host');
   });
@@ -79,26 +113,44 @@ void main() {
       "INSERT INTO `d`.`t` (`n`) VALUES ('x');",
       'INSERT INTO `d`.`t` () VALUES ();',
     ]);
-    expect(changes.statements(table, rows, dialect: SqlDialect.sqlite).last, 'INSERT INTO `d`.`t` DEFAULT VALUES;');
-    expect(changes.statements(table, rows).first, "DELETE FROM `d`.`t` WHERE `id` = E'2';");
-    expect(changes.sql(table, rows, dialect: SqlDialect.mysql).split('\n').length, 4);
+    expect(
+      changes.statements(table, rows, dialect: SqlDialect.sqlite).last,
+      'INSERT INTO `d`.`t` DEFAULT VALUES;',
+    );
+    expect(
+      changes.statements(table, rows).first,
+      "DELETE FROM `d`.`t` WHERE `id` = E'2';",
+    );
+    expect(
+      changes.sql(table, rows, dialect: SqlDialect.mysql).split('\n').length,
+      4,
+    );
   });
 
   group('SQLite session', () {
     test('lists, taps, edits a table and saves', () async {
-      if ((await Process.run('sh', ['-c', 'command -v sqlite3'])).exitCode != 0) {
+      if ((await Process.run('sh', ['-c', 'command -v sqlite3'])).exitCode !=
+          0) {
         return markTestSkipped('no sqlite3');
       }
       final dir = await Directory.systemTemp.createTemp('dbeng-session');
       addTearDown(() => dir.delete(recursive: true));
       final file = '${dir.path}/a.db';
-      final db = DbConnection(id: 's', kind: DbKind.sqlite, hostId: 'h', port: 0, database: file);
+      final db = DbConnection(
+        id: 's',
+        kind: DbKind.sqlite,
+        hostId: 'h',
+        port: 0,
+        database: file,
+      );
       final w = await DbSession.overSqlite(_localExec, db, readOnly: false);
       addTearDown(w.close);
       expect(w.sql, isNotNull);
-      await w.run('CREATE TABLE "Pe ople" (id INTEGER PRIMARY KEY, name TEXT); '
-          "INSERT INTO \"Pe ople\" VALUES (1, 'ann'), (2, NULL); CREATE VIEW v AS SELECT * FROM \"Pe ople\"; "
-          'CREATE TABLE nokey (a, b)');
+      await w.run(
+        'CREATE TABLE "Pe ople" (id INTEGER PRIMARY KEY, name TEXT); '
+        "INSERT INTO \"Pe ople\" VALUES (1, 'ann'), (2, NULL); CREATE VIEW v AS SELECT * FROM \"Pe ople\"; "
+        'CREATE TABLE nokey (a, b)',
+      );
 
       const view = (name: 'v', type: 'VIEW');
       expect(await w.objects(''), {
@@ -108,7 +160,9 @@ void main() {
           view,
         ],
       });
-      expect(await w.objects('', type: 'VIEW'), {'main': [view]});
+      expect(await w.objects('', type: 'VIEW'), {
+        'main': [view],
+      });
       expect(await w.objects('main.pe'), {
         'main': [(name: 'Pe ople', type: 'BASE TABLE')],
       });
@@ -151,7 +205,8 @@ void main() {
   });
 
   test('MySQL session: tree by database, tap, edit and save', () async {
-    final port = int.tryParse(Platform.environment['JEANSH_MYSQL_PORT'] ?? '') ?? 53307;
+    final port =
+        int.tryParse(Platform.environment['JEANSH_MYSQL_PORT'] ?? '') ?? 53307;
     final tunnel = await _dial(port);
     if (tunnel == null) return markTestSkipped('no server on $port');
     final session = await DbSession.over(
@@ -160,9 +215,11 @@ void main() {
       'mysecret',
     );
     addTearDown(session.close);
-    await session.run('DROP DATABASE IF EXISTS dbeng_s; CREATE DATABASE dbeng_s; '
-        'CREATE TABLE dbeng_s.`Pe ople` (id int PRIMARY KEY AUTO_INCREMENT, name varchar(20)); '
-        "INSERT INTO dbeng_s.`Pe ople` VALUES (1, 'ann'), (2, NULL); CREATE VIEW dbeng_s.v AS SELECT 1 AS x");
+    await session.run(
+      'DROP DATABASE IF EXISTS dbeng_s; CREATE DATABASE dbeng_s; '
+      'CREATE TABLE dbeng_s.`Pe ople` (id int PRIMARY KEY AUTO_INCREMENT, name varchar(20)); '
+      "INSERT INTO dbeng_s.`Pe ople` VALUES (1, 'ann'), (2, NULL); CREATE VIEW dbeng_s.v AS SELECT 1 AS x",
+    );
     addTearDown(() => session.run('DROP DATABASE IF EXISTS dbeng_s'));
 
     expect(await session.objects('dbeng_s.'), {
@@ -187,7 +244,12 @@ void main() {
       ['1', "o'neil\\"],
       ['3', 'new'],
     ]);
-    final multi = await session.run('SELECT 1; UPDATE dbeng_s.`Pe ople` SET name = \'x\'');
-    expect(multi.note, 'SELECT 1 · OK, 2 rows affected Rows matched: 2  Changed: 2  Warnings: 0');
+    final multi = await session.run(
+      'SELECT 1; UPDATE dbeng_s.`Pe ople` SET name = \'x\'',
+    );
+    expect(
+      multi.note,
+      'SELECT 1 · OK, 2 rows affected Rows matched: 2  Changed: 2  Warnings: 0',
+    );
   });
 }

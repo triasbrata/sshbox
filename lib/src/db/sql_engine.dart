@@ -48,8 +48,8 @@ enum SqlDialect {
       // standard_conforming_strings says.
       postgres => "E'${value.replaceAll(r'\', r'\\').replaceAll("'", "''")}'",
       // Backslash is an escape in MySQL and MariaDB unless NO_BACKSLASH_ESCAPES.
-      mysql || mariadb =>
-        "'${value.replaceAll(r'\', r'\\').replaceAll("'", "''")}'",
+      mysql ||
+      mariadb => "'${value.replaceAll(r'\', r'\\').replaceAll("'", "''")}'",
       sqlite => "'${value.replaceAll("'", "''")}'",
     };
   }
@@ -146,7 +146,8 @@ class SqlColumnInfo {
       other.primaryKey == primaryKey;
 
   @override
-  int get hashCode => Object.hash(name, type, nullable, defaultValue, primaryKey);
+  int get hashCode =>
+      Object.hash(name, type, nullable, defaultValue, primaryKey);
 
   @override
   String toString() =>
@@ -233,7 +234,8 @@ class SqlForeignKey {
 }
 
 bool _same(List<String> a, List<String> b) =>
-    a.length == b.length && [for (var i = 0; i < a.length; i++) a[i] == b[i]].every((e) => e);
+    a.length == b.length &&
+    [for (var i = 0; i < a.length; i++) a[i] == b[i]].every((e) => e);
 
 /// What the Structure view shows for one table.
 class SqlTableInfo {
@@ -378,7 +380,8 @@ List<String> splitSqlStatements(String sql) {
 
   while (i < sql.length) {
     final c = sql[i];
-    final isWord = RegExp(r'[A-Za-z_]').hasMatch(c) ||
+    final isWord =
+        RegExp(r'[A-Za-z_]').hasMatch(c) ||
         (wordStart >= 0 && RegExp(r'[0-9$]').hasMatch(c));
     if (isWord) {
       if (wordStart < 0) wordStart = i;

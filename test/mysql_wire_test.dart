@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -29,10 +28,18 @@ List<int> _def(String name, int type, {int charset = 45}) => [
   ..._lenenc(name),
   ..._lenenc(name),
   0x0c,
-  charset, 0,
-  255, 0, 0, 0,
+  charset,
+  0,
+  255,
+  0,
+  0,
+  0,
   type,
-  0, 0, 0, 0, 0,
+  0,
+  0,
+  0,
+  0,
+  0,
 ];
 
 void main() {
@@ -62,16 +69,32 @@ void main() {
       }
 
       () async {
-        socket.add(_packet(0, [
-          10,
-          ...utf8.encode('5.5.5-10.11.2-MariaDB'), 0,
-          7, 0, 0, 0,
-          ...nonce.take(8), 0,
-          0xff, 0xf7, 45, 2, 0, 0xff, 0x81, 21,
-          ...List.filled(10, 0),
-          ...nonce.skip(8), 0,
-          ...utf8.encode('mysql_native_password'), 0,
-        ]));
+        socket.add(
+          _packet(0, [
+            10,
+            ...utf8.encode('5.5.5-10.11.2-MariaDB'),
+            0,
+            7,
+            0,
+            0,
+            0,
+            ...nonce.take(8),
+            0,
+            0xff,
+            0xf7,
+            45,
+            2,
+            0,
+            0xff,
+            0x81,
+            21,
+            ...List.filled(10, 0),
+            ...nonce.skip(8),
+            0,
+            ...utf8.encode('mysql_native_password'),
+            0,
+          ]),
+        );
         final response = await read();
         // caps(4) max(4) charset(1) filler(23) user\0 len token
         var at = 32;
@@ -94,13 +117,21 @@ void main() {
           ..._packet(7, [0xfe, 0, 0, 0x02, 0]),
         ]);
         await read();
-        socket.add(_packet(1, [0, 3, 9, 2, 0, 0, 0, ...utf8.encode('Rows matched: 3')]));
+        socket.add(
+          _packet(1, [0, 3, 9, 2, 0, 0, 0, ...utf8.encode('Rows matched: 3')]),
+        );
         await read();
         // ERR 1062 with a SQL state.
-        socket.add(_packet(1, [
-          0xff, 0x26, 0x04, 0x23, ...utf8.encode('23000'),
-          ...utf8.encode("Duplicate entry '1' for key 'PRIMARY'"),
-        ]));
+        socket.add(
+          _packet(1, [
+            0xff,
+            0x26,
+            0x04,
+            0x23,
+            ...utf8.encode('23000'),
+            ...utf8.encode("Duplicate entry '1' for key 'PRIMARY'"),
+          ]),
+        );
         await read();
       }();
     });
