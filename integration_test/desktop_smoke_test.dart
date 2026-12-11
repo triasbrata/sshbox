@@ -6883,6 +6883,7 @@ touch '${done.path}'
       final read21 = File('${dir.path}/r21');
       final read18 = File('${dir.path}/r18');
       final done = File('${dir.path}/done');
+      // perl's alarm stands for timeout, which macOS does not have.
       // Raw and silent, so what the terminal sends back lands in a file and
       // nothing else does. A reply comes a frame or so after the request (a
       // first try that read at once saw the title come back in the NEXT read),
@@ -6890,8 +6891,8 @@ touch '${done.path}'
       _run(
         view,
         "stty raw -echo; printf '\\033]2;$title\\007'; "
-        "printf '\\033[21t'; sleep 2; timeout 1 cat > ${read21.path}; "
-        "printf '\\033[18t'; sleep 2; timeout 1 cat > ${read18.path}; "
+        "printf '\\033[21t'; sleep 2; perl -e 'alarm 1; exec q(cat)' > ${read21.path}; "
+        "printf '\\033[18t'; sleep 2; perl -e 'alarm 1; exec q(cat)' > ${read18.path}; "
         'stty sane; : > ${done.path}',
       );
       await _until(
