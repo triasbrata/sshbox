@@ -7,6 +7,7 @@ import 'package:pointycastle/export.dart';
 import 'package:pointycastle/asn1.dart';
 
 import '../session/terminal_session.dart' show Tunnel;
+import 'ed25519.dart';
 import 'wire.dart';
 
 /// One statement's result as the MySQL protocol gives it: columns with the
@@ -179,8 +180,9 @@ class MysqlClient {
           // The server wants another plugin.
           final s = _Reader(packet)..skip(1);
           plugin = s.cString();
+          // MariaDB's ed25519 nonce is 32 bytes, the others' 20.
           nonce = Uint8List.fromList(
-            s.rest().where((_) => true).take(20).toList(),
+            s.rest().take(plugin == 'client_ed25519' ? 32 : 20).toList(),
           );
           _write(_token(plugin, password, nonce));
         case 0x01:
@@ -218,10 +220,14 @@ class MysqlClient {
         final b = sha256.convert(sha256.convert(a).bytes).bytes;
         final c = sha256.convert([...b, ...nonce]).bytes;
         return Uint8List.fromList([for (var i = 0; i < 32; i++) a[i] ^ c[i]]);
+      case 'client_ed25519':
+        // MariaDB's: an Ed25519 signature of the server's nonce under a key
+        // made from the password.
+        return Ed25519.sign(pw, nonce);
       default:
         throw DbException(
           'The server signs in with $plugin, which this app does not do. '
-          'Use mysql_native_password or caching_sha2_password for the user.',
+          'Use mysql_native_password, caching_sha2_password or (MariaDB) ed25519 for the user.',
         );
     }
   }

@@ -201,6 +201,20 @@ void main() {
         throwsA(isA<Exception>()),
       );
       expect((await w.run(query)).rows.first, ['1', 'zed']);
+
+      // "Allow writing" on the tab reaches the file: the same session,
+      // writable from the next call, and read-only again when switched back.
+      r.setReadOnly(false);
+      final rw = await r.run(await r.queryFor('main', 'Pe ople'));
+      await rw.edit!.save(DbChanges()..set(rw.rows, 0, 1, 'yes'));
+      expect((await w.run(query)).rows.first, ['1', 'yes']);
+      r.setReadOnly(true);
+      final again = await r.run(query);
+      await expectLater(
+        again.edit!.save(DbChanges()..set(again.rows, 0, 1, 'no')),
+        throwsA(isA<Exception>()),
+      );
+      expect((await w.run(query)).rows.first, ['1', 'yes']);
     });
   });
 

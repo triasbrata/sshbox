@@ -156,6 +156,48 @@ void main() {
   _live('MySQL', _port('JEANSH_MYSQL_PORT', 53307), SqlDialect.mysql);
   _live('MariaDB', _port('JEANSH_MARIADB_PORT', 53308), SqlDialect.mariadb);
 
+  test('MariaDB: signs in with ed25519', () async {
+    final port = _port('JEANSH_MARIADB_PORT', 53308);
+    final tunnel = await _dial(port);
+    if (tunnel == null) {
+      markTestSkipped('no server on $port');
+      return;
+    }
+    final root = MysqlEngine(
+      await MysqlClient.connect(tunnel, user: 'root', password: 'mysecret'),
+    );
+    addTearDown(root.close);
+    try {
+      await root.run("INSTALL SONAME 'auth_ed25519'");
+    } on DbException catch (e) {
+      if (!e.message.contains('already')) {
+        markTestSkipped('no ed25519 plugin: ${e.message}');
+        return;
+      }
+    }
+    await root.run(
+      "DROP USER IF EXISTS 'ed'@'%'; "
+      "CREATE USER 'ed'@'%' IDENTIFIED VIA ed25519 USING PASSWORD('edsecret')",
+    );
+    addTearDown(() => root.run("DROP USER IF EXISTS 'ed'@'%'"));
+    final ok = await MysqlClient.connect(
+      (await _dial(port))!,
+      user: 'ed',
+      password: 'edsecret',
+    );
+    addTearDown(ok.close);
+    expect(
+      (await ok.query('SELECT CURRENT_USER()')).single.rows.single.single,
+      startsWith('ed@'),
+    );
+    await expectLater(
+      MysqlClient.connect((await _dial(port))!, user: 'ed', password: 'wrong'),
+      throwsA(
+        isA<DbException>().having((e) => e.message, 'm', contains('1045')),
+      ),
+    );
+  });
+
   test('wrong password says why', () async {
     final port = _port('JEANSH_MYSQL_PORT', 53307);
     final tunnel = await _dial(port);
