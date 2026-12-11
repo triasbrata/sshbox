@@ -321,10 +321,13 @@ void main() {
       '${find.byType(StringEditor).evaluate().length}, editable: '
       '${find.byType(EditableText).evaluate().length}',
     );
-    final mine = find.descendant(
-      of: find.byType(StringEditor),
-      matching: find.byType(EditableText),
+    final mine = find.byWidgetPredicate(
+      (w) => w is EditableText && w.controller.text.contains('hello'),
     );
+    debugPrint(
+      'editables: ${[for (final e in find.byType(EditableText).evaluate()) (e.widget as EditableText).controller.text]}',
+    );
+    await _until(tester, () => _on(mine), 'the value editor holding hello');
     await tester.tap(mine.first);
     await tester.pump(const Duration(milliseconds: 300));
     tester.testTextInput.enterText('bye');
