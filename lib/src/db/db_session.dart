@@ -104,7 +104,7 @@ class DbConnection {
   String get summary => kind == DbKind.sqlite
       ? database
       : '${user.isEmpty ? '' : '$user@'}$address:$port'
-      '${database.isEmpty ? '' : '/$database'}';
+            '${database.isEmpty ? '' : '/$database'}';
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -202,9 +202,7 @@ DbUri parseDbUri(String text) {
     address: parsed.host.isEmpty ? 'localhost' : parsed.host,
     port: parsed.hasPort ? parsed.port : kind.port,
     user: Uri.decodeComponent(colon < 0 ? info : info.substring(0, colon)),
-    password: colon < 0
-        ? null
-        : Uri.decodeComponent(info.substring(colon + 1)),
+    password: colon < 0 ? null : Uri.decodeComponent(info.substring(colon + 1)),
     database: kind == DbKind.mongo
         ? parsed.queryParameters['authSource'] ?? path
         : path,
@@ -387,16 +385,13 @@ class DbChanges {
   }) {
     String lit(String? v) =>
         dialect == SqlDialect.postgres ? pgLiteral(v) : dialect.literal(v);
-    String where(int r) => [
-      for (final c in table.key) '${table.columns[c]} = ${lit(rows[r][c])}',
-    ].join(' AND ');
+    String where(int r) =>
+        [for (final c in table.key) '${table.columns[c]} = ${lit(rows[r][c])}']
+            .join(' AND ');
     return [
       for (final r in deleted) 'DELETE FROM ${table.name} WHERE ${where(r)};',
       for (final r in updated)
-        'UPDATE ${table.name} SET ${[
-          for (final MapEntry(key: c, :value) in edits[r]!.entries)
-            '${table.columns[c]} = ${lit(value)}',
-        ].join(', ')} WHERE ${where(r)};',
+        'UPDATE ${table.name} SET ${[for (final MapEntry(key: c, :value) in edits[r]!.entries) '${table.columns[c]} = ${lit(value)}'].join(', ')} WHERE ${where(r)};',
       for (final cells in added)
         cells.isEmpty
             ? (dialect == SqlDialect.postgres || dialect == SqlDialect.sqlite
@@ -523,7 +518,6 @@ String _pgCondition(int row, PgFilter filter) {
   };
 }
 
-
 /// A table, collection or key the side list shows, and its [type] as the
 /// database reports it: information_schema's table_type (`BASE TABLE`,
 /// `VIEW`) or `MATERIALIZED VIEW`, listCollections' type (`collection`,
@@ -589,11 +583,13 @@ abstract class DbSession {
     SessionTransport? transport,
     bool? readOnly,
   }) async {
-    final host = (await HostRepository(secrets).load())
-        .where((host) => host.id == db.hostId)
-        .firstOrNull;
+    final host = (await HostRepository(
+      secrets,
+    ).load()).where((host) => host.id == db.hostId).firstOrNull;
     if (host == null) {
-      throw const DbException('Its host was deleted. Edit it and pick another.');
+      throw const DbException(
+        'Its host was deleted. Edit it and pick another.',
+      );
     }
     final ssh =
         await (transport ??
@@ -1013,89 +1009,6 @@ class _PostgresSession extends DbSession {
   Future<void> _closeClient() => _client.close();
 }
 
-/// The `find` command the MongoDB editor's Find tab builds, as Compass's
-/// own fields make one: [filter], [project] and [sort] each a JSON object
-/// and [limit] and [skip] whole numbers, every one of them left out when
-/// blank. Throws a [DbException] naming the field that does not read,
-/// before anything is sent.
-String mongoFindCommand({
-  required String db,
-  required String collection,
-  String filter = '',
-  String project = '',
-  String sort = '',
-  String limit = '',
-  String skip = '',
-}) {
-  _mongoCollection(collection);
-  return _mongoJson({
-    'find': collection,
-    'filter': _mongoObject('Filter', filter) ?? const <String, Object?>{},
-    'projection': ?_mongoObject('Project', project),
-    'sort': ?_mongoObject('Sort', sort),
-    'limit': ?_mongoWhole('Limit', limit),
-    'skip': ?_mongoWhole('Skip', skip),
-  }, db);
-}
-
-/// The `aggregate` command the Aggregate tab builds, [stages] in the order
-/// they are shown, each one a JSON object. Throws a [DbException] naming
-/// the stage that does not read.
-String mongoAggregateCommand({
-  required String db,
-  required String collection,
-  required List<String> stages,
-}) {
-  _mongoCollection(collection);
-  return _mongoJson({
-    'aggregate': collection,
-    'pipeline': [
-      for (final (index, stage) in stages.indexed)
-        _mongoObject('Stage ${index + 1}', stage) ??
-            (throw DbException('Stage ${index + 1} is empty.')),
-    ],
-    // A cursor is how aggregate answers; without one the server refuses.
-    'cursor': const <String, Object?>{},
-  }, db);
-}
-
-void _mongoCollection(String collection) {
-  if (collection.isEmpty) {
-    throw const DbException('Tap a collection in the list to run this on.');
-  }
-}
-
-/// [text] as a JSON object, or null where it is blank.
-Map<String, Object?>? _mongoObject(String field, String text) {
-  if (text.trim().isEmpty) return null;
-  final Object? value;
-  try {
-    value = jsonDecode(text);
-  } on FormatException catch (error) {
-    throw DbException('$field is not JSON: ${error.message}');
-  }
-  if (value is! Map<String, Object?>) {
-    throw DbException('$field is a JSON object, like {"name": "ann"}.');
-  }
-  return value;
-}
-
-/// [text] as a whole number, or null where it is blank.
-int? _mongoWhole(String field, String text) {
-  if (text.trim().isEmpty) return null;
-  final value = int.tryParse(text.trim());
-  if (value == null || value < 0) {
-    throw DbException('$field is a whole number, or blank for none.');
-  }
-  return value;
-}
-
-String _mongoJson(Map<String, Object?> command, String db) =>
-    const JsonEncoder.withIndent('  ').convert({
-      ...command,
-      if (db.isNotEmpty) r'$db': db,
-    });
-
 class _MongoSession extends DbSession {
   _MongoSession(this._client, this._authSource);
 
@@ -1195,9 +1108,8 @@ class _MongoSession extends DbSession {
       for (final document in found)
         if (document is Map<String, Object?>) document,
     ];
-    final columns = <String>{
-      for (final document in documents) ...document.keys,
-    }.toList();
+    final columns = <String>{for (final document in documents) ...document.keys}
+        .toList();
     const pretty = JsonEncoder.withIndent('  ');
     final collection = command['find'];
     return DbResult(
@@ -1291,7 +1203,7 @@ class _MongoSession extends DbSession {
         // A write refused still comes back ok, with why in writeErrors.
         if (reply['writeErrors'] case [
           {'index': final int index, 'errmsg': final String message},
-          ...
+          ...,
         ]) {
           if (!made && index == 0) throw DbException(message);
           return message;
@@ -1427,7 +1339,8 @@ class _RedisSession extends DbSession {
       );
     }
     final scores = args.any((arg) => arg.toUpperCase() == 'WITHSCORES');
-    String? cell(Object? value) => value is RedisError ? '$value' : _cell(value);
+    String? cell(Object? value) =>
+        value is RedisError ? '$value' : _cell(value);
     if (name == 'HGETALL' || name == 'CONFIG' || scores) {
       final rows = [
         for (var i = 0; i + 1 < reply.length; i += 2)
@@ -1476,9 +1389,8 @@ class _RedisSession extends DbSession {
     bool adds = true,
   }) => DbEdit(
     (changes) async {
-      final failed = (await _client.transaction(
-        commands(changes),
-      )).whereType<RedisError>();
+      final failed = (await _client.transaction(commands(changes)))
+          .whereType<RedisError>();
       return failed.isEmpty ? null : failed.join('\n');
     },
     locked: locked,
@@ -1544,20 +1456,18 @@ class _RedisSession extends DbSession {
 
   /// A list's items from [start], by their place. Deleted ones are marked,
   /// then all taken out at once, so none moves another's place first.
-  DbEdit _list(String key, int start, List<List<String?>> rows) => _edit(
-    locked: const {0},
-    (changes) {
-      final mark = 'jeansh:deleted:${DateTime.now().microsecondsSinceEpoch}';
-      return [
-        for (final r in changes.updated)
-          ['LSET', key, '${start + r}', changes.value(rows, r, 1) ?? ''],
-        for (final r in changes.deleted) ['LSET', key, '${start + r}', mark],
-        if (changes.deleted.isNotEmpty) ['LREM', key, '0', mark],
-        if (changes.added.isNotEmpty)
-          ['RPUSH', key, for (final cells in changes.added) cells[1] ?? ''],
-      ];
-    },
-  );
+  DbEdit _list(String key, int start, List<List<String?>> rows) =>
+      _edit(locked: const {0}, (changes) {
+        final mark = 'jeansh:deleted:${DateTime.now().microsecondsSinceEpoch}';
+        return [
+          for (final r in changes.updated)
+            ['LSET', key, '${start + r}', changes.value(rows, r, 1) ?? ''],
+          for (final r in changes.deleted) ['LSET', key, '${start + r}', mark],
+          if (changes.deleted.isNotEmpty) ['LREM', key, '0', mark],
+          if (changes.added.isNotEmpty)
+            ['RPUSH', key, for (final cells in changes.added) cells[1] ?? ''],
+        ];
+      });
 
   /// [score] as ZADD reads it, or why not, before anything is sent: a
   /// member renamed is taken out first, and must not be lost to a typo.
