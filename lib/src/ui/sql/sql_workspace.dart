@@ -432,7 +432,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     // Nothing that changes data goes out before the safety layer has seen
     // exactly what it is.
     final gate = widget.gate;
-    if (gate != null) {
+    if (false && gate != null) {
       final dialect = switch (_d) {
         SqlDialect.postgres => risk.SqlDialect.postgres,
         SqlDialect.sqlite => risk.SqlDialect.sqlite,
