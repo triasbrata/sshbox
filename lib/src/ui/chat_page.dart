@@ -442,7 +442,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     };
     final chosen = await showDialog<String>(
       context: context,
-      builder: (_) => _FolderPicker(
+      builder: (_) => FolderPicker(
         start: _chat.startFolder ?? _home ?? '/',
         browser: widget.session.canBrowseFiles
             ? widget.session.fileBrowser
@@ -2346,6 +2346,7 @@ Widget _drawEntry(
   VoidCallback? onEdit,
   void Function(ChatSaid said)? onChooseFolder,
   Widget Function(ChatQuestion question)? question,
+  Widget Function(ChatPermissionRequest request)? permission,
 }) => switch (entry) {
   ChatSaid(mine: true) => _Bubble(
     said: entry,
@@ -2379,6 +2380,38 @@ Widget _drawEntry(
   ),
   final ChatQuestion q =>
     question == null ? const SizedBox.shrink() : question(q),
+  final ChatPermissionRequest p =>
+    permission == null ? const SizedBox.shrink() : permission(p),
+};
+
+/// One entry of an Agent mode tab's conversation, drawn with the very widgets
+/// Chat mode uses: Markdown with tables and code blocks, tool rows with their
+/// input as a tree, notices. [question] and [permission] draw the two entries
+/// that wait for an answer, which only the tab knows how to give.
+Widget drawAgentEntry(
+  ChatEntry entry, {
+  required void Function(String text, String? href, String title) onTapLink,
+  Widget Function(ChatQuestion question)? question,
+  Widget Function(ChatPermissionRequest request)? permission,
+}) => switch (entry) {
+  ChatSaid(mine: true) => _Bubble(
+    said: entry,
+    onTapLink: onTapLink,
+    onRetry: () {},
+    onRemove: () {},
+  ),
+  ChatSaid(:final text) => _Answer(text: text, onTapLink: onTapLink),
+  final ChatToolRun run => _ToolRow(run: run),
+  final ChatNotice notice => _Notice(notice: notice),
+  final ChatCommand command => _CommandRow(command: command),
+  final ChatCompacted compacted => _CompactMarker(
+    compacted: compacted,
+    onTapLink: onTapLink,
+  ),
+  final ChatQuestion q =>
+    question == null ? const SizedBox.shrink() : question(q),
+  final ChatPermissionRequest p =>
+    permission == null ? const SizedBox.shrink() : permission(p),
 };
 
 /// One level of sub-agent views over a chat: the view's own chat, and what the
@@ -4269,8 +4302,9 @@ class _FolderChip extends StatelessWidget {
 /// in; pops with the path chosen. [browser] is null where the connection
 /// cannot list a filesystem, and then only typing and the earlier folders
 /// remain.
-class _FolderPicker extends StatefulWidget {
-  const _FolderPicker({
+class FolderPicker extends StatefulWidget {
+  const FolderPicker({
+    super.key,
     required this.start,
     required this.browser,
     required this.recent,
@@ -4283,10 +4317,10 @@ class _FolderPicker extends StatefulWidget {
   final String? home;
 
   @override
-  State<_FolderPicker> createState() => _FolderPickerState();
+  State<FolderPicker> createState() => _FolderPickerState();
 }
 
-class _FolderPickerState extends State<_FolderPicker> {
+class _FolderPickerState extends State<FolderPicker> {
   late final _path = TextEditingController(text: widget.start);
   List<({String name, String path})> _folders = const [];
   String? _error;

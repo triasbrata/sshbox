@@ -14,6 +14,7 @@ import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/telemetry/app_log.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/agent_window.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/settings_page.dart' show askBeforeClosing;
 import 'package:sshbox/src/ui/tabs_shell.dart' show TabStrip;
@@ -262,6 +263,59 @@ void main() {
     );
     await _settle(tester);
     expect(shell.connected, ['h1']);
+  });
+
+  testWidgets('an Agent mode host opens a window of its own, not a tab; a '
+      'plain host does not', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      ..._saved(),
+      'sshbox.hosts.v1': jsonEncode([
+        _host.copyWith(agentMode: true).toJson(),
+      ]),
+    });
+    final shell = _Shell();
+    final runner = await _start(tester, shell, initialLink: 'sshbox://host/h1');
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) => widget is TuiButton && widget.label == 'Connect',
+      ),
+    );
+    await _settle(tester);
+    expect(runner.opened, hasLength(1));
+    // Negative: nothing connected as a tab of the window the link came in.
+    expect(shell.connected, isEmpty);
+    expect(find.byType(TabStrip), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(TabStrip),
+        matching: find.textContaining('box via tailnet'),
+      ),
+      findsNothing,
+    );
+  });
+
+  testWidgets('where the runner has one window, an Agent mode host fills '
+      'the screen with its page, which closes back to Home', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      ..._saved(),
+      'sshbox.hosts.v1': jsonEncode([
+        _host.copyWith(agentMode: true).toJson(),
+      ]),
+    });
+    _quiet(tester, initialLink: 'sshbox://host/h1');
+    final shell = _Shell();
+    await tester.pumpWidget(
+      SshboxApp(transport: (_, banner) => shell..banner = banner),
+    );
+    await _settle(tester);
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) => widget is TuiButton && widget.label == 'Connect',
+      ),
+    );
+    await _settle(tester);
+    expect(find.byType(AgentWindowPage), findsOneWidget);
+    expect(find.byType(TabStrip), findsNothing);
   });
 
   testWidgets(

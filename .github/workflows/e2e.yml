@@ -48,7 +48,7 @@ on:
       only:
         description: Run every job, or one of them alone
         type: choice
-        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape, windows-block, windows-buttons, windows-ssh, macos-drop, linux-2fa, android-2fa, android-link, android-lock, macos-lock, macos-paths, linux-mw, linux-menu, windows-menu, linux-strip, linux-names, macos-names, macos-cycle, macos-focus, linux-wrap, macos-wrap, linux-detach, windows-folder, linux-settings-nav, windows-settings-nav, macos-settings-nav, linux-dup, macos-dup, linux-dupssh, linux-splitssh, linux-agent]
+        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape, windows-block, windows-buttons, windows-ssh, macos-drop, linux-2fa, android-2fa, android-link, android-lock, macos-lock, macos-paths, linux-mw, linux-menu, windows-menu, linux-strip, linux-names, macos-names, macos-cycle, macos-focus, linux-wrap, macos-wrap, linux-detach, windows-folder, linux-settings-nav, windows-settings-nav, macos-settings-nav, linux-dup, macos-dup, linux-dupssh, linux-splitssh, linux-agent, linux-ade]
         default: all
       plain_name:
         description: Linux desktop only, a hand run - run just the smoke tests whose name contains this
@@ -2533,5 +2533,78 @@ jobs:
         timeout-minutes: 25
         run: |
           tools/e2e_desktop.sh linux --name 'agent install:' \
+            --dart-define=JEANSH_VERSION=1.2.3 \
+            --dart-define=JEANSH_AGENT_BASE=http://127.0.0.1:8483/
+
+  # #488 + #490: Agent mode. The real jeansh-agent served as the release and
+  # agent/internal/fakeclaude as `claude` on the job's own sshd, with the idle
+  # time cut to 3 s through the sshd's SetEnv. Report-only.
+  desktop-ade:
+    if: ${{ inputs.only == 'linux-ade' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Install the Linux build and Xvfb
+        timeout-minutes: 10
+        uses: ./.github/actions/apt-install
+        with:
+          args: >-
+            -yq --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev
+            liblzma-dev libstdc++-12-dev libsecret-1-dev xvfb dbus-x11 gnome-keyring
+            tmux xclip dunst xdotool openbox x11-utils
+
+      - name: Install the sshd
+        timeout-minutes: 10
+        uses: ./.github/actions/apt-install
+        with:
+          args: -y -qq openssh-server
+
+      - name: Start an sshd for the test
+        run: tools/e2e_sshd.sh
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+
+      - name: Build the agent and the fake claude
+        run: |
+          mkdir -p /tmp/agent-e2e
+          (cd agent && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+            -ldflags "-s -w -X main.Version=1.2.3" -o /tmp/agent-e2e/jeansh-agent-1.2.3 .)
+          (cd agent && CGO_ENABLED=0 go build -trimpath -o /tmp/agent-e2e/claude ./internal/fakeclaude)
+          chmod -R a+rX /tmp/agent-e2e
+          sudo install -m 755 /tmp/agent-e2e/claude /usr/local/bin/claude
+          {
+            echo "AGENT_BIN_NEW=/tmp/agent-e2e/jeansh-agent-1.2.3"
+            echo "ADE_FAKE_CLAUDE=/usr/local/bin/claude"
+          } >>"$GITHUB_ENV"
+
+      - name: Give the host's agents a 3 s idle time and the fake claude a state folder
+        run: |
+          sudo install -d -o e2e -g e2e /home/e2e/fakestate
+          # tmux reads $XDG_CONFIG_HOME/tmux/tmux.conf, which on the runner is under
+          # the runner's own home: a refusal opens tmux's error view and takes keys.
+          chmod a+x /home/runner /home/runner/.config 2>/dev/null || true
+          printf 'SetEnv JEANSH_AGENT_IDLE=3s FAKE_CLAUDE_STATE=/home/e2e/fakestate FAKE_CLAUDE_ARGS=/home/e2e/fakestate/args.txt\n' |
+            sudo tee /etc/ssh/sshd_config.d/01-e2e-agent.conf >/dev/null
+          sudo systemctl restart ssh
+          for _ in $(seq 20); do
+            (exec 3<>/dev/tcp/127.0.0.1/22) 2>/dev/null && break
+            sleep 1
+          done
+          sudo sshd -T | grep -i '^setenv' || { echo "::error::sshd has no SetEnv"; exit 1; }
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: Drive Agent mode
+        timeout-minutes: 35
+        run: |
+          tools/e2e_desktop.sh linux --name 'agent mode:' \
             --dart-define=JEANSH_VERSION=1.2.3 \
             --dart-define=JEANSH_AGENT_BASE=http://127.0.0.1:8483/

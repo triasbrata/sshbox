@@ -263,6 +263,13 @@ final List<SettingEntry> settingsIndex = [
     keywords: ['top', 'left', 'right', 'side', 'strip', 'vertical'],
   ),
   const SettingEntry(
+    'tabs.agent',
+    'Agent tabs',
+    'tabs',
+    help: 'in an Agent mode window, the agents on top or in the left column',
+    keywords: ['agent', 'top', 'side', 'left', 'column', 'workspace'],
+  ),
+  const SettingEntry(
     'tabs.duplicate',
     'Duplicate tab',
     'tabs',

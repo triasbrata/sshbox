@@ -5275,6 +5275,7 @@ void main() {
             ChatCommand(:final name) => '/$name',
             ChatQuestion() => 'question',
             ChatCompacted() => 'compacted',
+            ChatPermissionRequest() => 'permission',
           },
       ];
       final gap = texts.indexWhere((text) => text.contains('left out'));

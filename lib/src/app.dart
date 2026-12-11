@@ -35,6 +35,7 @@ import 'ui/duplicate_tab.dart';
 import 'ui/onboarding_page.dart';
 import 'ui/pane_ops.dart' show closeChord, cycleWindowsChord, isCycleKey;
 import 'ui/settings_page.dart';
+import 'ui/agent_window.dart';
 import 'ui/tabs_shell.dart';
 import 'ui/text_size.dart';
 import 'ui/title_bar.dart';
@@ -898,6 +899,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       return;
     }
 
+    // Agent mode hosts open in a window of their own, not as a tab.
+    if (host.agentMode) {
+      await _openAgentWindow(window, host);
+      return;
+    }
+
     var session = newSession ? null : sessions.resume(host.id);
     if (session == null) {
       final context = navigator.currentContext;
@@ -923,6 +930,36 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     // the upload runs on the page the user is looking at.
     session.queueUploads(_pendingShares);
     _pendingShares.clear();
+  }
+
+  /// An Agent mode host: a window of its own on one connection, where the
+  /// runner can open one. Where it cannot (a phone), the same page fills
+  /// the screen, and its back goes to the host list. A window already open
+  /// for the host is brought forward instead of opening a second.
+  Future<void> _openAgentWindow(AppWindow from, HostProfile host) async {
+    for (final open in _windowSet.windows) {
+      if (open.agentHost?.id == host.id) {
+        await _windowSet.backend.activate(open.id);
+        return;
+      }
+    }
+    if (_windowSet.multi) {
+      final opened = await _windowSet.openNew(agentHost: host);
+      if (opened != null) return;
+    }
+    final context = from.navigator.currentContext;
+    if (context == null || !context.mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (page) => AgentWindowPage(
+          host: host,
+          sessions: from.sessions,
+          secrets: _secrets,
+          transport: widget.transport,
+          onClose: () => Navigator.of(page).maybePop(),
+        ),
+      ),
+    );
   }
 
   /// Resume session… on this machine's own shell or a WSL distro's: the tmux
@@ -1175,6 +1212,14 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
             valueListenable: onboardingDone,
             builder: (context, done, _) => !done
                 ? OnboardingPage(onDone: onboardingDone.complete)
+                : window.agentHost != null
+                ? AgentWindowPage(
+                    host: window.agentHost!,
+                    sessions: window.sessions,
+                    secrets: _secrets,
+                    transport: widget.transport,
+                    onClose: () => _windowSet.closeWindow(window),
+                  )
                 : TabsShell(
                     repository: _repository,
                     secrets: _secrets,

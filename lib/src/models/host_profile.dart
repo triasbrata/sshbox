@@ -30,6 +30,7 @@ class HostProfile {
     this.fileRoot = '',
     this.forwardPorts = false,
     this.useTmux = false,
+    this.agentMode = false,
     this.recordPanes = false,
     this.installOpenCommand = installOpenCommandDefault,
     this.jumpHostId = '',
@@ -64,6 +65,11 @@ class HostProfile {
   /// app's own — see `TmuxSession`. Off by default: it needs tmux on the
   /// host, and changes what a tab is.
   final bool useTmux;
+
+  /// Whether opening this host opens an Agent mode window: workspaces and
+  /// Claude Code agents kept alive on the host by jeansh-agent. Off by
+  /// default; a server over SSH only.
+  final bool agentMode;
 
   /// Whether, in tmux, the host keeps a record of every pane of this host's
   /// tabs, which the tab can read back — see `PaneRecord`. On by default: a
@@ -113,6 +119,7 @@ class HostProfile {
     String? fileRoot,
     bool? forwardPorts,
     bool? useTmux,
+    bool? agentMode,
     bool? recordPanes,
     bool? installOpenCommand,
     String? jumpHostId,
@@ -129,6 +136,7 @@ class HostProfile {
       fileRoot: fileRoot ?? this.fileRoot,
       forwardPorts: forwardPorts ?? this.forwardPorts,
       useTmux: useTmux ?? this.useTmux,
+      agentMode: agentMode ?? this.agentMode,
       recordPanes: recordPanes ?? this.recordPanes,
       installOpenCommand: installOpenCommand ?? this.installOpenCommand,
       jumpHostId: jumpHostId ?? this.jumpHostId,
@@ -147,6 +155,7 @@ class HostProfile {
         'fileRoot': fileRoot,
         'forwardPorts': forwardPorts,
         'useTmux': useTmux,
+        'agentMode': agentMode,
         'recordPanes': recordPanes,
         'installOpenCommand': installOpenCommand,
         'jumpHostId': jumpHostId,
@@ -171,6 +180,7 @@ class HostProfile {
       fileRoot: json['fileRoot'] as String? ?? '',
       forwardPorts: json['forwardPorts'] as bool? ?? false,
       useTmux: json['useTmux'] as bool? ?? false,
+      agentMode: json['agentMode'] as bool? ?? false,
       // A host saved before the key existed was recording, as it was then
       // the default: it keeps that. New hosts start off.
       recordPanes: json['recordPanes'] as bool? ?? true,

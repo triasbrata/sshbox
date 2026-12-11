@@ -494,4 +494,40 @@ void main() {
     await tester.pumpAndSettle();
     expect((await repository.load()).single.installOpenCommand, isTrue);
   });
+
+  testWidgets('Agent mode is a switch, off by default, saved with the host',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.binding.setSurfaceSize(const Size(800, 2400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final secrets = InMemorySecretStore();
+    final repository = HostRepository(secrets);
+    const box = HostProfile(
+      id: 'box',
+      label: 'box',
+      host: '10.0.0.5',
+      username: 'me',
+    );
+    await repository.upsert(box);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HostEditPage(
+          repository: repository,
+          secrets: secrets,
+          existing: box,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('own window for Claude'), findsOneWidget);
+    expect(tester.widget<TuiSwitch>(findTuiSwitch('Agent mode')).value, isFalse);
+
+    // Positive: on, and saved. Negative: another host's tmux switch untouched.
+    await tester.tap(findTuiSwitchTrack('Agent mode'));
+    await tester.tap(find.byTooltip('Save'));
+    await tester.pumpAndSettle();
+    final saved = (await repository.load()).single;
+    expect(saved.agentMode, isTrue);
+    expect(saved.useTmux, isFalse);
+  });
 }
