@@ -7,6 +7,11 @@
 //	BIG     print 40 lines of ~256 KB each
 //	RECALL  answer with every message remembered so far (kept across --resume)
 //	EXIT3   exit with code 3
+//	WRITE f a|b   write file f (relative to the folder claude runs in) with the
+//	              lines a and b, as a Write tool call that succeeds
+//	EDIT f old new  replace the first old by new in f, as an Edit tool call
+//	REFUSE f      a Write tool call for f that was refused: nothing is written
+//	SAY text      answer with text as it is
 //
 // FAKE_CLAUDE_STATE (a folder) holds <session>.txt (memory) and
 // responses.log (every control_response received, one JSON per line).
@@ -139,7 +144,50 @@ func main() {
 	}
 }
 
+// tool emits one tool call of the conversation and its result.
+func tool(name string, input map[string]any, failed bool, out string) {
+	id := fmt.Sprintf("toolu_%d", time.Now().UnixNano())
+	emit(map[string]any{"type": "assistant", "session_id": sid, "message": map[string]any{
+		"role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": id, "name": name, "input": input}}}})
+	emit(map[string]any{"type": "user", "session_id": sid, "message": map[string]any{
+		"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": id, "content": out, "is_error": failed}}}})
+}
+
+func absIn(rel string) string {
+	if strings.HasPrefix(rel, "/") {
+		return rel
+	}
+	return mustWd() + "/" + rel
+}
+
 func handle(text string, memory []string, ask func() (string, chan string), result func(string)) {
+	f := strings.Fields(text)
+	switch {
+	case len(f) >= 2 && f[0] == "WRITE":
+		path := absIn(f[1])
+		body := ""
+		if len(f) > 2 {
+			body = strings.ReplaceAll(strings.Join(f[2:], " "), "|", "\n") + "\n"
+		}
+		os.WriteFile(path, []byte(body), 0o644)
+		tool("Write", map[string]any{"file_path": path, "content": body}, false, "File created")
+		result("wrote " + f[1])
+		return
+	case len(f) >= 4 && f[0] == "EDIT":
+		path := absIn(f[1])
+		b, _ := os.ReadFile(path)
+		os.WriteFile(path, []byte(strings.Replace(string(b), f[2], f[3], 1)), 0o644)
+		tool("Edit", map[string]any{"file_path": path, "old_string": f[2], "new_string": f[3]}, false, "File edited")
+		result("edited " + f[1])
+		return
+	case len(f) >= 2 && f[0] == "REFUSE":
+		tool("Write", map[string]any{"file_path": absIn(f[1]), "content": "nope\n"}, true, "The user doesn't want to proceed with this tool use.")
+		result("refused " + f[1])
+		return
+	case len(f) >= 2 && f[0] == "SAY":
+		result(strings.Join(f[1:], " "))
+		return
+	}
 	switch {
 	case strings.Contains(text, "EXIT3"):
 		os.Exit(3)
