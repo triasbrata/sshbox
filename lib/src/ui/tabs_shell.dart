@@ -524,6 +524,7 @@ class _TabsShellState extends State<TabsShell> {
               ? session.authorizeKey
               : null,
           testKey: session.testKeySignIn,
+          agentSession: session,
         ),
       ),
     );

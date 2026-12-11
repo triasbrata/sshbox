@@ -383,6 +383,42 @@ jobs:
               --latest
           gh release upload "$TAG" "$RUNNER_TEMP/latest.json" --repo "$GITHUB_REPOSITORY" --clobber
 
+  # jeansh-agent (agent/), the program the app puts on a host, attached to the
+  # tag's GitHub release: one static binary per host it runs on, named
+  # jeansh-agent-<os>-<arch>, and jeansh-agent.SHA256SUMS. The app reads the
+  # sums itself, over HTTPS, and passes the one hash to the host.
+  agent:
+    needs: [version, feed]
+    # A tag's release, not a dry run and not main as it stands.
+    if: inputs.tag != '' && !inputs.dry_run
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: agent/go.mod
+      - name: Build and attach jeansh-agent
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          JEANSH_AGENT_VERSION: ${{ needs.version.outputs.name }}
+        run: |
+          tools/build_agent.sh
+          mkdir -p "$RUNNER_TEMP/agent"
+          for d in build/agent/*; do
+            cp "$d/jeansh-agent" "$RUNNER_TEMP/agent/jeansh-agent-$(basename "$d")"
+          done
+          (cd "$RUNNER_TEMP/agent" && sha256sum -- jeansh-agent-* > jeansh-agent.SHA256SUMS)
+          [ "$(wc -l < "$RUNNER_TEMP/agent/jeansh-agent.SHA256SUMS")" = 4 ] ||
+            { echo "::error::expected four jeansh-agent binaries"; exit 1; }
+          gh release upload "$TAG" "$RUNNER_TEMP"/agent/* --repo "$GITHUB_REPOSITORY" --clobber
+
   notes:
     # After feed, which makes the GitHub release these notes are written on.
     needs: [version, android, desktop, feed]

@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart' show FilePicker;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../agent/agent_ensure.dart';
 import '../data/host_repository.dart';
 import '../data/secret_store.dart';
 import '../data/ssh_keygen.dart';
@@ -12,6 +13,7 @@ import '../models/host_profile.dart';
 import '../notifications/notify_key.dart';
 import '../platform.dart';
 import '../session/authorize_key.dart';
+import '../session/session_manager.dart' show LiveSession;
 import 'key_tools.dart';
 import 'toast.dart';
 import 'tui.dart';
@@ -83,10 +85,15 @@ class HostEditPage extends StatefulWidget {
     this.notifyKeys,
     this.installKey,
     this.testKey,
+    this.agentSession,
   });
 
   final HostRepository repository;
   final SecretStore secrets;
+
+  /// The connection "Remove from server" (jeansh-agent) goes over, when the
+  /// page is opened from a connected tab.
+  final LiveSession? agentSession;
 
   /// Null when adding a new host.
   final HostProfile? existing;
@@ -838,6 +845,12 @@ class _HostEditPageState extends State<HostEditPage> {
                           size: 11,
                         ),
                       ],
+                      // Only once jeansh-agent is known to be on this host.
+                      if (_isEditing)
+                        AgentHostRow(
+                          hostId: widget.existing!.id,
+                          session: widget.agentSession,
+                        ),
                       section('Sign-in'),
                       TuiSelect<SshAuthMethod>(
                         options: const [

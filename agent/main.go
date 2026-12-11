@@ -9,10 +9,12 @@ import (
 
 // Version is the program's version; Protocol is bumped whenever the
 // attach/envelope format changes in a way an older app cannot read.
-const (
-	Version  = "0.1.0"
-	Protocol = 1
-)
+const Protocol = 1
+
+// Version is stamped by tools/build_agent.sh with the release's X.Y.Z
+// (-ldflags -X main.Version=…), so an app of that release finds the same
+// number here. A build with none says 0.1.0.
+var Version = "0.1.0"
 
 func main() {
 	os.Exit(run(os.Args[1:]))
