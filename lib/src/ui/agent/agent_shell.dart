@@ -9,6 +9,8 @@ import 'package:flutter/material.dart';
 import '../../agent/agent_chat.dart';
 import '../../agent/agent_cli.dart';
 import '../../agent/agent_ensure.dart' show LiveAgentRemote;
+import '../../agent/agent_files.dart';
+import '../../agent/agent_git.dart';
 import '../../agent/agent_layout.dart';
 import '../../agent/agent_search.dart';
 import '../../agent/agent_workspaces.dart';
@@ -20,6 +22,9 @@ import '../tui.dart';
 import '../../windows/windows.dart' show WindowKey;
 import 'agent_dialogs.dart';
 import 'agent_palette.dart';
+import 'agent_panel.dart';
+import '../../files/file_browser.dart' show FileBrowser;
+import '../file_editor_page.dart' show FileEditorPage;
 
 import 'package:flutter/services.dart';
 
@@ -56,6 +61,9 @@ class AgentWorkspaceView extends StatefulWidget {
     @visibleForTesting this.chatFor,
     @visibleForTesting this.searchOpen,
     @visibleForTesting this.recent,
+    @visibleForTesting this.gitRun,
+    @visibleForTesting this.browser,
+    @visibleForTesting this.editor,
     this.pollEvery = const Duration(seconds: 5),
   });
 
@@ -79,11 +87,28 @@ class AgentWorkspaceView extends StatefulWidget {
   final AgentSearchOpen? searchOpen;
   final AgentRecent? recent;
 
+  /// Runs a git command on the host; the session's own by default.
+  final GitRun? gitRun;
+
+  /// The files of the host; the session's own by default.
+  final FileBrowser? browser;
+
+  /// Draws the editor of a file opened in full; Jeansh's file editor page by
+  /// default.
+  final Widget Function(
+    BuildContext context,
+    String path,
+    int? line,
+    VoidCallback close,
+  )?
+  editor;
+
   @override
   State<AgentWorkspaceView> createState() => _AgentWorkspaceViewState();
 }
 
-class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
+class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
+    with WidgetsBindingObserver {
   late final AgentWorkspaces _ws =
       widget.workspaces ??
       AgentWorkspaces(
@@ -107,24 +132,220 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
 
   bool _paletteOpen = false;
 
+  // The files panel and the files opened in full.
+  final List<_FileTab> _fileTabs = [];
+  String? _activeFile;
+  final Map<String, AgentGit> _gits = {};
+  final Map<String, List<String>> _recentFiles = {};
+  final Map<String, bool> _wasWorking = {};
+  PeekRequest? _peekRequest;
+  int _peekNonce = 0;
+  final _tick = ValueNotifier<int>(0);
+
+  /// Null where the connection cannot browse files: then there is no panel.
+  FileBrowser? get _browser =>
+      widget.browser ??
+      (widget.session.canBrowseFiles ? widget.session.fileBrowser : null);
+
+  AgentGit _gitFor(AgentProject project) {
+    return _gits.putIfAbsent(project.path, () {
+      final git = AgentGit(
+        widget.gitRun ?? LiveAgentRemote(widget.session).exec,
+        project.path,
+      );
+      git.addListener(_changed);
+      // Not now: this is called while building, and a refresh notifies.
+      scheduleMicrotask(() {
+        if (mounted) unawaited(git.refresh());
+      });
+      return git;
+    });
+  }
+
+  void _refreshGit() {
+    final project = _ws.selectedTab?.project;
+    if (project != null) unawaited(_gitFor(project).refresh());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refreshGit();
+  }
+
+  List<String> _recentOf(String wsId, String tabId) {
+    final key = '$wsId/$tabId';
+    final known = _recentFiles[key];
+    if (known != null) return known;
+    _recentFiles[key] = const [];
+    unawaited(
+      AgentRecentFiles(widget.session.host.id, wsId, tabId).load().then((list) {
+        if (mounted) setState(() => _recentFiles[key] = list);
+      }),
+    );
+    return const [];
+  }
+
+  void _peeked(String wsId, String tabId, String path) {
+    unawaited(
+      AgentRecentFiles(widget.session.host.id, wsId, tabId).touch(path).then((
+        list,
+      ) {
+        if (mounted) setState(() => _recentFiles['$wsId/$tabId'] = list);
+      }),
+    );
+  }
+
+  /// A path tapped in the conversation, or a file picked in the panel's list
+  /// from the outside: the panel peeks at it.
+  void _peekPath(String path, int? line) {
+    setState(() => _peekRequest = PeekRequest(path, line, ++_peekNonce));
+    if (!_wide(context)) unawaited(_openFilesPage());
+  }
+
+  @visibleForTesting
+  void peekForTest(String path, int? line) => _peekPath(path, line);
+
+  bool _wide(BuildContext context) =>
+      MediaQuery.sizeOf(context).width >= AgentLayoutSetting.narrowBelow;
+
+  /// "Open full": the file in Jeansh's editor. In a wide window it is a tab
+  /// beside the agents, one tab to a file: a file already open is shown, not
+  /// opened a second time. On a phone it is the editor's own page.
+  void _openFull(String path, int? line) {
+    if (_browser == null && widget.editor == null) return;
+    if (!_wide(context)) {
+      unawaited(
+        Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (ctx) =>
+                _editorFor(ctx, path, line, () => Navigator.of(ctx).pop()),
+          ),
+        ),
+      );
+      return;
+    }
+    final existing = _fileTabs.where((t) => t.path == path).firstOrNull;
+    setState(() {
+      if (existing == null) {
+        _fileTabs.add(_FileTab(path, line));
+      } else if (line != null) {
+        existing.line = line;
+      }
+      _activeFile = path;
+    });
+  }
+
+  Widget _editorFor(
+    BuildContext context,
+    String path,
+    int? line,
+    VoidCallback close,
+  ) =>
+      widget.editor?.call(context, path, line, close) ??
+      FileEditorPage(
+        browser: _browser!,
+        path: path,
+        line: line,
+        onClose: close,
+        draftKey: '${widget.session.host.id}:$path',
+        host: widget.session.host.displayName,
+      );
+
+  void _closeFile(String path) => setState(() {
+    _fileTabs.removeWhere((t) => t.path == path);
+    if (_activeFile == path) _activeFile = null;
+  });
+
+  void _selectAgentTab(String id) {
+    setState(() => _activeFile = null);
+    _ws.selectTab(id);
+  }
+
+  Future<void> _openFilesPage() => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (ctx) => Scaffold(
+        appBar: AppBar(title: const Text('Files')),
+        body: ValueListenableBuilder(
+          valueListenable: _tick,
+          builder: (_, _, _) => _panel(fullPage: true) ?? const SizedBox(),
+        ),
+      ),
+    ),
+  );
+
+  /// The right panel for the picked agent; null with none picked.
+  Widget? _panel({bool fullPage = false}) {
+    final ws = _ws.selected;
+    final sel = _ws.selectedTab;
+    final browser = _browser;
+    if (ws == null || sel == null || browser == null) return null;
+    final key = '${ws.id}/${sel.tab.id}';
+    final git = _gitFor(sel.project);
+    return AgentRightPanel(
+      key: ValueKey('panel-$key${fullPage ? '-page' : ''}'),
+      browser: browser,
+      root: sel.project.path,
+      changed: changedFiles(
+        _chats[key]?.entries ?? const [],
+        root: sel.project.path,
+      ),
+      recent: _recentOf(ws.id, sel.tab.id),
+      git: git,
+      request: _peekRequest,
+      fullPage: fullPage,
+      onOpenFull: _openFull,
+      onPeeked: (path) => _peeked(ws.id, sel.tab.id, path),
+    );
+  }
+
+  /// The end of a turn: the files may have changed under the git status.
+  void _turnWatch(String wsId, String tabId, AgentChat chat) {
+    final key = '$wsId/$tabId';
+    final was = _wasWorking[key] ?? false;
+    _wasWorking[key] = chat.working;
+    if (was && !chat.working) {
+      final project = _ws.workspaces
+          .where((w) => w.id == wsId)
+          .firstOrNull
+          ?.projectOfTab(tabId);
+      if (project != null) unawaited(_gitFor(project).refresh());
+    }
+  }
+
   /// Cmd+P (Ctrl+P elsewhere), heard whatever has the focus: a shortcut
   /// bound under the page's focus is lost the moment the focused widget goes
   /// (an agent that stops takes its composer along) and the focus falls to
   /// the route's own scope. Only this window's, only its topmost page.
   bool _onKey(KeyEvent event) {
-    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.keyP) {
+    if (event is! KeyDownEvent) return false;
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.keyP && key != LogicalKeyboardKey.keyB) {
       return false;
     }
     final keys = HardwareKeyboard.instance;
     final mac = defaultTargetPlatform == TargetPlatform.macOS;
-    if (keys.isShiftPressed || keys.isAltPressed) return false;
+    if (keys.isAltPressed) return false;
     if (mac
         ? !keys.isMetaPressed || keys.isControlPressed
         : !keys.isControlPressed || keys.isMetaPressed) {
       return false;
     }
-    if (!mounted || _paletteOpen || !WindowKey.of(context)) return false;
+    // P is the palette, Shift+B the panel; the other pairs are not ours.
+    final panel = key == LogicalKeyboardKey.keyB;
+    if (panel != keys.isShiftPressed) return false;
+    if (!mounted || !WindowKey.of(context)) return false;
     if (ModalRoute.of(context)?.isCurrent == false) return false;
+    if (panel) {
+      unawaited(
+        agentLayout.setPanel(
+          agentLayout.panel == AgentPanelState.minimized
+              ? AgentPanelState.normal
+              : AgentPanelState.minimized,
+        ),
+      );
+      return true;
+    }
+    if (_paletteOpen) return false;
     unawaited(_palette());
     return true;
   }
@@ -133,6 +354,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_onKey);
+    WidgetsBinding.instance.addObserver(this);
     _ws.addListener(_changed);
     widget.session.addListener(_changed);
     agentLayout.addListener(_changed);
@@ -146,6 +368,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onKey);
+    WidgetsBinding.instance.removeObserver(this);
+    for (final g in _gits.values) {
+      g.dispose();
+    }
+    _tick.dispose();
     _poll?.cancel();
     _ws.removeListener(_changed);
     widget.session.removeListener(_changed);
@@ -166,6 +393,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
     }
     final id = _ws.selectedId;
     if (id != null) _expanded.add(id);
+    _tick.value++;
     setState(() {});
     _openSelected();
   }
@@ -215,7 +443,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
             sessionId: session,
             canReconnect: () => widget.session.isConnected,
           );
-      _chats['$wsId/$tabId'] = chat..addListener(_changed);
+      _chats['$wsId/$tabId'] = chat
+        ..addListener(_changed)
+        ..addListener(() => _turnWatch(wsId, tabId, chat));
       setState(() {});
       unawaited(chat.connect());
     } on AgentCliException catch (e) {
@@ -587,6 +817,13 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
           const SizedBox(width: 10),
           const TuiBadge(label: 'AGENT MODE', tone: TuiTextTone.green),
           const Spacer(),
+          if (!wide)
+            IconButton(
+              tooltip: 'Files',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.folder_outlined, size: 18),
+              onPressed: _ws.selectedTab == null ? null : _openFilesPage,
+            ),
           IconButton(
             tooltip: 'Search',
             visualDensity: VisualDensity.compact,
@@ -645,13 +882,14 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
               Expanded(
                 child: _AgentsSection(
                   entries: _entries(),
-                  selectedId: _ws.selectedTabId,
+                  selectedId: _activeFile == null ? _ws.selectedTabId : null,
                   showProject: _ws.selectedProjectId == null,
                   statusOf: (e) => statusOf(_ws.selectedId!, e.tab.id),
-                  onSelect: _ws.selectTab,
+                  onSelect: _selectAgentTab,
                   onNew: _newAgent,
                   onRemove: (e) => _removeTab(_ws.selected!, e.tab),
                   onMoveToTop: () => agentLayout.choose(AgentTabsPlace.top),
+                  extra: [for (final f in _fileTabs) _fileChip(f, side: true)],
                 ),
               ),
             ],
@@ -692,59 +930,154 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
       );
     }
     final sel = _ws.selectedTab;
-    return Column(
+    final agentView = sel == null
+        ? Center(
+            child: TuiButton(
+              label: '+ New agent',
+              logName: 'Agent new agent',
+              onPressed: _newAgent,
+            ),
+          )
+        : KeyedSubtree(
+            key: ValueKey('${ws.id}/${sel.tab.id}'),
+            child: (widget.tabView ?? _defaultTabView)(
+              context,
+              AgentTabContext(
+                session: widget.session,
+                workspace: ws,
+                project: sel.project,
+                tab: sel.tab,
+                chat: _chats['${ws.id}/${sel.tab.id}'],
+                dormant:
+                    _noWake.contains('${ws.id}/${sel.tab.id}') &&
+                    const {
+                          'running',
+                          'sleeping',
+                        }.contains(_ws.stateOf(ws.id, sel.tab.id)) ==
+                        false,
+                onStart: () => _startDormant(ws.id, sel.tab.id),
+                revealUuid: _revealKey == '${ws.id}/${sel.tab.id}'
+                    ? _revealUuid
+                    : null,
+                onRevealed: () {
+                  _revealKey = null;
+                  _revealUuid = null;
+                },
+                onPeek: _peekPath,
+              ),
+            ),
+          );
+    final activeIndex = _activeFile == null
+        ? -1
+        : _fileTabs.indexWhere((t) => t.path == _activeFile);
+    final content = _fileTabs.isEmpty
+        ? agentView
+        : IndexedStack(
+            index: activeIndex + 1,
+            children: [
+              KeyedSubtree(key: const ValueKey('agent-view'), child: agentView),
+              for (final f in _fileTabs)
+                KeyedSubtree(
+                  key: ValueKey('file-${f.path}'),
+                  child: _editorFor(
+                    context,
+                    f.path,
+                    f.line,
+                    () => _closeFile(f.path),
+                  ),
+                ),
+            ],
+          );
+    final wide = _wide(context);
+    final panel = wide ? _panel() : null;
+    final tabs = Column(
       children: [
         if (strip)
           _TabStrip(
             entries: _entries(),
-            selectedId: _ws.selectedTabId,
+            selectedId: _activeFile == null ? _ws.selectedTabId : null,
             showProject: _ws.selectedProjectId == null,
             statusOf: (e) => statusOf(ws.id, e.tab.id),
-            onSelect: _ws.selectTab,
+            onSelect: _selectAgentTab,
             onNew: _newAgent,
             onRemove: (e) => _removeTab(ws, e.tab),
             onMoveToSide: () => agentLayout.choose(AgentTabsPlace.side),
             modelOf: (e) => e.tab.model,
+            extra: [for (final f in _fileTabs) _fileChip(f, side: false)],
           ),
-        Expanded(
-          child: sel == null
-              ? Center(
-                  child: TuiButton(
-                    label: '+ New agent',
-                    logName: 'Agent new agent',
-                    onPressed: _newAgent,
-                  ),
-                )
-              : KeyedSubtree(
-                  key: ValueKey('${ws.id}/${sel.tab.id}'),
-                  child: (widget.tabView ?? _defaultTabView)(
-                    context,
-                    AgentTabContext(
-                      session: widget.session,
-                      workspace: ws,
-                      project: sel.project,
-                      tab: sel.tab,
-                      chat: _chats['${ws.id}/${sel.tab.id}'],
-                      dormant:
-                          _noWake.contains('${ws.id}/${sel.tab.id}') &&
-                          const {
-                                'running',
-                                'sleeping',
-                              }.contains(_ws.stateOf(ws.id, sel.tab.id)) ==
-                              false,
-                      onStart: () => _startDormant(ws.id, sel.tab.id),
-                      revealUuid: _revealKey == '${ws.id}/${sel.tab.id}'
-                          ? _revealUuid
-                          : null,
-                      onRevealed: () {
-                        _revealKey = null;
-                        _revealUuid = null;
-                      },
-                    ),
-                  ),
-                ),
-        ),
+        Expanded(child: content),
       ],
+    );
+    return panel == null
+        ? tabs
+        : Row(
+            children: [
+              Expanded(child: tabs),
+              panel,
+            ],
+          );
+  }
+
+  /// A file open in full, as a chip of the tab strip or a row of the side
+  /// list: a name, a file mark and a close.
+  Widget _fileChip(_FileTab f, {required bool side}) {
+    final p = TermulThemeData.of(context).palette;
+    final selected = _activeFile == f.path;
+    return TuiContextMenuRegion<String>(
+      entries: const [TuiMenuItem(value: 'close', label: 'Close file')],
+      onSelected: (_) => _closeFile(f.path),
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: 'File ${f.name}',
+        child: InkWell(
+          key: ValueKey('file-tab-${f.path}'),
+          onTap: () => setState(() => _activeFile = f.path),
+          child: Container(
+            padding: EdgeInsets.symmetric(
+              horizontal: side ? 10 : 12,
+              vertical: side ? 6 : 0,
+            ),
+            decoration: BoxDecoration(
+              color: selected ? (side ? p.selection : p.bg) : null,
+              border: side
+                  ? Border(
+                      left: BorderSide(
+                        color: selected ? p.green : Colors.transparent,
+                        width: 3,
+                      ),
+                    )
+                  : Border(
+                      top: BorderSide(
+                        color: selected ? p.green : Colors.transparent,
+                        width: 2,
+                      ),
+                      right: BorderSide(color: p.border),
+                    ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.description_outlined, size: 13, color: p.muted),
+                const SizedBox(width: 6),
+                if (side)
+                  Expanded(
+                    child: TuiText(f.name, overflow: TextOverflow.ellipsis),
+                  )
+                else
+                  TuiText(f.name),
+                IconButton(
+                  tooltip: 'Close ${f.name}',
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 13,
+                  icon: const Icon(Icons.close),
+                  onPressed: () => _closeFile(f.path),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -807,7 +1140,11 @@ class _TabStrip extends StatelessWidget {
     required this.onRemove,
     required this.onMoveToSide,
     required this.modelOf,
+    this.extra = const [],
   });
+
+  /// More chips after the agents': the files open in full.
+  final List<Widget> extra;
 
   final List<AgentEntryRef> entries;
   final String? selectedId;
@@ -852,6 +1189,7 @@ class _TabStrip extends StatelessWidget {
                       onRemove: () => onRemove(e),
                       onMoveToSide: onMoveToSide,
                     ),
+                  ...extra,
                 ],
               ),
             ),
@@ -1220,7 +1558,11 @@ class _AgentsSection extends StatelessWidget {
     required this.onNew,
     required this.onRemove,
     required this.onMoveToTop,
+    this.extra = const [],
   });
+
+  /// More rows after the agents': the files open in full.
+  final List<Widget> extra;
 
   final List<AgentEntryRef> entries;
   final String? selectedId;
@@ -1327,6 +1669,7 @@ class _AgentsSection extends StatelessWidget {
                       );
                     },
                   ),
+                ...extra,
               ],
             ),
           ),
@@ -1334,4 +1677,12 @@ class _AgentsSection extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A file opened in full beside the agents.
+class _FileTab {
+  _FileTab(this.path, this.line);
+  final String path;
+  int? line;
+  String get name => path.split('/').last;
 }

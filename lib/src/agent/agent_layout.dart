@@ -12,6 +12,18 @@ enum AgentTabsPlace {
   side,
 }
 
+/// How the right panel (File and Git) of an agent is shown.
+enum AgentPanelState {
+  /// A thin rail with an icon for each section.
+  minimized,
+
+  /// A column of [AgentLayoutSetting.panelWidth].
+  normal,
+
+  /// Wide, about half the window, for reading lists and diffs.
+  expanded,
+}
+
 /// This device's choice of [AgentTabsPlace] and how the left column is shared
 /// between its two sections. Per device, a local preference, apart from the
 /// main tab strip's own position. A phone ignores both.
@@ -29,6 +41,69 @@ class AgentLayoutSetting extends ChangeNotifier {
   double _split = 0.5;
   double get split => _split;
 
+  static const _panelKey = 'sshbox.agent.panel.state';
+  static const _widthKey = 'sshbox.agent.panel.width';
+  static const _panelSplitKey = 'sshbox.agent.panel.split';
+  static const _fileCollapsedKey = 'sshbox.agent.panel.fileCollapsed';
+  static const _gitCollapsedKey = 'sshbox.agent.panel.gitCollapsed';
+
+  static const minWidth = 240.0;
+  static const maxWidth = 520.0;
+
+  AgentPanelState _panel = AgentPanelState.normal;
+  AgentPanelState get panel => _panel;
+  double _panelWidth = 300;
+  double get panelWidth => _panelWidth;
+
+  /// The share of the panel the File section takes when Git is shown too.
+  double _panelSplit = 0.5;
+  double get panelSplit => _panelSplit;
+  bool _fileCollapsed = false;
+  bool get fileCollapsed => _fileCollapsed;
+  bool _gitCollapsed = false;
+  bool get gitCollapsed => _gitCollapsed;
+
+  Future<void> _put(Future<void> Function(SharedPreferences p) w) async {
+    try {
+      await w(await SharedPreferences.getInstance());
+    } catch (_) {}
+  }
+
+  Future<void> setPanel(AgentPanelState s) async {
+    if (_panel == s) return;
+    _panel = s;
+    notifyListeners();
+    await _put((p) => p.setString(_panelKey, s.name));
+  }
+
+  void dragPanelWidth(double w) {
+    _panelWidth = w.clamp(minWidth, maxWidth);
+    notifyListeners();
+  }
+
+  Future<void> savePanelWidth() =>
+      _put((p) => p.setDouble(_widthKey, _panelWidth));
+
+  void dragPanelSplit(double f) {
+    _panelSplit = f.clamp(0.15, 0.85);
+    notifyListeners();
+  }
+
+  Future<void> savePanelSplit() =>
+      _put((p) => p.setDouble(_panelSplitKey, _panelSplit));
+
+  Future<void> setFileCollapsed(bool v) async {
+    _fileCollapsed = v;
+    notifyListeners();
+    await _put((p) => p.setBool(_fileCollapsedKey, v));
+  }
+
+  Future<void> setGitCollapsed(bool v) async {
+    _gitCollapsed = v;
+    notifyListeners();
+    await _put((p) => p.setBool(_gitCollapsedKey, v));
+  }
+
   bool _loaded = false;
 
   Future<void> load() async {
@@ -41,6 +116,17 @@ class AgentLayoutSetting extends ChangeNotifier {
           AgentTabsPlace.values.where((p) => p.name == name).firstOrNull ??
           AgentTabsPlace.top;
       _split = (prefs.getDouble(_splitKey) ?? 0.5).clamp(0.15, 0.85);
+      final panel = prefs.getString(_panelKey);
+      _panel =
+          AgentPanelState.values.where((p) => p.name == panel).firstOrNull ??
+          AgentPanelState.normal;
+      _panelWidth = (prefs.getDouble(_widthKey) ?? 300).clamp(
+        minWidth,
+        maxWidth,
+      );
+      _panelSplit = (prefs.getDouble(_panelSplitKey) ?? 0.5).clamp(0.15, 0.85);
+      _fileCollapsed = prefs.getBool(_fileCollapsedKey) ?? false;
+      _gitCollapsed = prefs.getBool(_gitCollapsedKey) ?? false;
       notifyListeners();
     } catch (_) {
       // Defaults stand.
@@ -74,6 +160,11 @@ class AgentLayoutSetting extends ChangeNotifier {
   void reset() {
     _place = AgentTabsPlace.top;
     _split = 0.5;
+    _panel = AgentPanelState.normal;
+    _panelWidth = 300;
+    _panelSplit = 0.5;
+    _fileCollapsed = false;
+    _gitCollapsed = false;
     _loaded = false;
   }
 }
