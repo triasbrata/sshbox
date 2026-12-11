@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/db/db_session.dart' show DbConnection, DbKind;
 import 'package:sshbox/src/db/safety/risk.dart' as risk show SqlDialect;
 import 'package:sshbox/src/db/safety/safety_gate.dart' hide SqlDialect;
@@ -433,6 +434,69 @@ INSERT INTO "public"."people" DEFAULT VALUES;''');
   });
 
   group('detail panel', () {
+    testWidgets('on a desktop it pushes the table narrower, beside it', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      await _open(tester, _Engine(total: 5));
+      final workspace = tester.getRect(find.byType(SqlWorkspace));
+      final closed = tester.getRect(find.byType(TuiDataGrid));
+      expect(closed.right, workspace.right);
+
+      await tester.tap(_btn('Detail'));
+      await tester.pumpAndSettle();
+      final grid = tester.getRect(find.byType(TuiDataGrid));
+      final panel = tester.getRect(find.byKey(const ValueKey('detail-slot')));
+      final divider = tester.getRect(
+        find.byKey(const ValueKey('detail-divider')),
+      );
+      // Beside, never over: the grid ends where the divider starts, and the
+      // panel starts where the divider ends.
+      expect(grid.right, divider.left);
+      expect(panel.left, divider.right);
+      expect(panel.right, workspace.right);
+      expect(grid.width, lessThan(closed.width));
+      // Its last column still takes a tap, picking that row.
+      await tester.tap(find.text('n2'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsOneWidget); // the cell's editor
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('detail-panel')), findsOneWidget);
+
+      // Closed, the table has the whole width again.
+      await tester.tap(find.byTooltip('Close detail'));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byType(TuiDataGrid)).width, closed.width);
+    });
+
+    testWidgets('the divider drags the width, and the width is kept', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      await _open(tester, _Engine(total: 5));
+      await tester.tap(_btn('Detail'));
+      await tester.pumpAndSettle();
+      final before = tester
+          .getSize(find.byKey(const ValueKey('detail-slot')))
+          .width;
+      await tester.drag(
+        find.byKey(const ValueKey('detail-divider')),
+        const Offset(-80, 0),
+      );
+      await tester.pumpAndSettle();
+      final after = tester
+          .getSize(find.byKey(const ValueKey('detail-slot')))
+          .width;
+      expect(after, greaterThan(before + 40));
+      expect(
+        (await SharedPreferences.getInstance()).getDouble(
+          'sshbox.db.sql.detailWidth',
+        ),
+        after,
+      );
+    });
+
     testWidgets('closed by default, opens on demand, Esc closes it', (
       tester,
     ) async {
@@ -534,6 +598,41 @@ INSERT INTO "public"."people" DEFAULT VALUES;''');
       expect(find.byKey(const ValueKey('detail-value-name')), findsOneWidget);
       expect(find.byKey(const ValueKey('row-cards')), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('detail-panel')), findsNothing);
+    });
+
+    testWidgets('the detail is a drawer over the cards: scrim, and a tap '
+        'beside it or a swipe closes it', (tester) async {
+      await openPhone(tester, _Engine(total: 5));
+      await tester.tap(find.byKey(const ValueKey('row-card-1')));
+      await tester.pumpAndSettle();
+      final screen = tester.getRect(find.byType(SqlWorkspace));
+      final drawer = tester.getRect(
+        find.byKey(const ValueKey('detail-drawer')),
+      );
+      // Over the cards, at the side, not a page and not a push.
+      expect(drawer.right, screen.right);
+      expect(drawer.width, lessThan(screen.width));
+      expect(find.byKey(const ValueKey('detail-scrim')), findsOneWidget);
+      expect(
+        tester.getRect(find.byKey(const ValueKey('row-cards'))).width,
+        screen.width,
+      );
+      // A tap on the scrim closes it.
+      await tester.tapAt(Offset(screen.left + 4, screen.center.dy));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('detail-panel')), findsNothing);
+      expect(find.byKey(const ValueKey('detail-scrim')), findsNothing);
+
+      // So does a swipe toward the edge.
+      await tester.tap(find.byKey(const ValueKey('row-card-1')));
+      await tester.pumpAndSettle();
+      await tester.fling(
+        find.byKey(const ValueKey('detail-drawer')),
+        const Offset(300, 0),
+        1500,
+      );
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('detail-panel')), findsNothing);
     });
