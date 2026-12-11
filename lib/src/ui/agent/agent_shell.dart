@@ -17,6 +17,7 @@ import '../../session/session_manager.dart';
 import '../chat_page.dart' show FolderPicker;
 import '../toast.dart';
 import '../tui.dart';
+import '../../windows/windows.dart' show WindowKey;
 import 'agent_dialogs.dart';
 import 'agent_palette.dart';
 
@@ -104,9 +105,34 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
   String? _revealUuid;
   Timer? _poll;
 
+  bool _paletteOpen = false;
+
+  /// Cmd+P (Ctrl+P elsewhere), heard whatever has the focus: a shortcut
+  /// bound under the page's focus is lost the moment the focused widget goes
+  /// (an agent that stops takes its composer along) and the focus falls to
+  /// the route's own scope. Only this window's, only its topmost page.
+  bool _onKey(KeyEvent event) {
+    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.keyP) {
+      return false;
+    }
+    final keys = HardwareKeyboard.instance;
+    final mac = defaultTargetPlatform == TargetPlatform.macOS;
+    if (keys.isShiftPressed || keys.isAltPressed) return false;
+    if (mac
+        ? !keys.isMetaPressed || keys.isControlPressed
+        : !keys.isControlPressed || keys.isMetaPressed) {
+      return false;
+    }
+    if (!mounted || _paletteOpen || !WindowKey.of(context)) return false;
+    if (ModalRoute.of(context)?.isCurrent == false) return false;
+    unawaited(_palette());
+    return true;
+  }
+
   @override
   void initState() {
     super.initState();
+    HardwareKeyboard.instance.addHandler(_onKey);
     _ws.addListener(_changed);
     widget.session.addListener(_changed);
     agentLayout.addListener(_changed);
@@ -119,6 +145,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onKey);
     _poll?.cancel();
     _ws.removeListener(_changed);
     widget.session.removeListener(_changed);
@@ -378,6 +405,16 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
   }
 
   Future<void> _palette() async {
+    if (_paletteOpen) return;
+    _paletteOpen = true;
+    try {
+      await _showPalette();
+    } finally {
+      _paletteOpen = false;
+    }
+  }
+
+  Future<void> _showPalette() async {
     final search = AgentSearch(widget.searchOpen ?? widget.session.openChannel);
     final recents = <PaletteRecent>[];
     for (final r in await _recent.load()) {
@@ -446,48 +483,34 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
     final wide =
         MediaQuery.sizeOf(context).width >= AgentLayoutSetting.narrowBelow;
     final side = wide && agentLayout.place == AgentTabsPlace.side;
-    final mac = defaultTargetPlatform == TargetPlatform.macOS;
-    return CallbackShortcuts(
-      bindings: {
-        SingleActivator(
-          LogicalKeyboardKey.keyP,
-          meta: mac,
-          control: !mac,
-        ): () =>
-            unawaited(_palette()),
-      },
-      child: Focus(
-        autofocus: true,
-        child: Scaffold(
-          backgroundColor: p.bg,
-          drawer: wide
-              ? null
-              : Drawer(
-                  backgroundColor: p.sidebar,
-                  child: SafeArea(child: _rail(showAgents: false)),
-                ),
-          body: SafeArea(
-            child: Column(
-              children: [
-                _header(wide),
-                if (widget.onReconnect != null && !widget.session.isConnected)
-                  _reconnectBar(),
-                Expanded(
-                  child: wide
-                      ? Row(
-                          children: [
-                            SizedBox(
-                              width: 248,
-                              child: _rail(showAgents: side),
-                            ),
-                            VerticalDivider(width: 1, color: p.border),
-                            Expanded(child: _main(strip: !side)),
-                          ],
-                        )
-                      : _main(strip: true),
-                ),
-              ],
-            ),
+    return Focus(
+      autofocus: true,
+      child: Scaffold(
+        backgroundColor: p.bg,
+        drawer: wide
+            ? null
+            : Drawer(
+                backgroundColor: p.sidebar,
+                child: SafeArea(child: _rail(showAgents: false)),
+              ),
+        body: SafeArea(
+          child: Column(
+            children: [
+              _header(wide),
+              if (widget.onReconnect != null && !widget.session.isConnected)
+                _reconnectBar(),
+              Expanded(
+                child: wide
+                    ? Row(
+                        children: [
+                          SizedBox(width: 248, child: _rail(showAgents: side)),
+                          VerticalDivider(width: 1, color: p.border),
+                          Expanded(child: _main(strip: !side)),
+                        ],
+                      )
+                    : _main(strip: true),
+              ),
+            ],
           ),
         ),
       ),

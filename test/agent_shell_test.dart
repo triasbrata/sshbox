@@ -522,6 +522,54 @@ void main() {
       await _end(tester);
     });
 
+    testWidgets('works when nothing inside the window holds the focus, as when '
+        'the agent in front stops and its composer goes', (tester) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      // The focused widget goes: the focus falls to the route's own scope.
+      FocusManager.instance.primaryFocus?.unfocus(
+        disposition: UnfocusDisposition.scope,
+      );
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus, isA<FocusScopeNode>());
+      await palette(tester);
+      expect(find.byKey(const ValueKey('palette-field')), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('is one palette at a time, and none over a dialog', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      await palette(tester);
+      await palette(tester);
+      expect(find.byKey(const ValueKey('palette-field')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('palette-field')), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('new-workspace')));
+      await tester.pumpAndSettle();
+      await palette(tester);
+      expect(find.byKey(const ValueKey('palette-field')), findsNothing);
+      expect(find.text('NEW WORKSPACE'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('Shift or Alt with it is not the chord', (tester) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('palette-field')), findsNothing);
+      await _end(tester);
+    });
+
     testWidgets('Escape closes it with nothing chosen and no search runs', (
       tester,
     ) async {
