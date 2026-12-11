@@ -2564,6 +2564,16 @@ Future<void> _mvTabsAre(
 /// A second Local shell in [view], from the first one's Duplicate session.
 Future<void> _mvDuplicate(WidgetTester tester, String xid, int view) async {
   await _mvMenu(tester, xid, view, 'Duplicate session');
+  // A shell running a program asks first (#469): the folder alone is what
+  // this wants, a second shell, not the program run again.
+  final ask = _mvText('Just open the folder');
+  for (var i = 0; i < 40 && _in(ask, view).isEmpty; i++) {
+    await tester.pump(const Duration(milliseconds: 250));
+  }
+  if (_in(ask, view).isNotEmpty) {
+    await tester.pump(const Duration(milliseconds: 600));
+    await _click(tester, xid, view, _in(ask, view).first);
+  }
   await _mvTabsAre(tester, view, 2, 'a second shell tab');
   await tester.pump(const Duration(seconds: 2));
 }
