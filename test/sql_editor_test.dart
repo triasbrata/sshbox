@@ -167,7 +167,10 @@ void main() {
     final e = _Engine();
     final gate = FakeSafetyGate(
       connection: _conn,
-      result: const GateResult(GateOutcome.blockedReadOnly, 'This tab is read-only'),
+      result: const GateResult(
+        GateOutcome.blockedReadOnly,
+        'This tab is read-only',
+      ),
     );
     await _open(tester, e, gate: gate, text: 'UPDATE t SET a = 1');
     await tester.tap(_btn('Run'));
@@ -303,5 +306,17 @@ void main() {
     await _key.currentState!.cancel();
     expect(e.cancels, 1);
     await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('on a phone the box, buttons and a wide result fit', (
+    tester,
+  ) async {
+    await _open(tester, _Engine(), text: 'SELECT 1');
+    tester.view.physicalSize = const Size(400, 800);
+    await tester.pumpAndSettle();
+    await tester.tap(_btn('Run'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(TuiDataGrid), findsOneWidget);
   });
 }
