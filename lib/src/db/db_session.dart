@@ -1103,7 +1103,7 @@ class _MongoSession extends DbSession {
 
   @override
   late final MongoEngine mongo = MongoEngine(
-    _client.command,
+    (db, command) => _client.command(db, command, typedLongs: true),
     authSource: _authSource,
   );
 

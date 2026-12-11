@@ -150,6 +150,14 @@ class MongoCommandResult {
   final int ms;
 }
 
+/// A number the server sent, whether a plain int, a double or an Int64 the
+/// reader kept typed (`{"$numberLong": "5"}`).
+int? _int(Object? v) => switch (v) {
+  num n => n.toInt(),
+  {r'$numberLong': final String s} => int.tryParse(s),
+  _ => null,
+};
+
 String idKey(Object? id) => jsonEncode(id);
 
 /// MongoDB's reads and its write commands, over any [MongoRun]. The writes
@@ -209,8 +217,7 @@ class MongoEngine {
   Future<int?> estimatedCount(String db, String collection) async {
     try {
       final reply = await _run(db, {'count': collection});
-      final n = reply['n'];
-      return n is num ? n.toInt() : null;
+      return _int(reply['n']);
     } on DbException {
       return null;
     }
@@ -254,8 +261,7 @@ class MongoEngine {
             'query': q.filter,
             'maxTimeMS': 5000,
           });
-          final n = c['n'];
-          total = n is num ? n.toInt() : null;
+          total = _int(c['n']);
         } on DbException {
           total = null;
         }
@@ -280,7 +286,8 @@ class MongoEngine {
       final stats = await _run(db, {'collStats': collection});
       if (stats['indexSizes'] case final Map m) {
         m.forEach((k, v) {
-          if (v is num) sizes['$k'] = v.toInt();
+          final n = _int(v);
+          if (n != null) sizes['$k'] = n;
         });
       }
     } on DbException {
@@ -299,11 +306,8 @@ class MongoEngine {
           in ((stats['cursor'] as Map?)?['firstBatch'] as List? ?? const [])) {
         if (item case {'name': final String name, 'accesses': final Map acc}) {
           final since = acc['since'];
-          final n = acc['ops'];
-          ops[name] = (
-            n is num ? n.toInt() : 0,
-            since is Map ? '${since[r'$date']}' : null,
-          );
+          final n = _int(acc['ops']);
+          ops[name] = (n ?? 0, since is Map ? '${since[r'$date']}' : null);
         }
       }
     } on DbException {
@@ -318,9 +322,7 @@ class MongoEngine {
             unique: item['unique'] == true,
             sparse: item['sparse'] == true,
             partial: item['partialFilterExpression'] != null,
-            ttlSeconds: item['expireAfterSeconds'] is num
-                ? (item['expireAfterSeconds'] as num).toInt()
-                : null,
+            ttlSeconds: _int(item['expireAfterSeconds']),
             bytes: sizes[name],
             ops: ops[name]?.$1,
             since: ops[name]?.$2,
@@ -338,11 +340,9 @@ class MongoEngine {
     if (reply['writeErrors'] case [{'errmsg': final String message}, ...]) {
       throw DbException(message);
     }
-    final n = reply['n'];
-    final modified = reply['nModified'];
     return MongoWriteResult(
-      n: n is num ? n.toInt() : 0,
-      modified: modified is num ? modified.toInt() : 0,
+      n: _int(reply['n']) ?? 0,
+      modified: _int(reply['nModified']) ?? 0,
     );
   }
 
@@ -361,7 +361,7 @@ class MongoEngine {
       found = (cursor['firstBatch'] ?? cursor['nextBatch']) as List? ?? [];
       note =
           '${found.length} document${found.length == 1 ? '' : 's'}'
-          '${id == 0 ? '' : ', more on the server'}';
+          '${_int(id) == 0 ? '' : ', more on the server'}';
     } else {
       found = [reply];
       note = 'OK';
