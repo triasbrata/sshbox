@@ -713,6 +713,46 @@ class ChatQuestion extends ChatEntry {
   final ChatAsk ask;
 }
 
+/// Where a tool permission request of Agent mode stands.
+enum PermissionState {
+  /// Waiting for a decision from any device.
+  pending,
+
+  /// Allowed or denied from this device.
+  allowed,
+  denied,
+
+  /// Another device answered first.
+  answeredElsewhere,
+
+  /// Claude withdrew it, or the agent restarted and no longer waits.
+  withdrawn,
+}
+
+/// Claude wants to use a tool and waits for Allow or Deny, in an Agent mode
+/// tab. Everything in it is Claude's own text and is only drawn. Which tool
+/// and which input it was is exactly what an Allow sends back.
+class ChatPermissionRequest extends ChatEntry {
+  ChatPermissionRequest({
+    required this.requestId,
+    required this.tool,
+    required this.input,
+    this.toolUseId,
+  });
+
+  final String requestId;
+  final String tool;
+  final Map<String, dynamic> input;
+  final String? toolUseId;
+
+  PermissionState state = PermissionState.pending;
+
+  /// The device that answered, when another did.
+  String? answeredBy;
+
+  bool get pending => state == PermissionState.pending;
+}
+
 /// One line of the session's checklist, as Claude Code's own view lists it:
 /// from TaskCreate and TaskUpdate, or TodoWrite's whole list. Host text, so
 /// it is drawn and never run.

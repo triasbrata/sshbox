@@ -7,6 +7,7 @@ import '../agent/agent_install.dart';
 import '../data/secret_store.dart';
 import '../models/host_profile.dart';
 import '../session/session_manager.dart';
+import 'agent/agent_shell.dart';
 import 'connect_sheet.dart';
 import 'tui.dart';
 
@@ -146,11 +147,7 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
     final session = _session;
     if (_phase == _Phase.ready && session != null) {
       return widget.body?.call(context, session) ??
-          _Notice(
-            title: widget.host.displayName,
-            text: 'Agent mode is ready on this host.',
-            onClose: _close,
-          );
+          AgentWorkspaceView(session: session, onClose: _close);
     }
     return switch (_phase) {
       _Phase.declined => _Notice(
