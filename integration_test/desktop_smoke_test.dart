@@ -5125,6 +5125,22 @@ touch '${done.path}'
         timeout: const Duration(seconds: 30),
       );
 
+      // The app opened again, so no agent is attached but what it picks.
+      await adeRestart(tester);
+      await adeTapCard(tester, adeLabel);
+      await adeInstall(tester);
+      await _until(
+        tester,
+        () => adeTabs().evaluate().length == 2,
+        'both agents again',
+      );
+      await _until(
+        tester,
+        () => adeChip('zed, stopped').evaluate().isNotEmpty,
+        'zed stopped on the host',
+        timeout: const Duration(seconds: 30),
+      );
+
       Future<void> palette() async {
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
