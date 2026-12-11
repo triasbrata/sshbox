@@ -78,7 +78,14 @@ enum SqlDialect {
 }
 
 /// A table, view or other thing the schema tree lists.
-enum SqlRelationKind { table, view, materializedView, foreignTable, temporary }
+enum SqlRelationKind {
+  table,
+  view,
+  materializedView,
+  foreignTable,
+  temporary,
+  sequence,
+}
 
 class SqlRelation {
   const SqlRelation({
@@ -326,4 +333,96 @@ abstract class SqlEngine {
   Future<void> cancel();
 
   Future<void> close();
+}
+
+/// [sql] cut into its statements at each `;` that ends one: not one inside
+/// a quoted string or identifier (`'…'`, `"…"`, `` `…` ``, `[…]`), a
+/// comment (`-- …`, `/* … */`) or a trigger's body (`BEGIN … END`, with
+/// the `CASE … END`s in it). A statement keeps its text as written, without
+/// its `;`; blank ones are dropped.
+List<String> splitSqlStatements(String sql) {
+  final out = <String>[];
+  final current = StringBuffer();
+  var depth = 0;
+  var trigger = false;
+  var i = 0;
+  var wordStart = -1;
+
+  void word(String w) {
+    final up = w.toUpperCase();
+    if (up == 'TRIGGER') {
+      trigger = true;
+    } else if (trigger && (up == 'BEGIN' || up == 'CASE')) {
+      depth++;
+    } else if (trigger && up == 'END' && depth > 0) {
+      depth--;
+    }
+  }
+
+  void flush() {
+    final text = current.toString().trim();
+    if (text.isNotEmpty && !RegExp(r'^(--[^\n]*\n?|\s)*$').hasMatch(text)) {
+      out.add(text);
+    }
+    current.clear();
+    depth = 0;
+    trigger = false;
+  }
+
+  void endWord(int at) {
+    if (wordStart >= 0) {
+      word(sql.substring(wordStart, at));
+      wordStart = -1;
+    }
+  }
+
+  while (i < sql.length) {
+    final c = sql[i];
+    final isWord = RegExp(r'[A-Za-z_]').hasMatch(c) ||
+        (wordStart >= 0 && RegExp(r'[0-9$]').hasMatch(c));
+    if (isWord) {
+      if (wordStart < 0) wordStart = i;
+      current.write(c);
+      i++;
+      continue;
+    }
+    endWord(i);
+    if (c == "'" || c == '"' || c == '`' || c == '[') {
+      final close = c == '[' ? ']' : c;
+      var j = i + 1;
+      while (j < sql.length) {
+        if (sql[j] == close) {
+          // A doubled quote is one inside the string.
+          if (close != ']' && j + 1 < sql.length && sql[j + 1] == close) {
+            j += 2;
+            continue;
+          }
+          break;
+        }
+        j++;
+      }
+      final stop = j < sql.length ? j + 1 : sql.length;
+      current.write(sql.substring(i, stop));
+      i = stop;
+    } else if (c == '-' && sql.startsWith('--', i)) {
+      final end = sql.indexOf('\n', i);
+      final stop = end < 0 ? sql.length : end + 1;
+      current.write(sql.substring(i, stop));
+      i = stop;
+    } else if (c == '/' && sql.startsWith('/*', i)) {
+      final end = sql.indexOf('*/', i + 2);
+      final stop = end < 0 ? sql.length : end + 2;
+      current.write(sql.substring(i, stop));
+      i = stop;
+    } else if (c == ';' && depth == 0) {
+      flush();
+      i++;
+    } else {
+      current.write(c);
+      i++;
+    }
+  }
+  endWord(sql.length);
+  flush();
+  return out;
 }
