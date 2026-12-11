@@ -681,6 +681,215 @@ void main() {
     );
   });
 
+  group('indexes', () {
+    FakeMongo withIndexes() {
+      final fake = seeded();
+      fake.indexes['shop'] = {
+        'orders': [
+          {
+            'key': {'_id': 1},
+            'name': '_id_',
+          },
+          {
+            'key': {'status': 1, 'total': -1},
+            'name': 'status_1_total_-1',
+            'unique': true,
+          },
+          {
+            'key': {'at': 1},
+            'name': 'ttl_at',
+            'expireAfterSeconds': 3600,
+          },
+        ],
+      };
+      return fake;
+    }
+
+    Future<void> openTab(WidgetTester t, Rig rig) async {
+      await rig.open();
+      await t.tap(btn('Indexes'));
+      await t.pumpAndSettle();
+    }
+
+    testWidgets(
+      'lists them with properties, size and use; _id cannot be dropped',
+      (t) async {
+        final rig = Rig(t, withIndexes());
+        await openTab(t, rig);
+        expect(find.byKey(const ValueKey('index-_id_')), findsOneWidget);
+        expect(find.text('UNIQUE'), findsOneWidget);
+        expect(find.text('TTL 3600s'), findsOneWidget);
+        expect(find.text('{ status: 1, total: -1 }'), findsOneWidget);
+        expect(find.text('8.0 KB'), findsWidgets);
+        expect(find.textContaining('7 uses since 2026-12-01'), findsWidgets);
+        expect(btn('drop'), findsNWidgets(2));
+      },
+    );
+
+    testWidgets(
+      'create: keys are checked, the exact command is shown, then it is sent',
+      (t) async {
+        final fake = withIndexes();
+        final rig = Rig(t, fake);
+        await openTab(t, rig);
+        await t.tap(find.byKey(const ValueKey('mongo-create-index')));
+        await t.pumpAndSettle();
+        await t.enterText(
+          find.descendant(of: _field('Keys'), matching: find.byType(TextField)),
+          '{ total: 5 }',
+        );
+        await t.pumpAndSettle();
+        expect(find.textContaining('"total" is 1, -1'), findsOneWidget);
+        expect(t.widget<TuiButton>(btn('create')).onPressed, isNull);
+        await t.enterText(
+          find.descendant(of: _field('Keys'), matching: find.byType(TextField)),
+          '{ customer: 1, total: -1 }',
+        );
+        await t.pumpAndSettle();
+        final shown = t
+            .widget<SelectableText>(
+              find.descendant(
+                of: find.byKey(const ValueKey('index-command')),
+                matching: find.byType(SelectableText),
+              ),
+            )
+            .data!;
+        expect(shown, contains('"createIndexes": "orders"'));
+        expect(shown, contains('"name": "customer_1_total_-1"'));
+        await t.tap(btn('create'));
+        await t.pumpAndSettle(const Duration(seconds: 6));
+        final sent = fake.log
+            .lastWhere((l) => l.$2.containsKey('createIndexes'))
+            .$2;
+        expect((sent['indexes'] as List).single['key'], {
+          'customer': 1,
+          'total': -1,
+        });
+        expect(
+          find.byKey(const ValueKey('index-customer_1_total_-1')),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'create goes through the gate: level 3 shows the exact command; Cancel sends nothing',
+      (t) async {
+        final fake = withIndexes();
+        final prompter = ScriptedPrompter()
+          ..onConfirm = (_) => GateAnswer.cancel;
+        final rig = Rig(t, fake, gate: gateAt(3, prompter: prompter));
+        await openTab(t, rig);
+        await t.tap(find.byKey(const ValueKey('mongo-create-index')));
+        await t.pumpAndSettle();
+        await t.tap(btn('create'));
+        await t.pumpAndSettle();
+        expect(
+          prompter.requests.single.commands.single.command.text,
+          contains('"createIndexes":"orders"'),
+        );
+        expect(prompter.requests.single.risk, CommandRisk.ddl);
+        expect(
+          fake.log.where((l) => l.$2.containsKey('createIndexes')),
+          isEmpty,
+        );
+      },
+    );
+
+    testWidgets(
+      'drop at level 1: the name is typed in the dialog, with the exact command',
+      (t) async {
+        final fake = withIndexes();
+        final rig = Rig(t, fake, gate: gateAt(1));
+        await openTab(t, rig);
+        await t.tap(btn('drop').last);
+        await t.pumpAndSettle();
+        expect(
+          t
+              .widget<SelectableText>(
+                find.descendant(
+                  of: find.byKey(const ValueKey('index-command')),
+                  matching: find.byType(SelectableText),
+                ),
+              )
+              .data,
+          contains('"dropIndexes": "orders"'),
+        );
+        // the dialog's own drop button
+        TuiButton dropBtn() => t.widget<TuiButton>(btn('drop').last);
+        expect(dropBtn().onPressed, isNull);
+        await t.enterText(find.byType(TextField).last, 'nope');
+        await t.pump();
+        expect(dropBtn().onPressed, isNull);
+        await t.enterText(find.byType(TextField).last, 'ttl_at');
+        await t.pump();
+        await t.tap(btn('drop').last);
+        await t.pumpAndSettle(const Duration(seconds: 6));
+        expect(find.byKey(const ValueKey('index-ttl_at')), findsNothing);
+        expect(
+          fake.log.last.$2.keys.first == 'listIndexes' ||
+              fake.log.any((l) => l.$2.containsKey('dropIndexes')),
+          isTrue,
+        );
+      },
+    );
+
+    testWidgets(
+      'drop at level 3: the gate asks for the index name typed, once',
+      (t) async {
+        final fake = withIndexes();
+        final prompter = ScriptedPrompter()
+          ..onConfirm = (r) =>
+              const GateAnswer(confirmed: true, typed: ['ttl_at']);
+        final rig = Rig(t, fake, gate: gateAt(3, prompter: prompter));
+        await openTab(t, rig);
+        await t.tap(btn('drop').last);
+        await t.pumpAndSettle();
+        // no typing field of the dialog's own: just the command and the button
+        expect(
+          find.descendant(
+            of: find.byType(TuiDialog),
+            matching: find.byType(TextField),
+          ),
+          findsNothing,
+        );
+        await t.tap(btn('drop').last);
+        await t.pumpAndSettle(const Duration(seconds: 6));
+        final q = prompter.requests.single;
+        expect(q.destructive, isTrue);
+        expect(q.typedTargets.single.name, 'ttl_at');
+        expect(fake.log.any((l) => l.$2.containsKey('dropIndexes')), isTrue);
+      },
+    );
+
+    testWidgets('a wrong name at the gate drops nothing', (t) async {
+      final fake = withIndexes();
+      final prompter = ScriptedPrompter()
+        ..onConfirm = (r) =>
+            const GateAnswer(confirmed: true, typed: ['orders']);
+      final rig = Rig(t, fake, gate: gateAt(3, prompter: prompter));
+      await openTab(t, rig);
+      await t.tap(btn('drop').last);
+      await t.pumpAndSettle();
+      await t.tap(btn('drop').last);
+      await t.pumpAndSettle(const Duration(seconds: 6));
+      expect(fake.log.any((l) => l.$2.containsKey('dropIndexes')), isFalse);
+      expect(find.byKey(const ValueKey('index-ttl_at')), findsOneWidget);
+    });
+
+    testWidgets('read-only: create and drop are off', (t) async {
+      final rig = Rig(t, withIndexes(), gate: gateAt(1, readOnly: true));
+      await openTab(t, rig);
+      expect(
+        t
+            .widget<TuiButton>(find.byKey(const ValueKey('mongo-create-index')))
+            .onPressed,
+        isNull,
+      );
+      expect(t.widget<TuiButton>(btn('drop').first).onPressed, isNull);
+    });
+  });
+
   group('the phone', () {
     testWidgets('the list first, a tap opens the documents, back returns', (
       t,
