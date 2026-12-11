@@ -4612,7 +4612,6 @@ touch '${done.path}'
           ),
         )
         .first;
-    debugPrint('ADE message boxes: ${box.evaluate().length}');
     final input = find.descendant(
       of: row,
       matching: find.byType(EditableText),
@@ -4623,24 +4622,8 @@ touch '${done.path}'
     await tester.pump(const Duration(milliseconds: 300));
     await tester.enterText(input, text);
     await tester.pump();
-    debugPrint(
-      'ADE box holds "${tester.widget<EditableText>(input).controller.text}"',
-    );
-    debugPrint('ADE send button at ${tester.getCenter(send)} of '
-        '${tester.view.physicalSize / tester.view.devicePixelRatio}');
     await tester.tap(send, warnIfMissed: false);
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.pump(const Duration(seconds: 3));
-    debugPrint(
-      'ADE after send "$text": field "${tester.widget<EditableText>(input).controller.text}", '
-      'in view ${_textHas(text).evaluate().isNotEmpty}, '
-      'chips ${[for (final w in find.byType(Semantics).evaluate().map((e) => e.widget as Semantics)) if ((w.properties.label ?? '').contains(', ')) w.properties.label]}',
-    );
-    final log = appLog.current.split('\n');
-    debugPrint(
-      'ADE applog tail after "$text":\n'
-      '${log.skip(log.length > 40 ? log.length - 40 : 0).join('\n')}',
-    );
     if (tester.widget<EditableText>(input).controller.text == text) {
       debugPrint('ADE send: the tap did not send, submitting from the field');
       await tester.testTextInput.receiveAction(TextInputAction.send);
