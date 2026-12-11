@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../../agent/agent_chat.dart';
+import '../../agent/agent_files.dart';
 import '../../agent/workspace.dart';
 import '../../chat/claude_chat.dart';
 import '../../session/session_manager.dart';
@@ -27,6 +28,7 @@ class AgentTabContext {
     this.onStart,
     this.revealUuid,
     this.onRevealed,
+    this.onPeek,
   });
 
   final LiveSession session;
@@ -46,6 +48,9 @@ class AgentTabContext {
   /// it was dealt with.
   final String? revealUuid;
   final VoidCallback? onRevealed;
+
+  /// A file path in the conversation was tapped: peek at it, at its line.
+  final void Function(String path, int? line)? onPeek;
 }
 
 /// The conversation of one agent, its composer and, below, its terminal.
@@ -209,11 +214,22 @@ class _AgentTabViewState extends State<AgentTabView> {
   }
 
   void _link(String text, String? href, String title) {
+    final file = parseFileLink(href);
+    if (file != null) {
+      widget.tabContext.onPeek?.call(file.path, file.line);
+      return;
+    }
     final url = Uri.tryParse(href ?? '');
     if (url != null && url.hasScheme) {
       unawaited(openUrl(context, url));
     }
   }
+
+  /// What Claude says, with the file paths in it made links to peek at.
+  ChatEntry _linked(ChatEntry e) =>
+      e is ChatSaid && !e.mine && widget.tabContext.onPeek != null
+      ? ChatSaid(linkifyPaths(e.text), mine: false)
+      : e;
 
   @override
   Widget build(BuildContext context) {
@@ -270,7 +286,7 @@ class _AgentTabViewState extends State<AgentTabView> {
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 820),
                     child: drawAgentEntry(
-                      entries[i],
+                      _linked(entries[i]),
                       onTapLink: _link,
                       question: (q) => ChatAskCard(
                         key: ObjectKey(q.ask),

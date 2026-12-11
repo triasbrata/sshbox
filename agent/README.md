@@ -15,7 +15,7 @@ Every command prints JSON on stdout; errors are `{"error":"…"}` with a non-zer
 | command | |
 |---|---|
 | `version` | `{"version","protocol"}` (`version` is the release's X.Y.Z stamped by build_agent.sh, `dev` when unstamped); the app uploads a newer build when this differs |
-| `start --ws W --tab T --cwd DIR [--name N] [--model M] [--permission-mode M] [--resume ID] [--idle DUR] [-- claude args]` | detaches a daemon, prints `{"session_id","agent"}`, exits 0. Already running: same output, nothing started. New tab: `--session-id <uuid v4> --name N`; resume: `--resume ID` |
+| `start --ws W --tab T --cwd DIR [--name N] [--model M] [--permission-mode M] [--resume ID] [--idle DUR] [-- claude args]` | detaches a daemon, prints `{"session_id","agent"}`, exits 0. Already running: same output, nothing started (if that agent is still setting up, `start` waits up to 5 s for its meta before failing). New tab: `--session-id <uuid v4> --name N`; resume: `--resume ID` |
 | `attach --ws W --tab T [--from SEQ] [--label L]` | bridges stdin/stdout to the agent (what the app's exec channel runs); stdin closing ends the attach, the agent carries on |
 | `list [--ws W]` | `{"agents":[{ws,tab,session,pid,claude_pid,alive,state,cwd,name,started,exited,exit_code}]}`; `state` is `running`, `sleeping` or `exited` |
 | `stop --ws W --tab T` | closes claude's stdin, then TERM after 5 s, KILL after 8 s |
