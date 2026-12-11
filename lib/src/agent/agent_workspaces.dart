@@ -360,6 +360,27 @@ class AgentWorkspaces extends ChangeNotifier {
     String wsId,
     String tabId, {
     String? permissionMode,
+  }) {
+    // One start of a tab at a time: a second `start` that finds the first
+    // still setting the agent up is refused by the host.
+    final key = '$wsId/$tabId';
+    return _starting[key] ??=
+        _ensureStarted(
+          wsId,
+          tabId,
+          permissionMode: permissionMode,
+        ).whenComplete(() {
+          // A block: a returned future would make this wait for itself.
+          _starting.remove(key);
+        });
+  }
+
+  final Map<String, Future<String?>> _starting = {};
+
+  Future<String?> _ensureStarted(
+    String wsId,
+    String tabId, {
+    String? permissionMode,
   }) async {
     final ws = _workspaces.where((w) => w.id == wsId).firstOrNull;
     final project = ws?.projectOfTab(tabId);

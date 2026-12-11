@@ -13,6 +13,15 @@ class FakeAgentHost {
   int _stamp = 0;
   int _sessions = 0;
 
+  /// Starts in flight (one per agent, as the real helper is one process
+  /// setting itself up), and how long a start takes. A second start of an
+  /// agent still being set up is refused as the host refuses it.
+  Duration startDelay = Duration.zero;
+  final _settingUp = <String>{};
+
+  /// The next start fails with this message.
+  String? failNextStart;
+
   /// Runs before a put is applied, so a test can have another device write
   /// in between.
   void Function()? beforePut;
@@ -59,6 +68,21 @@ class FakeAgentHost {
     ).firstMatch(command);
     if (start != null) {
       final key = '${start.group(1)}/${start.group(2)}';
+      if (failNextStart != null) {
+        final why = failNextStart!;
+        failNextStart = null;
+        return jsonEncode({'error': why});
+      }
+      if (_settingUp.contains(key)) {
+        return jsonEncode({
+          'error':
+              'start: agent is running but has no meta: open meta.json: '
+              'no such file or directory',
+        });
+      }
+      _settingUp.add(key);
+      if (startDelay > Duration.zero) await Future<void>.delayed(startDelay);
+      _settingUp.remove(key);
       states.putIfAbsent(key, () => 'running');
       final resume = RegExp(r"--resume '([^']+)'").firstMatch(command);
       return jsonEncode({
