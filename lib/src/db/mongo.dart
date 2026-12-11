@@ -25,7 +25,9 @@ class MongoClient {
   }) async {
     final client = MongoClient._(Wire(tunnel));
     try {
-      final ask = {if (user.isNotEmpty) 'saslSupportedMechs': '$authSource.$user'};
+      final ask = {
+        if (user.isNotEmpty) 'saslSupportedMechs': '$authSource.$user',
+      };
       var hello = await client._run({'hello': 1, ...ask, r'$db': 'admin'});
       // Before 4.4.2, hello was isMaster.
       if (hello['ok'] != 1) {
@@ -90,11 +92,19 @@ class MongoClient {
 
   /// Runs [command] on [db], or on the one its own `$db` names: the reply,
   /// or the server's error thrown.
+  ///
+  /// [typedLongs] reads a BSON Int64 that would fit an Int32 as
+  /// `{"$numberLong": "5"}` rather than as 5, so that a document edited and
+  /// written back keeps the type of each number: the browser asks for it.
   Future<Map<String, Object?>> command(
     String db,
-    Map<String, Object?> command,
-  ) async {
-    final reply = await _run({...command, r'$db': command[r'$db'] ?? db});
+    Map<String, Object?> command, {
+    bool typedLongs = false,
+  }) async {
+    final reply = await _run({
+      ...command,
+      r'$db': command[r'$db'] ?? db,
+    }, typedLongs: typedLongs);
     if (reply['ok'] != 1) {
       final name = reply['codeName'];
       throw DbException(
@@ -107,24 +117,31 @@ class MongoClient {
 
   Future<void> close() => _wire.close();
 
-  Future<Map<String, Object?>> _run(Map<String, Object?> document) =>
-      _wire.serial(() async {
-        final body = bsonEncode(document);
-        final header = ByteData(21)
-          ..setInt32(0, 21 + body.length, Endian.little)
-          ..setInt32(4, ++_requestId, Endian.little)
-          ..setInt32(12, 2013, Endian.little);
-        _wire.write([...header.buffer.asUint8List(), ...body]);
-        final head = ByteData.sublistView(await _wire.read(16));
-        final message = await _wire.read(head.getInt32(0, Endian.little) - 16);
-        // Flags, then one section of kind 0: the reply. A checksum may
-        // follow it, and is left unread.
-        if (head.getInt32(12, Endian.little) != 2013 || message[4] != 0) {
-          throw const DbException('MongoDB answered in a way this app does '
-              'not read.');
-        }
-        return bsonDecode(Uint8List.sublistView(message, 5));
-      });
+  Future<Map<String, Object?>> _run(
+    Map<String, Object?> document, {
+    bool typedLongs = false,
+  }) => _wire.serial(() async {
+    final body = bsonEncode(document);
+    final header = ByteData(21)
+      ..setInt32(0, 21 + body.length, Endian.little)
+      ..setInt32(4, ++_requestId, Endian.little)
+      ..setInt32(12, 2013, Endian.little);
+    _wire.write([...header.buffer.asUint8List(), ...body]);
+    final head = ByteData.sublistView(await _wire.read(16));
+    final message = await _wire.read(head.getInt32(0, Endian.little) - 16);
+    // Flags, then one section of kind 0: the reply. A checksum may
+    // follow it, and is left unread.
+    if (head.getInt32(12, Endian.little) != 2013 || message[4] != 0) {
+      throw const DbException(
+        'MongoDB answered in a way this app does '
+        'not read.',
+      );
+    }
+    return bsonDecode(
+      Uint8List.sublistView(message, 5),
+      typedLongs: typedLongs,
+    );
+  });
 }
 
 /// [document] as BSON. Its values are JSON's, with Extended JSON's wrappers
@@ -169,7 +186,9 @@ void _element(BytesBuilder out, String key, Object? value) {
       out.add(_int64(value));
     case double value:
       head(0x01);
-      out.add((ByteData(8)..setFloat64(0, value, Endian.little)).buffer.asUint8List());
+      out.add(
+        (ByteData(8)..setFloat64(0, value, Endian.little)).buffer.asUint8List(),
+      );
     case String value:
       head(0x02);
       final bytes = utf8.encode(value);
@@ -183,16 +202,19 @@ void _element(BytesBuilder out, String key, Object? value) {
     case {r'$oid': String hex} when hex.length == 24:
       head(0x07);
       out.add([
-        for (var i = 0; i < 24; i += 2) int.parse(hex.substring(i, i + 2), radix: 16),
+        for (var i = 0; i < 24; i += 2)
+          int.parse(hex.substring(i, i + 2), radix: 16),
       ]);
     case {r'$date': final date}:
       head(0x09);
-      out.add(_int64(switch (date) {
-        String iso => DateTime.parse(iso).millisecondsSinceEpoch,
-        int millis => millis,
-        {r'$numberLong': String millis} => int.parse(millis),
-        _ => throw DbException('Cannot read $date as a date.'),
-      }));
+      out.add(
+        _int64(switch (date) {
+          String iso => DateTime.parse(iso).millisecondsSinceEpoch,
+          int millis => millis,
+          {r'$numberLong': String millis} => int.parse(millis),
+          _ => throw DbException('Cannot read $date as a date.'),
+        }),
+      );
     case {r'$numberLong': String number}:
       head(0x12);
       out.add(_int64(int.parse(number)));
@@ -201,6 +223,9 @@ void _element(BytesBuilder out, String key, Object? value) {
       out.add(_int32(int.parse(number)));
     case {r'$numberDouble': String number}:
       _element(out, key, double.parse(number));
+    case {r'$numberDecimal': String number}:
+      head(0x13);
+      out.add(_decimal128(number));
     case {r'$binary': {'base64': String data, 'subType': String type}}:
       head(0x05);
       final bytes = base64.decode(data);
@@ -209,7 +234,10 @@ void _element(BytesBuilder out, String key, Object? value) {
         ..addByte(int.parse(type, radix: 16))
         ..add(bytes);
     case {
-      r'$regularExpression': {'pattern': String pattern, 'options': String options},
+      r'$regularExpression': {
+        'pattern': String pattern,
+        'options': String options,
+      },
     }:
       head(0x0B);
       cstring(pattern);
@@ -231,6 +259,47 @@ void _element(BytesBuilder out, String key, Object? value) {
   }
 }
 
+/// A Decimal128 from the text [bsonDecode] reads it as: `1.5`, `-0.001`,
+/// `1E+2`, `NaN`, `Infinity`. Throws a [DbException] for a number it cannot
+/// hold (more than 34 digits, or an exponent out of range).
+Uint8List _decimal128(String text) {
+  final t = text.trim();
+  BigInt bits;
+  final lower = t.toLowerCase();
+  if (lower == 'nan') {
+    bits = BigInt.from(0x1F) << 122;
+  } else if (lower == 'infinity' ||
+      lower == '+infinity' ||
+      lower == '-infinity') {
+    bits = BigInt.from(0x1E) << 122;
+    if (lower.startsWith('-')) bits |= BigInt.one << 127;
+  } else {
+    final m = RegExp(r'^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$')
+        .firstMatch(t);
+    if (m == null || ((m[2] ?? '').isEmpty && (m[3] ?? '').isEmpty)) {
+      throw DbException('"$text" is not a Decimal128.');
+    }
+    final whole = m[2] ?? '';
+    final fraction = m[3] ?? '';
+    var digits = '$whole$fraction'.replaceFirst(RegExp(r'^0+(?=\d)'), '');
+    if (digits.isEmpty) digits = '0';
+    if (digits.length > 34) {
+      throw DbException('"$text" has more than 34 digits.');
+    }
+    final exponent = (int.tryParse(m[4] ?? '0') ?? 0) - fraction.length + 6176;
+    if (exponent < 0 || exponent > 12287) {
+      throw DbException('"$text" is out of Decimal128\'s range.');
+    }
+    bits = (BigInt.from(exponent) << 113) | BigInt.parse(digits);
+    if (m[1] == '-') bits |= BigInt.one << 127;
+  }
+  final out = Uint8List(16);
+  for (var i = 0; i < 16; i++) {
+    out[i] = ((bits >> (8 * i)) & BigInt.from(0xFF)).toInt();
+  }
+  return out;
+}
+
 Uint8List _int32(int value) =>
     (ByteData(4)..setInt32(0, value, Endian.little)).buffer.asUint8List();
 
@@ -240,10 +309,18 @@ Uint8List _int64(int value) =>
 /// A BSON document as Extended JSON's relaxed values: numbers, strings and
 /// the like as they are, and `{"$oid": …}`, `{"$date": "2024-…Z"}`,
 /// `{"$numberDecimal": "1.5"}` and so on for the rest.
-Map<String, Object?> bsonDecode(Uint8List bytes) => _BsonReader(bytes).document();
+///
+/// An Int64 is a plain int, as an Int32 is, so a number does not say which it
+/// was; with [typedLongs] an Int64 that fits an Int32 comes as
+/// `{"$numberLong": "5"}` and keeps its type when written back. One past
+/// that range is an int [bsonEncode] writes as Int64 anyway.
+Map<String, Object?> bsonDecode(Uint8List bytes, {bool typedLongs = false}) =>
+    _BsonReader(bytes, typedLongs).document();
 
 class _BsonReader {
-  _BsonReader(this.bytes) : view = ByteData.sublistView(bytes);
+  _BsonReader(this.bytes, this.typedLongs) : view = ByteData.sublistView(bytes);
+
+  final bool typedLongs;
 
   final Uint8List bytes;
   final ByteData view;
@@ -347,12 +424,19 @@ class _BsonReader {
         r'$timestamp': {'t': seconds, 'i': increment},
       };
     }(),
-    0x12 => int64(),
+    0x12 => switch (int64()) {
+      final n when typedLongs && n >= -0x80000000 && n <= 0x7FFFFFFF => {
+        r'$numberLong': '$n',
+      },
+      final n => n,
+    },
     0x13 => {r'$numberDecimal': decimal128()},
     0xFF => {r'$minKey': 1},
     0x7F => {r'$maxKey': 1},
-    _ => throw DbException('MongoDB sent a BSON type this app cannot read '
-        '($type).'),
+    _ => throw DbException(
+      'MongoDB sent a BSON type this app cannot read '
+      '($type).',
+    ),
   };
 
   /// A Decimal128 as MongoDB writes it: `1.5`, `0.001`, `1E+2`.
@@ -362,7 +446,8 @@ class _BsonReader {
       bits = (bits << 8) | BigInt.from(bytes[at + i]);
     }
     at += 16;
-    int field(int shift, int mask) => ((bits >> shift) & BigInt.from(mask)).toInt();
+    int field(int shift, int mask) =>
+        ((bits >> shift) & BigInt.from(mask)).toInt();
     final negative = field(127, 1) == 1;
     final combination = field(122, 0x1F);
     if (combination == 0x1F) return 'NaN';

@@ -890,6 +890,287 @@ void main() {
     });
   });
 
+  group('Aggregate and Command tabs', () {
+    Future<void> openAgg(WidgetTester t, Rig rig) async {
+      await rig.open();
+      await t.tap(btn('Aggregate'));
+      await t.pumpAndSettle();
+    }
+
+    Future<void> addStage(WidgetTester t, String text) async {
+      await t.tap(find.byKey(const ValueKey('mongo-add-stage')));
+      await t.pumpAndSettle();
+      await t.tap(find.text(r'$match').last);
+      await t.pumpAndSettle();
+      await t.enterText(
+        find.descendant(
+          of: _field('Stage 1'),
+          matching: find.byType(TextField),
+        ),
+        text,
+      );
+      await t.pumpAndSettle();
+    }
+
+    testWidgets('the tabs are all there beside Documents and Indexes', (
+      t,
+    ) async {
+      final rig = Rig(t, seeded());
+      await rig.open();
+      for (final name in ['Documents', 'Aggregate', 'Indexes', 'Command']) {
+        expect(btn(name), findsOneWidget, reason: name);
+      }
+    });
+
+    testWidgets(
+      'a stage is added from a template, checked, and the pipeline runs',
+      (t) async {
+        final fake = seeded();
+        final rig = Rig(t, fake);
+        await openAgg(t, rig);
+        expect(find.text('No stages yet: add one below.'), findsOneWidget);
+        await t.tap(find.byKey(const ValueKey('mongo-add-stage')));
+        await t.pumpAndSettle();
+        await t.tap(find.text(r'$match').last);
+        await t.pumpAndSettle();
+        expect(
+          t
+              .widget<TextField>(
+                find.descendant(
+                  of: _field('Stage 1'),
+                  matching: find.byType(TextField),
+                ),
+              )
+              .controller!
+              .text,
+          r'{"$match": {}}',
+        );
+        await t.enterText(
+          find.descendant(
+            of: _field('Stage 1'),
+            matching: find.byType(TextField),
+          ),
+          r'{"$match": {status: done}}',
+        );
+        await t.pumpAndSettle();
+        expect(find.textContaining('"done" is not a value'), findsWidgets);
+        expect(
+          t
+              .widget<TuiButton>(
+                find.byKey(const ValueKey('mongo-run-pipeline')),
+              )
+              .onPressed,
+          isNull,
+        );
+        await t.enterText(
+          find.descendant(
+            of: _field('Stage 1'),
+            matching: find.byType(TextField),
+          ),
+          r"{$match: {status: 'done'}}",
+        );
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(const ValueKey('mongo-run-pipeline')));
+        await t.pumpAndSettle();
+          expect(find.textContaining('30 documents'), findsOneWidget);
+        final sent = fake.log
+            .lastWhere((l) => l.$2.containsKey('aggregate'))
+            .$2;
+        expect(sent['pipeline'], [
+          {
+            r'$match': {'status': 'done'},
+          },
+        ]);
+        expect(sent['cursor'], isA<Map>());
+      },
+    );
+
+    testWidgets('a stage can be removed, and Run needs at least one', (
+      t,
+    ) async {
+      final rig = Rig(t, seeded());
+      await openAgg(t, rig);
+      expect(
+        t
+            .widget<TuiButton>(find.byKey(const ValueKey('mongo-run-pipeline')))
+            .onPressed,
+        isNull,
+      );
+      await addStage(t, r"{$match: {}}");
+      await t.tap(btn('✕'));
+      await t.pumpAndSettle();
+      expect(find.text('No stages yet: add one below.'), findsOneWidget);
+    });
+
+    testWidgets(
+      r'a pipeline that writes ($out) goes through the gate; Cancel sends nothing',
+      (t) async {
+        final fake = seeded();
+        final prompter = ScriptedPrompter()
+          ..onConfirm = (_) => GateAnswer.cancel;
+        final rig = Rig(t, fake, gate: gateAt(3, prompter: prompter));
+        await openAgg(t, rig);
+        await addStage(t, r"{$match: {}}");
+        await t.tap(find.byKey(const ValueKey('mongo-add-stage')));
+        await t.pumpAndSettle();
+        await t.tap(find.text(r'$match').last);
+        await t.pumpAndSettle();
+        await t.enterText(
+          find.descendant(
+            of: _field('Stage 2'),
+            matching: find.byType(TextField),
+          ),
+          r'{$out: "copy"}',
+        );
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(const ValueKey('mongo-run-pipeline')));
+        await t.pumpAndSettle();
+        expect(prompter.requests, hasLength(1));
+        expect(prompter.requests.single.risk, CommandRisk.data);
+        expect(
+          prompter.requests.single.commands.single.command.text,
+          contains(r'"$out":"copy"'),
+        );
+        expect(fake.data['shop']!.containsKey('copy'), isFalse);
+      },
+    );
+
+    testWidgets('a read-only pipeline asks nothing at level 3', (t) async {
+      final prompter = ScriptedPrompter();
+      final rig = Rig(t, seeded(), gate: gateAt(3, prompter: prompter));
+      await openAgg(t, rig);
+      await addStage(t, r"{$match: {status: 'done'}}");
+      await t.tap(find.byKey(const ValueKey('mongo-run-pipeline')));
+      await t.pumpAndSettle();
+      expect(prompter.requests, isEmpty);
+      expect(find.textContaining('30 documents'), findsOneWidget);
+    });
+
+    testWidgets(
+      'Command runs a find, relaxed JSON and all, on the open database',
+      (t) async {
+        final fake = seeded();
+        final rig = Rig(t, fake);
+        await rig.open();
+        await t.tap(btn('Command'));
+        await t.pumpAndSettle();
+        final box = find.descendant(
+          of: _field('Command on shop'),
+          matching: find.byType(TextField),
+        );
+        await t.enterText(
+          box,
+          '{find: "orders", filter: {status: "done"}, limit: 2}',
+        );
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(const ValueKey('mongo-run-command')));
+        await t.pumpAndSettle();
+        expect(find.textContaining('2 documents'), findsOneWidget);
+        final sent = fake.log.lastWhere(
+          (l) => l.$2.containsKey('find') && l.$2['limit'] == 2,
+        );
+        expect(sent.$1, 'shop');
+      },
+    );
+
+    testWidgets('Command says where the JSON is wrong and does not run', (
+      t,
+    ) async {
+      final fake = seeded();
+      final rig = Rig(t, fake);
+      await rig.open();
+      await t.tap(btn('Command'));
+      await t.pumpAndSettle();
+      final before = fake.log.length;
+      await t.enterText(
+        find.descendant(
+          of: _field('Command on shop'),
+          matching: find.byType(TextField),
+        ),
+        '{find: "orders",}x',
+      );
+      await t.pumpAndSettle();
+      expect(find.textContaining('Unexpected "x"'), findsWidgets);
+      expect(
+        t
+            .widget<TuiButton>(find.byKey(const ValueKey('mongo-run-command')))
+            .onPressed,
+        isNull,
+      );
+      expect(fake.log.length, before);
+    });
+
+    testWidgets(
+      'Command: a drop asks for the collection name typed, and wrong sends nothing',
+      (t) async {
+        final fake = seeded();
+        final prompter = ScriptedPrompter()
+          ..onConfirm = (r) =>
+              const GateAnswer(confirmed: true, typed: ['orders']);
+        final rig = Rig(t, fake, gate: gateAt(3, prompter: prompter));
+        await rig.open();
+        await t.tap(btn('Command'));
+        await t.pumpAndSettle();
+        await t.enterText(
+          find.descendant(
+            of: _field('Command on shop'),
+            matching: find.byType(TextField),
+          ),
+          '{drop: "users"}',
+        );
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(const ValueKey('mongo-run-command')));
+        await t.pumpAndSettle();
+        expect(prompter.requests.single.destructive, isTrue);
+        expect(prompter.requests.single.typedTargets.single.name, 'shop.users');
+        expect(
+          fake.data['shop']!.containsKey('users'),
+          isTrue,
+        ); // "orders" was not "users"
+      },
+    );
+
+    testWidgets('Command: a write on a read-only connection is refused', (
+      t,
+    ) async {
+      final fake = seeded();
+      final rig = Rig(t, fake, gate: gateAt(1, readOnly: true));
+      await rig.open();
+      await t.tap(btn('Command'));
+      await t.pumpAndSettle();
+      await t.enterText(
+        find.descendant(
+          of: _field('Command on shop'),
+          matching: find.byType(TextField),
+        ),
+        '{drop: "users"}',
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('mongo-run-command')));
+      await t.pumpAndSettle();
+      expect(fake.data['shop']!.containsKey('users'), isTrue);
+    });
+
+    testWidgets('what was typed is still there after a look at Documents', (
+      t,
+    ) async {
+      final rig = Rig(t, seeded());
+      await rig.open();
+      await t.tap(btn('Command'));
+      await t.pumpAndSettle();
+      final box = find.descendant(
+        of: _field('Command on shop'),
+        matching: find.byType(TextField),
+      );
+      await t.enterText(box, '{ping: 1}');
+      await t.tap(btn('Documents'));
+      await t.pumpAndSettle();
+      await t.tap(btn('Command'));
+      await t.pumpAndSettle();
+      expect(t.widget<TextField>(box).controller!.text, '{ping: 1}');
+    });
+  });
+
   group('the phone', () {
     testWidgets('the list first, a tap opens the documents, back returns', (
       t,

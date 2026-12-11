@@ -61,9 +61,16 @@ Object? parseFieldText(Object? old, String text) {
       final t = text.trim().toLowerCase();
       if (t == 'true' || t == 'false') return t == 'true';
       bad('A boolean is true or false');
-    case int _:
+    case int old:
       final n = int.tryParse(text.trim());
       if (n == null) bad('A whole number');
+      // A number outside Int32 is an Int64 and stays one, whatever it is
+      // changed to.
+      if ((old < -0x80000000 || old > 0x7FFFFFFF) &&
+          n >= -0x80000000 &&
+          n <= 0x7FFFFFFF) {
+        return {r'$numberLong': '$n'};
+      }
       return n;
     case double _:
       final n = double.tryParse(text.trim());

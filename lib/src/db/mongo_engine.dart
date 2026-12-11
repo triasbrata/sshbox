@@ -134,6 +134,30 @@ class MongoWriteResult {
   final int modified;
 }
 
+/// What a command typed into the Aggregate or Command tab gave back.
+class MongoCommandResult {
+  const MongoCommandResult({
+    required this.documents,
+    required this.note,
+    this.ms = 0,
+  });
+
+  /// The documents of the reply's cursor, or the reply itself.
+  final List<Map<String, Object?>> documents;
+
+  /// `3 documents`, `3 documents, more on the server`, or `OK`.
+  final String note;
+  final int ms;
+}
+
+/// A number the server sent, whether a plain int, a double or an Int64 the
+/// reader kept typed (`{"$numberLong": "5"}`).
+int? _int(Object? v) => switch (v) {
+  num n => n.toInt(),
+  {r'$numberLong': final String s} => int.tryParse(s),
+  _ => null,
+};
+
 String idKey(Object? id) => jsonEncode(id);
 
 /// MongoDB's reads and its write commands, over any [MongoRun]. The writes
@@ -193,8 +217,7 @@ class MongoEngine {
   Future<int?> estimatedCount(String db, String collection) async {
     try {
       final reply = await _run(db, {'count': collection});
-      final n = reply['n'];
-      return n is num ? n.toInt() : null;
+      return _int(reply['n']);
     } on DbException {
       return null;
     }
@@ -238,8 +261,7 @@ class MongoEngine {
             'query': q.filter,
             'maxTimeMS': 5000,
           });
-          final n = c['n'];
-          total = n is num ? n.toInt() : null;
+          total = _int(c['n']);
         } on DbException {
           total = null;
         }
@@ -264,7 +286,8 @@ class MongoEngine {
       final stats = await _run(db, {'collStats': collection});
       if (stats['indexSizes'] case final Map m) {
         m.forEach((k, v) {
-          if (v is num) sizes['$k'] = v.toInt();
+          final n = _int(v);
+          if (n != null) sizes['$k'] = n;
         });
       }
     } on DbException {
@@ -283,11 +306,8 @@ class MongoEngine {
           in ((stats['cursor'] as Map?)?['firstBatch'] as List? ?? const [])) {
         if (item case {'name': final String name, 'accesses': final Map acc}) {
           final since = acc['since'];
-          final n = acc['ops'];
-          ops[name] = (
-            n is num ? n.toInt() : 0,
-            since is Map ? '${since[r'$date']}' : null,
-          );
+          final n = _int(acc['ops']);
+          ops[name] = (n ?? 0, since is Map ? '${since[r'$date']}' : null);
         }
       }
     } on DbException {
@@ -302,9 +322,7 @@ class MongoEngine {
             unique: item['unique'] == true,
             sparse: item['sparse'] == true,
             partial: item['partialFilterExpression'] != null,
-            ttlSeconds: item['expireAfterSeconds'] is num
-                ? (item['expireAfterSeconds'] as num).toInt()
-                : null,
+            ttlSeconds: _int(item['expireAfterSeconds']),
             bytes: sizes[name],
             ops: ops[name]?.$1,
             since: ops[name]?.$2,
@@ -322,11 +340,39 @@ class MongoEngine {
     if (reply['writeErrors'] case [{'errmsg': final String message}, ...]) {
       throw DbException(message);
     }
-    final n = reply['n'];
-    final modified = reply['nModified'];
     return MongoWriteResult(
-      n: n is num ? n.toInt() : 0,
-      modified: modified is num ? modified.toInt() : 0,
+      n: _int(reply['n']) ?? 0,
+      modified: _int(reply['nModified']) ?? 0,
+    );
+  }
+
+  /// Runs a command typed by the user and reads its reply the way the old
+  /// Command tab did: a cursor's first batch, or the reply as one document.
+  Future<MongoCommandResult> runCommand(
+    String db,
+    Map<String, Object?> command,
+  ) async {
+    final watch = Stopwatch()..start();
+    final reply = await _run(db, command);
+    watch.stop();
+    final List<Object?> found;
+    final String note;
+    if (reply['cursor'] case {'id': final id} && final Map cursor) {
+      found = (cursor['firstBatch'] ?? cursor['nextBatch']) as List? ?? [];
+      note =
+          '${found.length} document${found.length == 1 ? '' : 's'}'
+          '${_int(id) == 0 ? '' : ', more on the server'}';
+    } else {
+      found = [reply];
+      note = 'OK';
+    }
+    return MongoCommandResult(
+      documents: [
+        for (final d in found)
+          if (d is Map<String, Object?>) d,
+      ],
+      note: note,
+      ms: watch.elapsedMilliseconds,
     );
   }
 

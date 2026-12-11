@@ -16,10 +16,11 @@ import '../toast.dart';
 import 'mongo_doc_editor.dart';
 import 'mongo_doc_views.dart';
 import 'mongo_indexes.dart';
+import 'mongo_shell_tabs.dart';
 
 enum MongoView { list, json, table }
 
-enum _Tab { documents, indexes }
+enum _Tab { documents, aggregate, indexes, command }
 
 const mongoPageSizes = [10, 25, 50, 100];
 
@@ -59,6 +60,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
   String? _coll;
   var _phoneList = true;
   var _tab = _Tab.documents;
+  var _indexesOpened = false;
   var _view = MongoView.list;
 
   final _filter = TextEditingController();
@@ -179,6 +181,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
       _db = db;
       _coll = coll;
       _tab = _Tab.documents;
+      _indexesOpened = false;
       _phoneList = false;
       _filter.clear();
       _project.clear();
@@ -600,18 +603,41 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _header(wide),
-        if (_tab == _Tab.documents)
-          ..._documents(p)
-        else
-          Expanded(
-            child: MongoIndexes(
-              key: ValueKey('indexes-$_db.$_coll'),
-              engine: widget.engine,
-              gate: widget.gate,
-              db: _db!,
-              collection: _coll!,
-            ),
+        // Every tab stays built once opened, so a pipeline or a command
+        // typed is still there when the user comes back.
+        Expanded(
+          child: IndexedStack(
+            key: ValueKey('tabs-$_db.$_coll'),
+            index: _tab.index,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: _documents(p),
+              ),
+              MongoAggregate(
+                engine: widget.engine,
+                gate: widget.gate,
+                db: _db!,
+                collection: _coll!,
+              ),
+              if (_indexesOpened)
+                MongoIndexes(
+                  engine: widget.engine,
+                  gate: widget.gate,
+                  db: _db!,
+                  collection: _coll!,
+                )
+              else
+                const SizedBox.shrink(),
+              MongoCommand(
+                engine: widget.engine,
+                gate: widget.gate,
+                db: _db!,
+                collection: _coll!,
+              ),
+            ],
           ),
+        ),
       ],
     );
   }
@@ -645,12 +671,17 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
           TuiSelect<_Tab>(
             options: const [
               (_Tab.documents, 'Documents'),
+              (_Tab.aggregate, 'Aggregate'),
               (_Tab.indexes, 'Indexes'),
+              (_Tab.command, 'Command'),
             ],
             value: _tab,
             onChanged: (t) async {
-              if (t == _Tab.indexes && !await mayDrop()) return;
-              setState(() => _tab = t);
+              if (t != _Tab.documents && !await mayDrop()) return;
+              setState(() {
+                _tab = t;
+                if (t == _Tab.indexes) _indexesOpened = true;
+              });
             },
           ),
           if (_tab == _Tab.documents) ...[
