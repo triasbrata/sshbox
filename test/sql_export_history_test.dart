@@ -133,5 +133,54 @@ INSERT INTO "public"."t" ("id", "note") VALUES (E'2', NULL);''',
       await h.clear(connectionId: 'a');
       expect(await h.entries(), hasLength(1));
     });
+    test(
+      'a write the gate audited gets its timing; others are added',
+      () async {
+        for (final QueryHistory h in [
+          PrefsQueryHistory(),
+          InMemoryQueryHistory(),
+        ]) {
+          await h.clear();
+          await h.add(
+            AuditEntry(
+              at: DateTime.utc(2026),
+              connectionId: 'a',
+              connectionName: 'A',
+              env: DbEnvironment.none,
+              risk: CommandRisk.data,
+              command: 'DELETE FROM t',
+              trusted: true,
+            ),
+          );
+          HistoryEntry done(String cmd, CommandRisk risk, {bool ok = true}) =>
+              HistoryEntry(
+                at: DateTime.utc(2026, 2),
+                connectionId: 'a',
+                connectionName: 'A',
+                command: cmd,
+                risk: risk,
+                ms: 12,
+                ok: ok,
+                error: ok ? '' : 'ERROR: x\nmore',
+              );
+          await h.record(done('DELETE FROM t', CommandRisk.data, ok: false));
+          await h.record(done('SELECT 1', CommandRisk.read));
+          // The same text, a read: never folded into a write's entry.
+          final all = await h.entries();
+          expect(all, hasLength(2));
+          final w = all.last;
+          expect(w.command, 'DELETE FROM t');
+          expect(
+            (w.ms, w.ok, w.error, w.trusted),
+            (12, false, 'ERROR: x', true),
+          );
+          expect(w.at, DateTime.utc(2026), reason: 'the gate\'s own time');
+          expect(all.first.command, 'SELECT 1');
+          // A second finish of the same write is a new entry, not a rewrite.
+          await h.record(done('DELETE FROM t', CommandRisk.data));
+          expect(await h.entries(), hasLength(3));
+        }
+      },
+    );
   });
 }

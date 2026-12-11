@@ -61,6 +61,11 @@ abstract class QueryHistory implements DbAuditLog {
   @override
   Future<List<HistoryEntry>> entries({String? connectionId, int limit = 200});
 
+  /// Notes how a command went. A write the safety gate already put in the
+  /// trail (its entry has no timing yet) gets the timing and outcome added;
+  /// anything else is added as a new entry.
+  Future<void> record(HistoryEntry entry);
+
   /// Forgets a connection's history, or all of it.
   Future<void> clear({String? connectionId});
 }
@@ -81,10 +86,43 @@ class InMemoryQueryHistory implements QueryHistory {
   ].take(limit).toList();
 
   @override
+  Future<void> record(HistoryEntry entry) async {
+    final at = _all.lastIndexWhere((e) => _awaits(e, entry));
+    if (at < 0) {
+      _all.add(entry);
+    } else {
+      _all[at] = _finished(_all[at], entry);
+    }
+  }
+
+  @override
   Future<void> clear({String? connectionId}) async => _all.removeWhere(
     (e) => connectionId == null || e.connectionId == connectionId,
   );
 }
+
+/// Whether [e] is the gate's note of the very write [done] reports on, still
+/// waiting for its timing.
+bool _awaits(HistoryEntry e, HistoryEntry done) =>
+    done.risk.isWrite &&
+    e.ms == 0 &&
+    e.ok &&
+    e.error.isEmpty &&
+    e.connectionId == done.connectionId &&
+    e.command == done.command;
+
+HistoryEntry _finished(HistoryEntry audit, HistoryEntry done) => HistoryEntry(
+  at: audit.at,
+  connectionId: audit.connectionId,
+  connectionName: audit.connectionName,
+  command: audit.command,
+  env: audit.env,
+  risk: audit.risk,
+  trusted: audit.trusted,
+  ms: done.ms == 0 ? 1 : done.ms,
+  ok: done.ok,
+  error: done.error.split('\n').first,
+);
 
 HistoryEntry _asHistory(AuditEntry e) => e is HistoryEntry
     ? e
@@ -156,6 +194,27 @@ class PrefsQueryHistory implements QueryHistory {
       }
     }
     return out;
+  }
+
+  @override
+  Future<void> record(HistoryEntry entry) async {
+    final prefs = await SharedPreferences.getInstance();
+    final list = prefs.getStringList(key) ?? <String>[];
+    for (var i = list.length - 1; i >= 0; i--) {
+      try {
+        final e = HistoryEntry.fromJson(
+          jsonDecode(list[i]) as Map<String, dynamic>,
+        );
+        if (_awaits(e, entry)) {
+          list[i] = jsonEncode(_finished(e, entry).toJson());
+          await prefs.setStringList(key, list);
+          return;
+        }
+      } on Object {
+        // not this one
+      }
+    }
+    await add(entry);
   }
 
   @override

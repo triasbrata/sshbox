@@ -247,7 +247,7 @@ class SqlEditorState extends State<SqlEditor> {
     final c = classifyCommand(
       PlannedCommand.sql(ran.sql, dialect: _riskDialect),
     );
-    await h.add(
+    await h.record(
       HistoryEntry(
         at: DateTime.now(),
         connectionId: widget.connectionId,
