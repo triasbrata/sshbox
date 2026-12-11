@@ -17,6 +17,27 @@ inputs:
 runs:
   using: composite
   steps:
+    # The windows-2025-vs2026 runner image (provisioner 20261207.648) has no
+    # unzip on the PATH bash sees, and subosito/flutter-action's setup.sh
+    # unpacks the SDK with it (exit 127). Git for Windows carries one in its
+    # usr/bin, so that folder goes on the PATH; Chocolatey is the fallback.
+    - if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        if ! command -v unzip >/dev/null 2>&1; then
+          for d in "/c/Program Files/Git/usr/bin" "/c/Program Files (x86)/Git/usr/bin"; do
+            if [ -x "$d/unzip.exe" ]; then
+              cygpath -w "$d" >> "$GITHUB_PATH"
+              found=1
+              break
+            fi
+          done
+          if [ -z "$found" ]; then
+            choco install unzip -y --no-progress
+            cygpath -w "$(dirname "$(command -v unzip || echo /c/ProgramData/chocolatey/bin/unzip.exe)")" >> "$GITHUB_PATH"
+          fi
+        fi
+
     # The keys and paths subosito/flutter-action would cache under, printed
     # and nothing installed.
     - id: info
