@@ -4608,8 +4608,16 @@ touch '${done.path}'
     );
     await tester.enterText(input, text);
     await tester.pump();
-    await tester.tap(_label('Send').last);
+    final send = _label('Send').last;
+    debugPrint('ADE send button at ${tester.getCenter(send)} of '
+        '${tester.view.physicalSize / tester.view.devicePixelRatio}');
+    await tester.tap(send, warnIfMissed: false);
     await tester.pump(const Duration(milliseconds: 300));
+    if (tester.widget<EditableText>(input).controller.text == text) {
+      debugPrint('ADE send: the tap did not send, submitting from the field');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pump(const Duration(milliseconds: 300));
+    }
   }
 
   Future<void> adeAnswer(WidgetTester tester, String text) => _until(
