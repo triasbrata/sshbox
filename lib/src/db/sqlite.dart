@@ -37,9 +37,10 @@ class SqliteEngine implements SqlEngine {
   /// The database file on the host. `~/` is the login's home.
   final String path;
 
-  /// Opens the file read-only, which refuses every write. The default:
-  /// writing is something the user turns on.
-  final bool readOnly;
+  /// Opens the file read-only, which refuses every write. Each call is its
+  /// own process, so flipping this takes effect at the next one: it is how
+  /// a tab's "allow writing" reaches the file.
+  bool readOnly;
 
   /// How long a locked database is waited for.
   final Duration busyTimeout;
@@ -481,8 +482,9 @@ cat "$d/e"
   @override
   Future<List<SqlResultSet>> run(String sql, {int maxRows = 1000}) async {
     final statements = splitSqlStatements(sql);
-    if (statements.isEmpty)
+    if (statements.isEmpty) {
       return const [SqlResultSet(note: 'Nothing to run.')];
+    }
     final segments = await _run(statements);
     final results = <SqlResultSet>[];
     for (final (i, seg) in segments.indexed) {

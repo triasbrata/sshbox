@@ -6,7 +6,12 @@ import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/ui/db_editor_page.dart';
 
+import 'fake_file_browser.dart';
 import 'tui_finders.dart';
+
+import 'package:sshbox/src/files/file_browser.dart';
+import 'package:sshbox/src/session/terminal_session.dart'
+    show FileBrowseCapable;
 
 Finder _label(String text) => find.byWidgetPredicate(
   (w) => w is Text && w.data?.toLowerCase() == text.toLowerCase(),
@@ -98,4 +103,91 @@ void main() {
     final saved = (await loadDatabases()).single;
     expect((saved.kind, saved.port), (DbKind.mysql, 3306));
   });
+
+  testWidgets('Browse picks a file from the host, .db kinds first', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final browser = _WithDb();
+    var disposed = false;
+    var connected = 0;
+    final host = HostProfile(
+      id: 'h',
+      label: 'box',
+      host: 'box.example',
+      username: 'u',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => editDatabase(
+              context,
+              hosts: [host],
+              secrets: InMemorySecretStore(),
+              connect:
+                  ({
+                    required host,
+                    required secrets,
+                    required columns,
+                    required rows,
+                    required shell,
+                  }) async {
+                    connected++;
+                    return _Host(browser, () => disposed = true);
+                  },
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(findTuiButton('SQLite'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Browse the host'));
+    await tester.pumpAndSettle();
+    expect(connected, 1);
+
+    // Only the kinds asked for, and folders to reach them.
+    expect(find.text('app.sqlite'), findsOneWidget);
+    expect(find.text('notes.txt'), findsNothing);
+    // All files shows the rest.
+    await tester.tap(findTuiSwitchTrack('All files (now *.db *.sqlite *.sqlite3 *.db3)'));
+    await tester.pumpAndSettle();
+    expect(find.text('notes.txt'), findsOneWidget);
+    // A tap on a file closes the picker with its path in the field.
+    await tester.tap(find.text('app.sqlite'));
+    await tester.pumpAndSettle();
+    expect(disposed, isTrue);
+    expect(find.text('/home/me/app.sqlite'), findsOneWidget);
+  });
+}
+
+class _Host implements FileBrowseCapable {
+  _Host(this.browser, this.onDispose);
+  final FileBrowser browser;
+  final void Function() onDispose;
+
+  @override
+  FileBrowser openFileBrowser() => browser;
+
+  Future<void> dispose() async => onDispose();
+}
+
+class _WithDb extends FakeFileBrowser {
+  @override
+  Future<List<RemoteEntry>> list(String path) async => [
+    ...await super.list(path),
+    if (path == '/home/me')
+      const RemoteEntry(
+        name: 'app.sqlite',
+        path: '/home/me/app.sqlite',
+        kind: RemoteEntryKind.file,
+        size: 10,
+      ),
+  ];
 }

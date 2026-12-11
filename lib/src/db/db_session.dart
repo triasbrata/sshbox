@@ -547,6 +547,12 @@ abstract class DbSession {
 
   Future<DbResult> run(String query);
 
+  /// Opens the database for writing, or closes it to reads again, where the
+  /// engine itself can: SQLite's file is opened read-only or not at each
+  /// call. Others have no such switch (the safety gate stops their writes)
+  /// and do nothing.
+  void setReadOnly(bool readOnly) {}
+
   /// The relational engine behind this session, for the SQL browser's
   /// structure, paging, transactions, explain and cancel; null for MongoDB
   /// and Redis.
@@ -573,7 +579,7 @@ abstract class DbSession {
     Future<bool> Function(HostKeyCheck check)? confirmHostKey,
     void Function(Uri url)? onSignIn,
     SessionTransport? transport,
-    bool readOnly = true,
+    bool? readOnly,
   }) async {
     final host = (await HostRepository(secrets).load())
         .where((host) => host.id == db.hostId)
@@ -605,7 +611,7 @@ abstract class DbSession {
         return (await overSqlite(
           _channelExec(ssh as ChannelCapable),
           db,
-          readOnly: readOnly,
+          readOnly: readOnly ?? db.safety.readOnly,
         )).._ssh = ssh;
       }
       if (ssh is! ForwardCapable) {
@@ -784,6 +790,11 @@ class _SqlSession extends DbSession {
 
   @override
   SqlEngine get sql => engine;
+
+  @override
+  void setReadOnly(bool readOnly) {
+    if (engine case final SqliteEngine sqlite) sqlite.readOnly = readOnly;
+  }
 
   /// What a tap on a table ran, by its query, so its rows are known for a
   /// table and can be edited.
