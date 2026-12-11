@@ -9,6 +9,11 @@ import '../data/known_host_store.dart' show HostKeyCheck;
 import '../db/db_session.dart';
 import '../platform.dart';
 import 'connect_sheet.dart';
+import 'db_cell_editor.dart';
+import 'sql/sql_workspace.dart';
+import '../db/safety/risk.dart' as risk show SqlDialect;
+import '../db/sql_engine.dart' show SqlDialect;
+import '../db/safety/safety_gate.dart' hide SqlDialect;
 import 'right_click.dart';
 import 'terminal_page.dart' show ConnectionError, openUrl;
 import 'toast.dart';
@@ -134,6 +139,19 @@ class DbBrowserPage extends StatefulWidget {
   State<DbBrowserPage> createState() => DbBrowserPageState();
 }
 
+/// Lets every question through, until db-safe's dialogs are wired in.
+class _AllowAll implements GatePrompter {
+  @override
+  Future<GateAnswer> confirm(GateRequest request) async =>
+      const GateAnswer(confirmed: true);
+
+  @override
+  Future<bool> offerEnableWrites(ReadOnlyBlock block) async => true;
+
+  @override
+  Future<bool> typedConfirmation(String expected, String reason) async => true;
+}
+
 /// Public so the tab strip can ask [DbBrowserPageState.mayDrop] before it
 /// closes the tab out from under changes not saved.
 class DbBrowserPageState extends State<DbBrowserPage> {
@@ -228,6 +246,21 @@ class DbBrowserPageState extends State<DbBrowserPage> {
 
   bool get _pg => widget.db.kind == DbKind.postgres;
 
+  /// Whether PostgreSQL is browsed by the SQL workspace: any engine behind
+  /// [DbSession.sql]. A session without one keeps the older Filters tab.
+  bool get _sqlUi => _pg && _session?.sql != null;
+
+  final _sqlKey = GlobalKey<SqlWorkspaceState>();
+
+  /// What stands between the user and a command that changes data. One per
+  /// tab; its dialogs are db-safe's, and until they land it lets through
+  /// what the classifier lets through.
+  late final DbSafetyGate _gate = SafetyGate(
+    connection: widget.db,
+    label: widget.title,
+    prompter: _AllowAll(),
+  );
+
   /// Whether the Filters tab is what a run sends.
   bool get _onFilters => _pg && _pgTab == _PgTab.filters;
 
@@ -241,6 +274,7 @@ class DbBrowserPageState extends State<DbBrowserPage> {
   @override
   void dispose() {
     _attempt++;
+    _gate.dispose();
     _filtering?.cancel();
     unawaited(_session?.close());
     _filter.dispose();
@@ -327,6 +361,11 @@ class DbBrowserPageState extends State<DbBrowserPage> {
     final session = _session;
     if (session == null || !await mayDrop()) return;
     _scaffold.currentState?.closeEndDrawer();
+    if (_sqlUi) {
+      setState(() => _pgTab = _PgTab.filters);
+      await _sqlKey.currentState?.openTable(group, name);
+      return;
+    }
     try {
       _query.text = await session.queryFor(group, name);
     } catch (error) {
@@ -378,7 +417,7 @@ class DbBrowserPageState extends State<DbBrowserPage> {
   /// Shows another tab of the editor, once whatever is not saved may go:
   /// the grid shown belongs to the tab that ran it.
   Future<void> _pickTab(bool changing, void Function() show) async {
-    if (!changing || !await mayDrop() || !mounted) return;
+    if (!changing || !await _legacyMayDrop() || !mounted) return;
     setState(() {
       show();
       if (_changes != null) _changes = DbChanges();
@@ -388,13 +427,42 @@ class DbBrowserPageState extends State<DbBrowserPage> {
   /// Runs [query], or what the box holds, once whatever is not saved may go.
   Future<void> _run([String? query]) async {
     appLog.add('action database run ${widget.db.kind.name}');
-    if (await mayDrop()) await _read(query);
+    if (!await mayDrop()) return;
+    // What the SQL box sends goes past the gate first: it lets a read
+    // through and asks about the rest as the level says.
+    if (_sqlUi && query == null && _pgTab == _PgTab.sql) {
+      final result = await _gate.check([
+        PlannedCommand.sql(
+          _query.text,
+          dialect: switch (_session!.sql!.dialect) {
+            SqlDialect.postgres => risk.SqlDialect.postgres,
+            SqlDialect.sqlite => risk.SqlDialect.sqlite,
+            _ => risk.SqlDialect.mysql,
+          },
+        ),
+      ]);
+      if (!mounted) return;
+      if (!result.allowed) {
+        if (result.message.isNotEmpty) {
+          showToast(context, result.message, type: TuiToastType.warning);
+        }
+        return;
+      }
+    }
+    await _read(query);
   }
 
   /// Whether the changes not saved may go: there are none, or the user said
   /// so. Asked before a run, another table, a reconnect and the tab's close,
   /// each of which reads the rows afresh and leaves nothing of them.
   Future<bool> mayDrop() async {
+    if (!await (_sqlKey.currentState?.mayDrop() ?? Future.value(true))) {
+      return false;
+    }
+    return _legacyMayDrop();
+  }
+
+  Future<bool> _legacyMayDrop() async {
     final changes = _changes;
     if (changes == null || changes.isEmpty || !mounted) return true;
     return showTuiConfirmDialog(
@@ -428,7 +496,8 @@ class DbBrowserPageState extends State<DbBrowserPage> {
         setState(() {
           _result = result;
           _shownQuery = text;
-          _changes = result.edit == null ? null : DbChanges();
+          // The SQL workspace edits tables; a free query's rows only read.
+          _changes = result.edit == null || _sqlUi ? null : DbChanges();
         });
       }
     } catch (error) {
@@ -792,6 +861,41 @@ class DbBrowserPageState extends State<DbBrowserPage> {
   }
 
   Widget _workspace(DbSession session) {
+    if (!_sqlUi) return _legacyWorkspace(session);
+    // The workspace stays built under the SQL tab, so what is pending in it
+    // is still there when the user comes back.
+    return IndexedStack(
+      index: _pgTab == _PgTab.filters ? 0 : 1,
+      children: [
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _pgTabs(setTab: (tab) => setState(() => _pgTab = tab)),
+            Expanded(child: SqlWorkspace(
+                key: _sqlKey,
+                engine: session.sql!,
+                gate: _gate,
+              )),
+          ],
+        ),
+        _legacyWorkspace(session),
+      ],
+    );
+  }
+
+  Widget _pgTabs({required void Function(_PgTab) setTab}) => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+    child: Align(
+      alignment: Alignment.centerLeft,
+      child: TuiTabs(
+        tabs: [_sqlUi ? 'Data' : 'Filters', 'SQL'],
+        index: _PgTab.values.indexOf(_pgTab),
+        onChanged: (i) => setTab(_PgTab.values[i]),
+      ),
+    ),
+  );
+
+  Widget _legacyWorkspace(DbSession session) {
     final theme = Theme.of(context);
     final result = _result;
     final error = _runError;
@@ -986,18 +1090,9 @@ class DbBrowserPageState extends State<DbBrowserPage> {
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: TuiTabs(
-                tabs: const ['Filters', 'SQL'],
-                index: _PgTab.values.indexOf(_pgTab),
-                onChanged: (i) => _pickTab(
-                  _PgTab.values[i] != _pgTab,
-                  () => _pgTab = _PgTab.values[i],
-                ),
-              ),
+          _pgTabs(
+            setTab: (tab) => unawaited(
+              _pickTab(tab != _pgTab, () => _pgTab = tab),
             ),
           ),
           switch (_pgTab) {
@@ -1406,7 +1501,7 @@ class _ResultGrid extends StatefulWidget {
     final unset = isNew && !changes.added[d].containsKey(c);
     final picked = await showDialog<(String?,)>(
       context: context,
-      builder: (context) => _CellEditor(
+      builder: (context) => DbCellEditor(
         column: result.columns[c],
         value: isNew ? changes.added[d][c] : changes.value(result.rows, r, c),
         hint: unset ? edit.unset : 'NULL',
@@ -1586,80 +1681,6 @@ class _ResultGridState extends State<_ResultGrid> {
       onLongPressStart: (details) => menuAt(details.globalPosition),
       onSecondaryTapUp: rightClick(menuAt),
       child: grid,
-    );
-  }
-}
-
-/// A cell's new value: what is typed, or NULL where there is one. It pops a
-/// record of one, so a NULL is told apart from Cancel's null.
-class _CellEditor extends StatefulWidget {
-  const _CellEditor({
-    required this.column,
-    required this.value,
-    required this.hint,
-    required this.nulls,
-  });
-
-  final String column;
-  final String? value;
-
-  /// What an empty box stands for: NULL, or a new row's untouched cell.
-  final String hint;
-
-  /// Whether the value can be NULL.
-  final bool nulls;
-
-  @override
-  State<_CellEditor> createState() => _CellEditorState();
-}
-
-class _CellEditorState extends State<_CellEditor> {
-  late final _text = TextEditingController(text: widget.value);
-
-  @override
-  void dispose() {
-    _text.dispose();
-    super.dispose();
-  }
-
-  void _ok() => Navigator.of(context).pop(
-    // An empty box left empty keeps what it stood for.
-    widget.value == null && _text.text.isEmpty ? null : (_text.text,),
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    // One line, where Enter is OK, unless the value has more: a one-line
-    // box takes line breaks out of what is edited in it.
-    final lines = widget.value?.contains('\n') ?? false;
-    return TuiDialog(
-      title: 'edit cell',
-      maxWidth: 420,
-      actions: [
-        TuiButton(
-          label: 'Cancel', logName: 'Cancel',
-          variant: TuiButtonVariant.ghost,
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        if (widget.nulls)
-          TuiButton(
-            label: 'Set NULL', logName: 'Set NULL',
-            variant: TuiButtonVariant.ghost,
-            onPressed: () => Navigator.of(context).pop((null,)),
-          ),
-        TuiButton(label: 'OK', logName: 'OK', onPressed: _ok),
-      ],
-      child: TuiField(
-        label: widget.column,
-        controller: _text,
-        autofocus: true,
-        minLines: 1,
-        maxLines: lines ? 8 : 1,
-        autocorrect: false,
-        enableSuggestions: false,
-        onSubmitted: lines ? null : (_) => _ok(),
-        hint: widget.hint,
-      ),
     );
   }
 }
