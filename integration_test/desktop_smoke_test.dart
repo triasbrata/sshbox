@@ -4677,6 +4677,11 @@ touch '${done.path}'
 
   Finder adeStatus(String text) => find.textContaining(text);
 
+  /// An agent's chip by what its semantics say: "<name>, <state>".
+  Finder adeChip(String endsWith) => find.byWidgetPredicate(
+    (w) => w is Semantics && (w.properties.label ?? '').endsWith(endsWith),
+  );
+
   _test(
     'agent mode: Not now installs nothing and says so, and a host with the '
     'switch off opens as a normal tab',
@@ -4978,12 +4983,11 @@ touch '${done.path}'
         );
       } catch (_) {
         debugPrint('ADE terminal text: ${_text(view)}');
-        debugPrint(
-          'ADE tmux: ${await adeSh('env -u TMUX_TMPDIR tmux ls; '
-              'for s in \$(env -u TMUX_TMPDIR tmux ls -F "#{session_name}"); do '
-              'env -u TMUX_TMPDIR tmux capture-pane -p -t "\$s"; done; '
-              'echo HOME=\$HOME; ls -ld ~/.config 2>&1')}',
-        );
+        const t = 'env -u TMUX_TMPDIR tmux';
+        debugPrint('ADE panes: ${await adeSh("$t list-panes -a -F '#{session_name} cmd=#{pane_current_command} dead=#{pane_dead} pid=#{pane_pid}'")}');
+        debugPrint('ADE capture: ${await adeSh("$t capture-pane -p -t ade-alpha-alpha-main:0.0")}');
+        debugPrint('ADE ps: ${await adeSh('ps -u e2e -o pid,args | cut -c1-150')}');
+        debugPrint('ADE env: ${await adeSh('echo HOME=\$HOME XDG=\$XDG_CONFIG_HOME SHELL=\$SHELL; grep e2e /etc/passwd')}');
         rethrow;
       }
       const tmux = 'env -u TMUX_TMPDIR tmux';
@@ -5094,10 +5098,7 @@ touch '${done.path}'
       try {
         await _until(
           tester,
-          () => find
-              .bySemanticsLabel(RegExp(r'zed, stopped$'))
-              .evaluate()
-              .isNotEmpty,
+          () => adeChip('zed, stopped').evaluate().isNotEmpty,
           'zed to show as stopped',
           timeout: const Duration(seconds: 40),
         );
@@ -5119,10 +5120,7 @@ touch '${done.path}'
       // Zed is on show; main goes to sleep behind it.
       await _until(
         tester,
-        () => find
-            .bySemanticsLabel(RegExp(r'main, sleeping$'))
-            .evaluate()
-            .isNotEmpty,
+        () => adeChip('main, sleeping').evaluate().isNotEmpty,
         'main to sleep',
         timeout: const Duration(seconds: 30),
       );
@@ -5193,7 +5191,7 @@ touch '${done.path}'
       // Opened asleep, it stays asleep.
       await tester.pump(const Duration(seconds: 4));
       expect(
-        find.bySemanticsLabel(RegExp(r'main, sleeping$')),
+        adeChip('main, sleeping'),
         findsWidgets,
         reason: 'a sleeping agent opened from a search is not woken',
       );
@@ -5218,7 +5216,7 @@ touch '${done.path}'
       expect(_label('Start zed'), findsOneWidget);
       expect(adeStatus('Starting zed'), findsNothing);
       expect(
-        find.bySemanticsLabel(RegExp(r'zed, stopped$')),
+        adeChip('zed, stopped'),
         findsWidgets,
         reason: 'nothing started it',
       );
