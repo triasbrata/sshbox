@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/db/db_session.dart';
@@ -103,6 +106,27 @@ SafetyGate gateAt(
   audit: audit,
   biometricsEnabled: () async => true,
 );
+
+/// What the app put on the clipboard, newest last.
+List<String> _captureClipboard(WidgetTester tester) {
+  final copied = <String>[];
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+    SystemChannels.platform,
+    (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    },
+  );
+  addTearDown(
+    () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      null,
+    ),
+  );
+  return copied;
+}
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -972,7 +996,7 @@ void main() {
         await t.pumpAndSettle();
         await t.tap(find.byKey(const ValueKey('mongo-run-pipeline')));
         await t.pumpAndSettle();
-          expect(find.textContaining('30 documents'), findsOneWidget);
+        expect(find.textContaining('30 documents'), findsOneWidget);
         final sent = fake.log
             .lastWhere((l) => l.$2.containsKey('aggregate'))
             .$2;
@@ -1196,5 +1220,18 @@ void main() {
         findsOneWidget,
       );
     });
+  });
+
+  testWidgets('a document copies as JSON from its card', (
+    t,
+  ) async {
+    final copied = _captureClipboard(t);
+    final rig = Rig(t, seeded());
+    await rig.open();
+    expect(copied, isEmpty);
+    await t.tap(btn('copy JSON').first);
+    await t.pumpAndSettle();
+    expect(copied, hasLength(1));
+    expect(jsonDecode(copied.single), isA<Map>());
   });
 }

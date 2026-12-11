@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -450,6 +451,14 @@ class _StringEditorState extends State<StringEditor> {
                   onChanged: _pick,
                 ),
               ),
+              IconButton(
+                tooltip: 'Copy value',
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: _text.text));
+                  showToast(context, 'Copied', type: TuiToastType.success);
+                },
+                icon: const Icon(Icons.copy, size: 18),
+              ),
               if (dirty)
                 TuiButton(label: 'Save now', onPressed: _busy ? null : _save),
             ],
@@ -636,6 +645,31 @@ class _TableEditorState extends State<TableEditor> {
         });
       }
     }
+  }
+
+  /// Row [row] as JSON: field and value, index and value, member, or
+  /// member and score.
+  String _rowJson(_Row r) =>
+      const JsonEncoder.withIndent('  ').convert(switch (_kind) {
+        TableKind.hash => {'field': r.a, 'value': r.b},
+        TableKind.list => {'index': int.tryParse(r.a) ?? r.a, 'value': r.b},
+        TableKind.set => {'member': r.a},
+        TableKind.zset => {'member': r.a, 'score': num.tryParse(r.b) ?? r.b},
+      });
+
+  Future<void> _rowMenu(int row, Offset at) async {
+    final r = _rows[row];
+    final picked = await showTuiMenu<VoidCallback>(
+      context,
+      at: at,
+      entries: [
+        menuAction('Copy row', () {
+          unawaited(Clipboard.setData(ClipboardData(text: _rowJson(r))));
+          showToast(context, 'Copied', type: TuiToastType.success);
+        }),
+      ],
+    );
+    picked?.call();
   }
 
   Future<void> _edit(int row, int column) async {
@@ -887,6 +921,7 @@ class _TableEditorState extends State<TableEditor> {
                   rows: rows,
                   selected: _selected == null ? null : (_selected!, 0),
                   onSelect: (cell) => setState(() => _selected = cell.$1),
+                  onRowMenu: (r, at) => unawaited(_rowMenu(r, at)),
                   onCellTap: (r, c) {
                     setState(() => _selected = r);
                     unawaited(_edit(r, c));

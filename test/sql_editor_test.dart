@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/db/db_session.dart' show DbConnection, DbKind;
@@ -116,6 +119,27 @@ Finder _btn(String label) =>
 void _cursor(WidgetTester tester, int at) {
   final f = tester.widget<TextField>(find.byKey(const ValueKey('sql-box')));
   f.controller!.selection = TextSelection.collapsed(offset: at);
+}
+
+/// What the app put on the clipboard, newest last.
+List<String> _captureClipboard(WidgetTester tester) {
+  final copied = <String>[];
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+    SystemChannels.platform,
+    (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    },
+  );
+  addTearDown(
+    () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      null,
+    ),
+  );
+  return copied;
 }
 
 void main() {
@@ -408,5 +432,35 @@ void main() {
       expect(note, findsNothing);
       expect(e.runs, [ddl]);
     });
+  });
+
+  testWidgets('a result row copies as JSON from its menu', (tester) async {
+    final copied = _captureClipboard(tester);
+    await _open(tester, _Engine(), text: 'SELECT 1;');
+    await tester.tap(_btn('Run'));
+    await tester.pumpAndSettle();
+    expect(copied, isEmpty);
+    await tester.longPress(find.text('b'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Copy row as JSON'));
+    await tester.pumpAndSettle();
+    expect(jsonDecode(copied.single), {'q': 'b', 'n': null});
+  });
+
+  testWidgets('a tap on a result row shows it whole, with Copy', (
+    tester,
+  ) async {
+    final copied = _captureClipboard(tester);
+    await _open(tester, _Engine(), text: 'SELECT 1;');
+    await tester.tap(_btn('Run'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('row-dialog')), findsNothing);
+    await tester.tap(find.text('b'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('row-dialog')), findsOneWidget);
+    expect(find.textContaining('n: NULL'), findsOneWidget);
+    await tester.tap(_btn('Copy'));
+    await tester.pumpAndSettle();
+    expect(copied.single, 'q: b\nn: NULL');
   });
 }

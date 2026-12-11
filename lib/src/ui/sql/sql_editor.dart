@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../db/history/query_history.dart';
+import '../../db/row_json.dart';
 import '../../db/safety/risk.dart' as risk show SqlDialect;
 import '../../db/safety/safety_gate.dart' hide SqlDialect;
 import '../../db/sql_complete.dart';
@@ -185,9 +186,9 @@ class SqlEditorState extends State<SqlEditor> {
     if (!widget.engine.dialect.transactionalDdl &&
         texts.any(
           (t) =>
-              classifyCommand(
-                PlannedCommand.sql(t, dialect: _riskDialect),
-              ).risk.index >=
+              classifyCommand(PlannedCommand.sql(t, dialect: _riskDialect))
+                  .risk
+                  .index >=
               CommandRisk.ddl.index,
         ) &&
         (gate == null || gate.level.isOdd || gate.trusted.isNotEmpty)) {
@@ -297,6 +298,46 @@ class SqlEditorState extends State<SqlEditor> {
       _text.text = picked;
       _focus.requestFocus();
     }
+  }
+
+  /// A result row whole, one `column: value` a line, with Copy.
+  void _showRow(SqlResultSet set, int index) {
+    final text = [
+      for (var c = 0; c < set.columns.length; c++)
+        '${set.columns[c]}: ${set.rows[index][c] ?? 'NULL'}',
+    ].join('\n');
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (context) => TuiDialog(
+          key: const ValueKey('row-dialog'),
+          title: 'Row ${index + 1}',
+          maxWidth: 520,
+          actions: [
+            TuiButton(
+              label: 'Copy',
+              logName: 'Copy',
+              variant: TuiButtonVariant.ghost,
+              onPressed: () {
+                unawaited(Clipboard.setData(ClipboardData(text: text)));
+                showToast(context, 'Copied');
+              },
+            ),
+            TuiButton(
+              label: 'Close',
+              logName: 'Close',
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ],
+          child: SingleChildScrollView(
+            child: SelectableText(
+              text,
+              style: TextStyle(fontFamily: TermulFonts.mono, fontSize: 13),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -517,6 +558,21 @@ class SqlEditorState extends State<SqlEditor> {
             child: TuiDataGrid(
               readOnly: true,
               minColumnWidth: 64,
+              onSelect: (at) => _showRow(set, at.$1),
+              onRowMenu: (d, at) async {
+                final copy = await showTuiMenu<VoidCallback>(
+                  context,
+                  at: at,
+                  entries: [menuAction('Copy row as JSON', () {})],
+                );
+                if (copy == null || !mounted) return;
+                unawaited(
+                  Clipboard.setData(
+                    ClipboardData(text: rowJson(set.columns, set.rows[d])),
+                  ),
+                );
+                showToast(context, 'Copied');
+              },
               columns: [
                 for (var c = 0; c < set.columns.length; c++)
                   TuiDataGridColumn(

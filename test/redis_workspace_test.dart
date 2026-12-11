@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -180,6 +182,56 @@ Future<void> _pump(
     ),
   );
   await tester.pumpAndSettle();
+}
+
+/// What the app put on the clipboard, newest last.
+List<String> _captureClipboard(WidgetTester tester) {
+  final copied = <String>[];
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+    SystemChannels.platform,
+    (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    },
+  );
+  addTearDown(
+    () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      null,
+    ),
+  );
+  return copied;
+}
+
+/// One key of [type] holding one entry, for a row's Copy.
+class _One extends _Ops {
+  _One(String type) {
+    data
+      ..clear()
+      ..['k'] = type;
+  }
+
+  @override
+  Future<RedisPage<String>> setPage(
+    String key, {
+    String cursor = '0',
+    String match = '*',
+    int count = 100,
+  }) async => (cursor: '0', items: ['m1']);
+
+  @override
+  Future<List<String>> listRange(String key, int start, int count) async => [
+    'v0',
+  ];
+
+  @override
+  Future<List<(String, String)>> zsetRange(
+    String key,
+    int start,
+    int count,
+  ) async => [('m1', '1.5')];
 }
 
 void main() {
@@ -495,4 +547,40 @@ void main() {
       ['SET', 'plain', 'bye', 'KEEPTTL'],
     ]);
   });
+
+  testWidgets('a string value copies, and a copy is never made unasked', (
+    tester,
+  ) async {
+    final copied = _captureClipboard(tester);
+    await _pump(tester, _Ops(), _Gate());
+    await tester.tap(find.text('plain'));
+    await tester.pumpAndSettle();
+    expect(copied, isEmpty);
+    await tester.tap(find.byTooltip('Copy value'));
+    await tester.pumpAndSettle();
+    expect(copied, hasLength(1));
+    expect(copied.single, isNotEmpty);
+  });
+
+  for (final (type, shown, expected) in [
+    ('hash', 'ann', {'field': 'name', 'value': 'ann'}),
+    ('list', 'v0', {'index': 0, 'value': 'v0'}),
+    ('set', 'm1', {'member': 'm1'}),
+    ('zset', 'm1', {'member': 'm1', 'score': 1.5}),
+  ]) {
+    testWidgets('a $type row copies as JSON from its menu', (tester) async {
+      final copied = _captureClipboard(tester);
+      await _pump(tester, _One(type), _Gate());
+      await tester.tap(find.text('k'));
+      await tester.pumpAndSettle();
+      expect(copied, isEmpty);
+      await tester.longPress(find.text(shown));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Copy row'));
+      await tester.pumpAndSettle();
+      expect(jsonDecode(copied.single), expected);
+      // Nothing was edited or sent by it.
+      expect(find.textContaining('unsaved'), findsNothing);
+    });
+  }
 }

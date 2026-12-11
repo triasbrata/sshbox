@@ -1,9 +1,26 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/ui/termul/tui_data_grid.dart'
-    show TuiJsonNode, TuiJsonTree;
+    show TuiJsonCard, TuiJsonNode, TuiJsonTree;
 
 void main() {
+  testWidgets('a JSON card copies its row through Copy JSON', (tester) async {
+    var copied = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TuiJsonCard(
+            index: 0,
+            data: const {'name': 'ann'},
+            onCopy: () => copied++,
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byTooltip('Copy JSON'));
+    expect(copied, 1);
+  });
+
   testWidgets('a document\'s nested values open like a tree, a level at a '
       'time', (tester) async {
     final document = {
