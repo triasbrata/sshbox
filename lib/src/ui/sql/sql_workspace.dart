@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../db/db_session.dart' show DbChanges;
 import '../../db/row_json.dart';
@@ -94,6 +96,23 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
   /// Bumped by every load, so a slow one that finishes after another has
   /// begun is dropped.
   var _attempt = 0;
+
+  /// How wide the detail panel is beside the table, remembered between
+  /// openings and runs of the app.
+  static const _detailWidthKey = 'sshbox.db.sql.detailWidth';
+  var _detailWidth = 340.0;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadDetailWidth());
+  }
+
+  Future<void> _loadDetailWidth() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getDouble(_detailWidthKey);
+    if (saved != null && mounted) setState(() => _detailWidth = saved);
+  }
 
   @override
   void dispose() {
@@ -817,24 +836,78 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     final panel = _detailPanel(view, p, sel);
     return LayoutBuilder(
       builder: (context, box) {
-        if (box.maxWidth >= 760) {
+        // A desktop: the panel pushes the table narrower, beside it.
+        if (MediaQuery.sizeOf(context).width >= 720) {
+          final most = math.max(260.0, box.maxWidth - 220);
+          final width = _detailWidth.clamp(260.0, most);
           return Row(
             children: [
               Expanded(child: body),
-              SizedBox(width: 340, child: panel),
+              MouseRegion(
+                cursor: SystemMouseCursors.resizeColumn,
+                child: GestureDetector(
+                  key: const ValueKey('detail-divider'),
+                  behavior: HitTestBehavior.opaque,
+                  onHorizontalDragUpdate: (d) => setState(
+                    () =>
+                        _detailWidth = (width - d.delta.dx).clamp(260.0, most),
+                  ),
+                  onHorizontalDragEnd: (_) => unawaited(
+                    SharedPreferences.getInstance().then(
+                      (prefs) => prefs.setDouble(_detailWidthKey, _detailWidth),
+                    ),
+                  ),
+                  child: SizedBox(
+                    width: 6,
+                    child: VerticalDivider(width: 6, color: p.border),
+                  ),
+                ),
+              ),
+              SizedBox(
+                key: const ValueKey('detail-slot'),
+                width: width,
+                child: panel,
+              ),
             ],
           );
         }
-        // A phone: the panel rises over the table instead of squeezing it.
+        // A phone: a drawer slides in over the rows, a scrim behind it; a
+        // tap beside it or a swipe toward the edge closes it.
+        final width = math.min(box.maxWidth * 0.92, 420.0);
         return Stack(
           children: [
             body,
+            Positioned.fill(
+              child: GestureDetector(
+                key: const ValueKey('detail-scrim'),
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setState(() => _detail = false),
+                child: ColoredBox(color: p.bg.withValues(alpha: 0.55)),
+              ),
+            ),
             Positioned(
-              left: 0,
-              right: 0,
+              top: 0,
               bottom: 0,
-              height: box.maxHeight * 0.6,
-              child: panel,
+              right: 0,
+              width: width,
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(begin: 1, end: 0),
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOut,
+                builder: (context, t, child) => Transform.translate(
+                  offset: Offset(width * t, 0),
+                  child: child,
+                ),
+                child: GestureDetector(
+                  key: const ValueKey('detail-drawer'),
+                  onHorizontalDragEnd: (d) {
+                    if ((d.primaryVelocity ?? 0) > 300) {
+                      setState(() => _detail = false);
+                    }
+                  },
+                  child: panel,
+                ),
+              ),
             ),
           ],
         );
