@@ -430,7 +430,7 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
 
   Widget _sections(TermulPalette p) {
     final git = widget.git;
-    final showGit = git?.isRepo == true;
+    final showGit = git != null;
     final file = _fileSection(p);
     if (!showGit) return file;
     return LayoutBuilder(
