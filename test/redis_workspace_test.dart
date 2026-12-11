@@ -182,6 +182,27 @@ Future<void> _pump(
   await tester.pumpAndSettle();
 }
 
+/// What the app put on the clipboard, newest last.
+List<String> _captureClipboard(WidgetTester tester) {
+  final copied = <String>[];
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+    SystemChannels.platform,
+    (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    },
+  );
+  addTearDown(
+    () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      null,
+    ),
+  );
+  return copied;
+}
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
@@ -494,5 +515,19 @@ void main() {
     expect(ops.executed.single, [
       ['SET', 'plain', 'bye', 'KEEPTTL'],
     ]);
+  });
+
+  testWidgets('a string value copies, and a copy is never made unasked', (
+    tester,
+  ) async {
+    final copied = _captureClipboard(tester);
+    await _pump(tester, _Ops(), _Gate());
+    await tester.tap(find.text('plain'));
+    await tester.pumpAndSettle();
+    expect(copied, isEmpty);
+    await tester.tap(find.byTooltip('Copy value'));
+    await tester.pumpAndSettle();
+    expect(copied, hasLength(1));
+    expect(copied.single, isNotEmpty);
   });
 }

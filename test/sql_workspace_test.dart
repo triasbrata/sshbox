@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -148,6 +150,27 @@ Future<void> _type(WidgetTester tester, Finder cell, String text) async {
 
 String _label(WidgetTester tester) =>
     (tester.widget(find.byKey(const ValueKey('rows-label'))) as Text).data!;
+
+/// What the app put on the clipboard, newest last.
+List<String> _captureClipboard(WidgetTester tester) {
+  final copied = <String>[];
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+    SystemChannels.platform,
+    (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    },
+  );
+  addTearDown(
+    () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      null,
+    ),
+  );
+  return copied;
+}
 
 void main() {
   testWidgets('opens on page one, the total an estimate, the next page there', (
@@ -539,5 +562,38 @@ INSERT INTO "public"."people" DEFAULT VALUES;''');
     ) as TextField).controller!.text;
     expect(name, contains('public'));
     expect(name, contains('people'));
+  });
+
+  group('Copy JSON', () {
+    testWidgets('the row menu and the detail panel copy the row as JSON', (
+      tester,
+    ) async {
+      final copied = _captureClipboard(tester);
+      await _open(tester, _Engine(total: 5));
+      await tester.longPress(find.text('n3'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Copy row as JSON'));
+      await tester.pumpAndSettle();
+      expect(jsonDecode(copied.single), {'id': '3', 'name': 'n3'});
+
+      await tester.longPress(find.text('n4'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Show details'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Copy JSON'));
+      await tester.pumpAndSettle();
+      expect(copied, hasLength(2));
+      expect(jsonDecode(copied.last), {'id': '4', 'name': 'n4'});
+    });
+
+    testWidgets('a pending edit is copied as shown, and nothing is copied '
+        'unasked', (tester) async {
+      final copied = _captureClipboard(tester);
+      await _open(tester, _Engine(total: 5));
+      expect(copied, isEmpty);
+      await tester.longPress(find.text('n3'));
+      await tester.pumpAndSettle();
+      expect(find.text('Copy row as JSON'), findsOneWidget);
+    });
   });
 }

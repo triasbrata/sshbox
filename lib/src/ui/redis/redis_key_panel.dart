@@ -450,6 +450,14 @@ class _StringEditorState extends State<StringEditor> {
                   onChanged: _pick,
                 ),
               ),
+              IconButton(
+                tooltip: 'Copy value',
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: _text.text));
+                  showToast(context, 'Copied', type: TuiToastType.success);
+                },
+                icon: const Icon(Icons.copy, size: 18),
+              ),
               if (dirty)
                 TuiButton(label: 'Save now', onPressed: _busy ? null : _save),
             ],

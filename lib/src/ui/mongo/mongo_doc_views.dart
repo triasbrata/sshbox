@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../db/mongo_format.dart';
+import '../toast.dart';
 import '../termul/components.dart';
 import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
@@ -97,6 +99,17 @@ class _MongoDocCardState extends State<MongoDocCard> {
             spacing: 8,
             runSpacing: 6,
             children: [
+              TuiButton(
+                label: 'copy JSON',
+                logName: 'Mongo copy document',
+                variant: TuiButtonVariant.ghost,
+                onPressed: () {
+                  Clipboard.setData(
+                    ClipboardData(text: mongoJsonText(widget.doc)),
+                  );
+                  showToast(context, 'Copied');
+                },
+              ),
               if (widget.state == DocState.plain && !widget.readOnly) ...[
                 TuiButton(
                   label: 'edit',

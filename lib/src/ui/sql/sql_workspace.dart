@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../db/db_session.dart' show DbChanges;
+import '../../db/row_json.dart';
 import '../../db/safety/risk.dart' as risk show SqlDialect;
 import '../../db/safety/safety_gate.dart' hide SqlDialect;
 import '../../db/sql_browse.dart';
@@ -499,6 +500,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
       context,
       at: at,
       entries: [
+        menuAction('Copy row as JSON', () => _copyRowJson(d)),
         menuAction('Show details', () {
           setState(() {
             _sel = d;
@@ -840,6 +842,17 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     );
   }
 
+  /// Row [d] as JSON on the clipboard, as the grid shows it now.
+  void _copyRowJson(int d) {
+    final result = _result;
+    if (result == null) return;
+    final text = rowJson(result.columns, [
+      for (var c = 0; c < result.columns.length; c++) _shown(d, c),
+    ]);
+    unawaited(Clipboard.setData(ClipboardData(text: text)));
+    showToast(context, 'Copied');
+  }
+
   /// The value of column [c] in displayed row [d], as the grid shows it.
   String? _shown(int d, int c) {
     final changes = _changes, result = _result!;
@@ -897,6 +910,12 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                     style: mono,
                     overflow: TextOverflow.ellipsis,
                   ),
+                ),
+                IconButton(
+                  tooltip: 'Copy JSON',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _copyRowJson(d),
+                  icon: const Text('⎘'),
                 ),
                 IconButton(
                   tooltip: 'Close detail',
