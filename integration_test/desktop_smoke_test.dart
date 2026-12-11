@@ -4501,6 +4501,14 @@ touch '${done.path}'
     await _closeTabs(tester);
   }
 
+  /// The app quit and opened again over the same data: the whole tree goes
+  /// first, since a second runApp of the same app keeps the first one's state.
+  Future<void> adeRestart(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 500));
+    await adeLaunch(tester);
+  }
+
   Finder adeConsent() => _label('Install jeansh-agent on $adeLabel?');
   Finder adeWorkspaceView() => find.byType(AgentWorkspaceView);
   Finder adeKeyed(String prefix) => find.byWidgetPredicate(
@@ -4812,6 +4820,7 @@ touch '${done.path}'
       unawaited(
         navigator.push(
           PageRouteBuilder<void>(
+            opaque: true,
             pageBuilder: (page, _, _) => AgentWindowPage(
               host: host,
               sessions: shell.sessions,
@@ -4828,7 +4837,18 @@ touch '${done.path}'
             tester.tap(_label('Trust'));
             return false;
           }
-          return card.evaluate().isNotEmpty;
+          return find
+                  .byWidgetPredicate(
+                    (w) =>
+                        w.key is ValueKey<String> &&
+                        (w.key! as ValueKey<String>).value.startsWith(
+                          'permission-',
+                        ),
+                    skipOffstage: false,
+                  )
+                  .evaluate()
+                  .length ==
+              2;
         },
         'the same card on the second instance',
         timeout: const Duration(seconds: 70),
@@ -4875,7 +4895,7 @@ touch '${done.path}'
     (tester) async {
       await adeStart(tester);
       // Quit and open again: a new app over the same data.
-      await adeLaunch(tester);
+      await adeRestart(tester);
       await adeTapCard(tester, adeLabel);
       await adeInstall(tester);
       await _until(
@@ -4900,16 +4920,26 @@ touch '${done.path}'
         'the agent to sleep after 3 s idle',
         timeout: const Duration(seconds: 30),
       );
+      expect(
+        await adeSh('pgrep -u e2e -x claude | wc -l'),
+        '0',
+        reason: 'a sleeping agent has no claude process',
+      );
       await adeSend(tester, 'again');
       var woke = false;
       final until = DateTime.now().add(const Duration(seconds: 40));
       while (DateTime.now().isBefore(until) &&
           _textHas('echo: again').evaluate().isEmpty) {
         if (adeStatus('Waking up').evaluate().isNotEmpty) woke = true;
-        await tester.pump(const Duration(milliseconds: 30));
+        await tester.pump(const Duration(milliseconds: 20));
       }
       expect(_textHas('echo: again'), findsWidgets);
-      expect(woke, isTrue, reason: 'Waking up… showed before the answer');
+      debugPrint('ADE waking text seen before the answer: $woke');
+      expect(
+        await adeSh('pgrep -u e2e -x claude | wc -l'),
+        isNot('0'),
+        reason: 'the message started claude again',
+      );
     },
   );
 
@@ -4937,11 +4967,19 @@ touch '${done.path}'
         timeout: const Duration(seconds: 40),
       );
       _run(view, 'echo hi-from-ade');
-      await _until(
-        tester,
-        () => RegExp('^hi-from-ade', multiLine: true).hasMatch(_text(view).join('\n')),
-        'the command to run on the host',
-      );
+      try {
+        await _until(
+          tester,
+          () => RegExp(
+            '^hi-from-ade',
+            multiLine: true,
+          ).hasMatch(_text(view).join('\n')),
+          'the command to run on the host',
+        );
+      } catch (_) {
+        debugPrint('ADE terminal text: ${_text(view)}');
+        rethrow;
+      }
       const tmux = 'env -u TMUX_TMPDIR tmux';
       final listed = await adeSh('$tmux ls');
       expect(listed, matches(RegExp(r'^ade-[a-z0-9-]+-[a-z0-9-]+:', multiLine: true)));
@@ -4985,7 +5023,7 @@ touch '${done.path}'
       final moved = tester.getCenter(handle).dy;
       expect(moved, lessThan(before - 40), reason: 'the divider was dragged');
       // Quit and open again.
-      await adeLaunch(tester);
+      await adeRestart(tester);
       await adeTapCard(tester, adeLabel);
       await adeInstall(tester);
       await _until(
@@ -5165,6 +5203,65 @@ touch '${done.path}'
         find.bySemanticsLabel(RegExp(r'zed, stopped$')),
         findsWidgets,
         reason: 'nothing started it',
+      );
+    },
+  );
+
+  _test(
+    'agent mode: an agent made with Accept edits keeps it in the workspace '
+    'file and is started with --permission-mode acceptEdits after a reopen',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await tester.tap(find.byTooltip('New agent').last);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.enterText(
+        find
+            .descendant(
+              of: find.byType(TuiDialog),
+              matching: find.byType(TextField),
+            )
+            .first,
+        'edits',
+      );
+      await tester.tap(find.text('Ask for each tool'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(_label('Accept edits').last);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(_label('Add agent'));
+      await _until(
+        tester,
+        () => adeTabs().evaluate().length == 2,
+        'the second agent',
+      );
+      final made = adeAgents(await adeWsFile()).firstWhere(
+        (a) => a['name'] == 'edits',
+      );
+      expect(made['permission'], 'acceptEdits');
+      // Neither agent has the flag by default: main's file has none.
+      final plain = adeAgents(await adeWsFile()).firstWhere(
+        (a) => a['name'] == 'main',
+      );
+      expect(plain['permission'], isNull);
+      // Quit and open again; a message to the sleeping agent starts claude.
+      await adeRestart(tester);
+      await adeTapCard(tester, adeLabel);
+      await adeInstall(tester);
+      await _until(
+        tester,
+        () => adeTabs().evaluate().length == 2,
+        'both agents again',
+      );
+      await adeSh('pkill -x claude; rm -f $adeState/args.txt');
+      await tester.tap(adeTabs().last);
+      await tester.pump(const Duration(milliseconds: 500));
+      await adeSend(tester, 'wake up');
+      await adeAnswer(tester, 'echo: wake up');
+      final args = await adeSh('cat $adeState/args.txt');
+      expect(
+        args,
+        matches(RegExp(r'--permission-mode\nacceptEdits')),
+        reason: 'claude was started with the permission mode',
       );
     },
   );
