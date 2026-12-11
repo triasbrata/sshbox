@@ -71,7 +71,7 @@ class SqliteEngine implements SqlEngine {
       throw const DbException('Pick the SQLite file on the host.');
     }
     final probe = await (await exec(
-      'command -v sqlite3 >/dev/null 2>&1 && echo found || echo missing',
+      "sh -c 'command -v sqlite3 >/dev/null 2>&1 && echo found || echo missing'",
     )).output;
     if (probe.trim() != 'found') {
       throw const DbException(

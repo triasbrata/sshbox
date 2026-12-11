@@ -163,7 +163,7 @@ void main() {
             widget is TextField &&
             widget.decoration?.hintText?.startsWith('postgresql://') == true,
       );
-      await tester.enterText(uriField, 'mysql://db.example/shop');
+      await tester.enterText(uriField, 'oracle://db.example/shop');
       await tester.tap(find.bySemanticsLabel('Import'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Not a database URI'), findsOneWidget);

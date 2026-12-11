@@ -59,7 +59,7 @@ void main() {
     for (final refused in [
       'mongodb+srv://cluster.example/app',
       'rediss://cache.example',
-      'mysql://db.example/shop',
+      'oracle://db.example/shop',
       'nonsense',
     ]) {
       expect(() => parseDbUri(refused), throwsFormatException, reason: refused);

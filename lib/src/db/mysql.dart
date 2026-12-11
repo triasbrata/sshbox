@@ -273,13 +273,18 @@ class MysqlClient {
           final insertId = r.lenenc() ?? 0;
           final status = r.uint(2);
           r.skip(2);
+          var info = r.rest();
+          // Some servers length-prefix the info text.
+          if (info.isNotEmpty && info[0] == info.length - 1) {
+            info = Uint8List.sublistView(info, 1);
+          }
           results.add((
             columns: const [],
             types: const [],
             rows: const [],
             affected: affected,
             insertId: insertId,
-            info: utf8.decode(r.rest(), allowMalformed: true),
+            info: utf8.decode(info, allowMalformed: true),
             truncated: false,
             isResultSet: false,
           ));

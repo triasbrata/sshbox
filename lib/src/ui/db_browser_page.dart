@@ -37,6 +37,19 @@ typedef _ObjectView = ({
   Map<String, (String, IconData?)> types,
 });
 
+/// MySQL and MariaDB: a database holds the tables, as a schema does in
+/// PostgreSQL.
+const _ObjectView _mysqlView = (
+  label: 'Tables',
+  hint: 'Filter tables, or database.table',
+  group: Icons.storage_outlined,
+  types: {
+    'BASE TABLE': ('Tables', Icons.table_chart_outlined),
+    'VIEW': ('Views', Icons.visibility_outlined),
+    'SEQUENCE': ('Sequences', Icons.format_list_numbered),
+  },
+);
+
 const _views = <DbKind, _ObjectView>{
   DbKind.postgres: (
     label: 'Tables',
@@ -48,6 +61,17 @@ const _views = <DbKind, _ObjectView>{
       'MATERIALIZED VIEW': ('Materialized views', Icons.layers_outlined),
       'FOREIGN': ('Foreign tables', Icons.link),
       'LOCAL TEMPORARY': ('Temporary tables', Icons.timer_outlined),
+    },
+  ),
+  DbKind.mysql: _mysqlView,
+  DbKind.mariadb: _mysqlView,
+  DbKind.sqlite: (
+    label: 'Tables',
+    hint: 'Filter tables',
+    group: Icons.storage_outlined,
+    types: {
+      'BASE TABLE': ('Tables', Icons.table_chart_outlined),
+      'VIEW': ('Views', Icons.visibility_outlined),
     },
   ),
   DbKind.mongo: (

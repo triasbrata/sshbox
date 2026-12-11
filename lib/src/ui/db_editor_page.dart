@@ -19,6 +19,9 @@ typedef DbBrand = ({int glyph, Color color});
 /// [kind]'s brand in termul.
 TuiBrand dbTuiBrand(DbKind kind) => switch (kind) {
   DbKind.postgres => TuiBrand.postgres,
+  DbKind.mysql => TuiBrand.mysql,
+  DbKind.mariadb => TuiBrand.mariadb,
+  DbKind.sqlite => TuiBrand.sqlite,
   DbKind.mongo => TuiBrand.mongo,
   DbKind.redis => TuiBrand.redis,
 };
@@ -190,9 +193,11 @@ class _DbEditorState extends State<_DbEditor> {
       kind: _kind,
       hostId: _hostId!,
       name: _name.text.trim(),
-      address: address.isEmpty ? 'localhost' : address,
-      port: int.parse(_port.text.trim()),
-      user: _user.text.trim(),
+      address: address.isEmpty || _kind == DbKind.sqlite
+          ? 'localhost'
+          : address,
+      port: _kind == DbKind.sqlite ? 0 : int.parse(_port.text.trim()),
+      user: _kind == DbKind.sqlite ? '' : _user.text.trim(),
       database: _database.text.trim(),
     );
     await widget.secrets.write(DbConnection.passwordKey(db.id), _password.text);
@@ -244,8 +249,9 @@ class _DbEditorState extends State<_DbEditor> {
               keyboardType: TextInputType.url,
               hint: 'postgresql://user:password@localhost:5432/app',
               helper:
-                  'A postgresql://, mongodb:// or redis:// URI fills in '
-                  'this database\'s fields.',
+                  'A postgresql://, mysql://, mariadb://, sqlite://, '
+                  'mongodb:// or redis:// URI fills in this database\'s '
+                  'fields.',
               errorText: error,
               onSubmitted: (_) => submit(),
             ),
@@ -380,6 +386,7 @@ class _DbEditorState extends State<_DbEditor> {
                             'host\'s name.',
                       ),
                       gap,
+                      if (_kind != DbKind.sqlite) ...[
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         spacing: 12,
@@ -439,20 +446,34 @@ class _DbEditorState extends State<_DbEditor> {
                         ),
                       ),
                       gap,
+                      ],
                       TuiField(
                         label: switch (_kind) {
-                          DbKind.postgres => 'Database',
+                          DbKind.postgres ||
+                          DbKind.mysql ||
+                          DbKind.mariadb => 'Database',
+                          DbKind.sqlite => 'File on the host',
                           DbKind.mongo => 'Authentication database',
                           DbKind.redis => 'Database number',
                         },
                         controller: _database,
-                        hint: _kind.database,
+                        hint: _kind == DbKind.sqlite
+                            ? '~/data/app.sqlite'
+                            : _kind.database,
+                        helper: _kind == DbKind.sqlite
+                            ? 'The path on the host, or ~/ for its home. '
+                                  'Read with the host\'s sqlite3, and '
+                                  'opened read-only.'
+                            : null,
                         autocorrect: false,
                         keyboardType: _kind == DbKind.redis
                             ? TextInputType.number
                             : TextInputType.text,
                         validator: (value) =>
-                            _kind == DbKind.redis &&
+                            _kind == DbKind.sqlite &&
+                                (value ?? '').trim().isEmpty
+                            ? 'Name the file on the host'
+                            : _kind == DbKind.redis &&
                                 (value ?? '').trim().isNotEmpty &&
                                 int.tryParse(value!.trim()) == null
                             ? 'A number, like 0'
