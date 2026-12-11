@@ -6114,7 +6114,8 @@ touch '${done.path}'
       'pkill',
       '-KILL',
       '-f',
-      '[s]shd-session: $user',
+      // OpenSSH 9.8 and later name the process sshd-session, older ones sshd.
+      '[s]shd(-session)?: $user',
     ]);
     debugPrint('pkill: ${killed.exitCode} ${killed.stderr}');
     await tester.pump(const Duration(seconds: 3));
@@ -15365,7 +15366,17 @@ touch '${done.path}'
         !(shown(tabMenu) && shown('Ungroup')),
         'never the tab and group menus together',
       );
+      debugPrint(
+        'one-menu 4 after the first chip click: tab ${shown(tabMenu)}, '
+        'Ungroup ${shown('Ungroup')}, Focus group ${shown('Focus group')}, '
+        'chip at ${tester.getCenter(chip())}, group at '
+        '${tester.getCenter(find.byTooltip('Tab group'))}',
+      );
       if (!shown(tabMenu)) await chipMenu();
+      debugPrint(
+        'one-menu 4 after the second: tab ${shown(tabMenu)}, '
+        'Ungroup ${shown('Ungroup')}',
+      );
       check(
         '4',
         shown(tabMenu) && !shown('Ungroup'),
