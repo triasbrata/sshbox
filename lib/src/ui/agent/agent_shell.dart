@@ -334,6 +334,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final panel = key == LogicalKeyboardKey.keyB;
     if (panel != keys.isShiftPressed) return false;
     if (!mounted || !WindowKey.of(context)) return false;
+    // MUTATION: as before ca4afbc6, lost once the focus is the route's scope.
+    if (!panel && FocusManager.instance.primaryFocus is FocusScopeNode) return false;
     if (ModalRoute.of(context)?.isCurrent == false) return false;
     if (panel) {
       unawaited(
