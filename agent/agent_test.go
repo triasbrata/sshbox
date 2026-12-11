@@ -1140,3 +1140,34 @@ func TestLaggingReaderSurvivesBurst(t *testing.T) {
 		t.Fatalf("lagging reader: dropped=%v sawResult=%v after %d events", dropped, done, events)
 	}
 }
+
+func TestWorkspaceTabPermission(t *testing.T) {
+	r := newRig(t)
+	proj := func(p string) string {
+		return `{"id":"a","name":"a","path":"/a","tabs":[{"id":"t1","name":"t1","session":null,"permission":` + p + `},{"id":"t2","name":"t2","session":null}]}`
+	}
+	for _, m := range []string{"default", "acceptEdits", "plan", "bypassPermissions"} {
+		out, code := r.run([]byte(wsV2JSON("p", proj(`"`+m+`"`))), "ws", "put", "p")
+		if code != 0 || !strings.Contains(out, `"permission":"`+m+`"`) {
+			t.Fatalf("%s: %d %s", m, code, out)
+		}
+		got, _ := r.run(nil, "ws", "get", "p")
+		l, _ := r.run(nil, "ws", "list")
+		if got != out || !strings.Contains(l, `"permission":"`+m+`"`) {
+			t.Errorf("%s did not round-trip:\n%s\n%s", m, got, l)
+		}
+	}
+	// the second tab has none, and none is written for it
+	got, _ := r.run(nil, "ws", "get", "p")
+	if strings.Count(got, `"permission"`) != 1 {
+		t.Errorf("an absent permission was invented: %s", got)
+	}
+	for name, p := range map[string]string{"unknown mode": `"yolo"`, "wrong case": `"acceptedits"`, "empty": `""`, "number": `1`, "list": `["plan"]`} {
+		if out, code := r.run([]byte(wsV2JSON("q", proj(p))), "ws", "put", "q"); code != 2 {
+			t.Errorf("%s accepted: %d %s", name, code, out)
+		}
+	}
+	if _, code := r.run(nil, "ws", "get", "q"); code != 4 {
+		t.Error("a refused put left a file")
+	}
+}

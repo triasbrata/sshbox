@@ -158,13 +158,13 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
       final state = _ws.stateOf(ws.id, sel.tab.id);
       if (state != 'running' && state != 'sleeping') return;
     }
-    _starting[key] = _attach(
-      ws.id,
-      sel.tab.id,
-    ).whenComplete(() => _starting.remove(key));
+    _starting[key] = _attach(ws.id, sel.tab.id).whenComplete(() {
+      _starting.remove(key);
+    });
   }
 
   Future<void> _attach(String wsId, String tabId, {String? permission}) async {
+    if (_chats.containsKey('$wsId/$tabId')) return;
     try {
       final session = await _ws.ensureStarted(
         wsId,
@@ -252,7 +252,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
       startFolder: '~',
     );
     if (made == null || !mounted) return;
-    await _ws.create(name: made.name, path: made.path);
+    await _guard(() => _ws.create(name: made.name, path: made.path));
   }
 
   Future<void> _newProject(String wsId) async {
@@ -266,7 +266,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
       nameRequired: false,
     );
     if (made == null || !mounted) return;
-    await _ws.addProject(wsId, name: made.name, path: made.path);
+    await _guard(() => _ws.addProject(wsId, name: made.name, path: made.path));
   }
 
   Future<void> _newAgent() async {
@@ -279,16 +279,33 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
       project: _ws.selectedProject,
     );
     if (made == null || !mounted) return;
-    final tab = await _ws.addTab(
-      ws.id,
-      made.projectId,
-      name: made.name,
-      model: made.model,
-      permissionMode: made.permission == 'default' ? null : made.permission,
+    // addTab selects the new tab, which attaches to it: nothing more here.
+    await _guard(
+      () => _ws.addTab(
+        ws.id,
+        made.projectId,
+        name: made.name,
+        model: made.model,
+        permissionMode: made.permission == 'default' ? null : made.permission,
+      ),
     );
-    if (tab != null && mounted) {
-      // The agent is started by addTab: attach to it.
-      unawaited(_attach(ws.id, tab.id));
+  }
+
+  /// Runs a change of the workspaces and says what went wrong, rather than
+  /// letting the host's refusal reach the framework unhandled.
+  Future<void> _guard(Future<Object?> Function() change) async {
+    try {
+      await change();
+    } on AgentCliException catch (e) {
+      if (mounted) showToast(context, e.message, type: TuiToastType.warning);
+    } catch (_) {
+      if (mounted) {
+        showToast(
+          context,
+          'The host did not take that.',
+          type: TuiToastType.warning,
+        );
+      }
     }
   }
 
@@ -300,7 +317,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
       initial: w.name,
     );
     if (name == null || name.isEmpty || !mounted) return;
-    await _ws.rename(w.id, name);
+    await _guard(() => _ws.rename(w.id, name));
   }
 
   Future<void> _deleteWorkspace(Workspace w) async {
@@ -316,7 +333,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
     );
     if (!ok || !mounted) return;
     _dropChats(w.id);
-    await _ws.delete(w.id);
+    await _guard(() => _ws.delete(w.id));
   }
 
   Future<void> _removeProject(Workspace w, AgentProject p) async {
@@ -332,7 +349,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
     for (final t in p.tabs) {
       _dropChat(w.id, t.id);
     }
-    await _ws.removeProject(w.id, p.id);
+    await _guard(() => _ws.removeProject(w.id, p.id));
   }
 
   Future<void> _removeTab(Workspace w, AgentTab t) async {
@@ -346,7 +363,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
     );
     if (!ok || !mounted) return;
     _dropChat(w.id, t.id);
-    await _ws.removeTab(w.id, t.id);
+    await _guard(() => _ws.removeTab(w.id, t.id));
   }
 
   void _dropChat(String wsId, String tabId) {

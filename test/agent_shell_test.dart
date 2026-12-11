@@ -552,4 +552,56 @@ void main() {
       await _end(tester);
     });
   });
+
+  group('a new agent', () {
+    Future<void> add(WidgetTester tester, String name) async {
+      await tester.tap(find.byTooltip('New agent'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, name);
+      await tester.tap(find.bySemanticsLabel('Add agent'));
+    }
+
+    testWidgets('is started and attached once, though the add and the '
+        'selection both ask for it', (tester) async {
+      final h = _Harness();
+      h.host.startDelay = const Duration(milliseconds: 30);
+      await _pump(tester, h);
+      await tester.tap(find.byKey(const ValueKey('project-blur-media')));
+      await tester.pumpAndSettle();
+      await add(tester, 'second');
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await tester.pumpAndSettle();
+      final starts = h.host.commands.where(
+        (c) => c.contains(' start ') && c.contains("--tab 'media-second'"),
+      );
+      expect(starts, hasLength(1));
+      expect(
+        h.chats.keys.where((k) => k.endsWith('media-second')),
+        hasLength(1),
+      );
+      expect(find.text('VIEW media/second'), findsOneWidget);
+      // The agent's session was saved once.
+      expect(h.host.files['blur'].toString(), contains('sess-'));
+      await _end(tester);
+    });
+
+    testWidgets('a start the host refuses is said in a toast, not thrown', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      await tester.tap(find.byKey(const ValueKey('project-blur-media')));
+      await tester.pumpAndSettle();
+      h.host.failNextStart = 'start: no such folder';
+      await add(tester, 'broken');
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 80));
+      }
+      expect(find.textContaining('no such folder'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 10));
+      await _end(tester);
+    });
+  });
 }

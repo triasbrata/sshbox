@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_ensure.dart';
+import 'package:sshbox/src/agent/agent_search.dart';
 import 'package:sshbox/src/agent/agent_workspaces.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/data/known_host_store.dart';
@@ -92,6 +94,7 @@ export HOME="$home"
 export PATH="${dir.path}/fakebin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export FAKE_CLAUDE_STATE="${dir.path}/state"
 export JEANSH_AGENT_IDLE=3s
+export FAKE_CLAUDE_ARGS="${dir.path}/state/args"
 cd "\$HOME"
 if [ -n "\$SSH_ORIGINAL_COMMAND" ]; then exec sh -c "\$SSH_ORIGINAL_COMMAND"; fi
 exec sh
@@ -376,6 +379,147 @@ Subsystem sftp ${_sftpServer()}
       );
       expect(chat.sleep, isNull);
       chat.dispose();
+    },
+    skip: skip,
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
+
+  test(
+    'search finds a message in a transcript on the host, with its uuid, '
+    'and the chat can scroll to it by reading the transcript',
+    () async {
+      final a = await device();
+      final wa = workspaces(a, 'mac');
+      final made = await wa.create(name: 'find', path: home);
+      final tab = made!.projects.single.tabs.single;
+      final session = (await wa.ensureStarted('find', tab.id))!;
+      // What Claude Code would have written for this session.
+      final folder = Directory('$home/.claude/projects/-live')
+        ..createSync(recursive: true);
+      String line(String uuid, String role, String text, int minute) =>
+          jsonEncode({
+            'type': role,
+            'uuid': uuid,
+            'timestamp': '2026-12-10T10:0$minute:00.000Z',
+            'message': {
+              'role': role,
+              'content': role == 'user'
+                  ? text
+                  : [
+                      {'type': 'text', 'text': text},
+                    ],
+            },
+          });
+      File('${folder.path}/$session.jsonl').writeAsStringSync(
+        [
+              line('u-1', 'user', 'please plan the zebra export', 1),
+              line(
+                'u-2',
+                'assistant',
+                'The zebra export plan has three steps.',
+                2,
+              ),
+              line('u-3', 'user', 'unrelated chatter', 3),
+            ].join('\n') +
+            '\n',
+      );
+
+      final search = AgentSearch(a.openChannel);
+      search.query('zebra export');
+      await until(
+        () => !search.state.searching && search.state.hits.isNotEmpty,
+        what: 'hits',
+      );
+      final hits = search.state.hits;
+      expect(hits.map((h) => h.uuid), containsAll(['u-1', 'u-2']));
+      expect(hits.map((h) => h.uuid), isNot(contains('u-3')));
+      final plan = hits.firstWhere((h) => h.uuid == 'u-2');
+      expect(plan.role, 'assistant');
+      expect(plan.ws, 'find');
+      expect(plan.tab, tab.id);
+      expect(plan.where, contains('find'));
+      expect(plan.match, isNotEmpty);
+      expect(
+        plan.snippet
+            .substring(plan.match.first.$1, plan.match.first.$2)
+            .toLowerCase(),
+        'zebra',
+      );
+      // Nothing woke or started the agent: search only reads.
+      search.query('');
+      search.query('no such words anywhere');
+      await until(
+        () => !search.state.searching && search.state.query.isNotEmpty,
+      );
+      expect(search.state.hits, isEmpty);
+
+      // The message the relay never had is read from the transcript.
+      final chat = AgentChat(
+        open: a.openChannel,
+        ws: 'find',
+        tab: tab.id,
+        device: 'mac',
+        sessionId: session,
+        history: (id) async {
+          final out = await LiveAgentRemote(a)
+              .exec(ClaudeChat.historyCommand(id));
+          return const LineSplitter().convert(out).skip(1).toList();
+        },
+      );
+      expect(await chat.reveal('u-2'), isTrue);
+      expect(
+        (chat.entryOfUuid('u-2') as ChatSaid).text,
+        'The zebra export plan has three steps.',
+      );
+      expect(await chat.reveal('missing'), isFalse);
+      chat.dispose();
+      search.dispose();
+    },
+    skip: skip,
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
+
+  test(
+    'the permission an agent was made with is saved by the real ws put and '
+    'given to claude again when the agent is resumed',
+    () async {
+      final a = await device();
+      final wa = workspaces(a, 'mac');
+      await wa.create(name: 'perm', path: home);
+      final tab = await wa.addTab(
+        'perm',
+        wa.selected!.projects.single.id,
+        name: 'edit',
+        permissionMode: 'acceptEdits',
+      );
+      expect(tab, isNotNull);
+      final plain = await wa.addTab(
+        'perm',
+        wa.selected!.projects.single.id,
+        name: 'ask',
+      );
+      final file = File('$home/.local/share/jeansh/workspaces/perm.json')
+          .readAsStringSync();
+      expect(file, contains('"permission":"acceptEdits"'));
+      // The default is not written at all.
+      expect('"permission"'.allMatches(file), hasLength(1));
+
+      List<String> claudeArgs() =>
+          File('${dir.path}/state/args').readAsLinesSync();
+      // The last start was the plain agent's.
+      expect(plain, isNotNull);
+      expect(claudeArgs(), isNot(contains('--permission-mode')));
+
+      // Stop the editing agent, then open it again from another device.
+      await wa.cli.stop('perm', tab!.id);
+      await Future<void>.delayed(const Duration(seconds: 2));
+      final b = await device();
+      final wb = workspaces(b, 'tablet');
+      await wb.load();
+      await wb.ensureStarted('perm', tab.id);
+      final args = claudeArgs();
+      expect(args, containsAllInOrder(['--permission-mode', 'acceptEdits']));
+      expect(args, contains('--resume'));
     },
     skip: skip,
     timeout: const Timeout(Duration(seconds: 90)),

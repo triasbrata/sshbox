@@ -308,6 +308,9 @@ class AgentWorkspaces extends ChangeNotifier {
       id: newAgentTabId(ws, project, name),
       name: name,
       model: model == null || model == 'default' ? null : model,
+      permission: permissionMode == null || permissionMode == 'default'
+          ? null
+          : permissionMode,
     );
     final stored = await _mutate(
       wsId,
@@ -357,6 +360,27 @@ class AgentWorkspaces extends ChangeNotifier {
     String wsId,
     String tabId, {
     String? permissionMode,
+  }) {
+    // One start of a tab at a time: a second `start` that finds the first
+    // still setting the agent up is refused by the host.
+    final key = '$wsId/$tabId';
+    return _starting[key] ??=
+        _ensureStarted(
+          wsId,
+          tabId,
+          permissionMode: permissionMode,
+        ).whenComplete(() {
+          // A block: a returned future would make this wait for itself.
+          _starting.remove(key);
+        });
+  }
+
+  final Map<String, Future<String?>> _starting = {};
+
+  Future<String?> _ensureStarted(
+    String wsId,
+    String tabId, {
+    String? permissionMode,
   }) async {
     final ws = _workspaces.where((w) => w.id == wsId).firstOrNull;
     final project = ws?.projectOfTab(tabId);
@@ -368,7 +392,7 @@ class AgentWorkspaces extends ChangeNotifier {
       cwd: project.path,
       name: '${project.name} · ${tab.name}',
       model: tab.model,
-      permissionMode: permissionMode,
+      permissionMode: _mode(permissionMode ?? tab.permission),
       resume: tab.session,
     );
     // Already running or sleeping stays as it is: start is a no-op then.
@@ -394,6 +418,9 @@ class AgentWorkspaces extends ChangeNotifier {
     }
     return session;
   }
+
+  /// `default` is the absence of a flag.
+  static String? _mode(String? m) => m == null || m == 'default' ? null : m;
 
   /// Agents of [projectId] by state: (running or working, sleeping).
   ({int agents, int sleeping}) counts(String wsId, AgentProject project) {
