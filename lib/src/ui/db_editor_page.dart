@@ -9,8 +9,10 @@ import '../session/isolate_transport.dart';
 import '../session/terminal_session.dart' show FileBrowseCapable;
 import 'connect_sheet.dart' show confirmHostKey;
 import 'file_browser_page.dart';
+import '../db/safety/safety_settings.dart';
 import '../models/forward_setting.dart' show PortMapping;
 import '../models/host_profile.dart';
+import 'db_safety_ui.dart';
 import 'os_icon.dart';
 import 'toast.dart';
 import '../db/wire.dart' show DbException;
@@ -231,6 +233,7 @@ class _DbEditorState extends State<_DbEditor> {
       if (mounted) setState(() => _browsing = false);
     }
   }
+  late var _safety = widget.existing?.safety ?? const DbSafety();
 
   @override
   void initState() {
@@ -280,6 +283,7 @@ class _DbEditorState extends State<_DbEditor> {
       port: _kind == DbKind.sqlite ? 0 : int.parse(_port.text.trim()),
       user: _kind == DbKind.sqlite ? '' : _user.text.trim(),
       database: _database.text.trim(),
+      safety: _safety,
     );
     await widget.secrets.write(DbConnection.passwordKey(db.id), _password.text);
     if (mounted) Navigator.of(context).pop<_Edit>((db: db, deleted: false));
@@ -568,6 +572,13 @@ class _DbEditorState extends State<_DbEditor> {
                                   int.tryParse(value!.trim()) == null
                             ? 'A number, like 0'
                             : null,
+                      ),
+                      const SizedBox(height: 20),
+                      const TuiSectionLabel('Safety'),
+                      const SizedBox(height: 10),
+                      DbSafetyForm(
+                        safety: _safety,
+                        onChanged: (s) => setState(() => _safety = s),
                       ),
                     ],
                   ),

@@ -240,7 +240,10 @@ void main() {
       final pending = rig.gate.check([write]);
       await t.pumpAndSettle();
       await rig.tap('allow writes');
-      expect(find.textContaining(RegExp('type prod', caseSensitive: false)), findsOneWidget);
+      expect(
+        find.textContaining(RegExp('type prod', caseSensitive: false)),
+        findsOneWidget,
+      );
       TuiButton confirm() =>
           t.widget<TuiButton>(find.widgetWithText(TuiButton, 'CONFIRM'));
       expect(confirm().onPressed, isNull);

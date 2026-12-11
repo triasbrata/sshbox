@@ -162,6 +162,11 @@ abstract class DbSafetyGate implements Listenable {
   /// Puts read-only back.
   void enableReadOnly();
 
+  /// Changes the level for this tab only (the saved one is the connection's
+  /// own setting). Lowering from 4 or 5 asks the device first. False when it
+  /// was refused.
+  Future<bool> setLevel(int level);
+
   /// Takes back a trust: the tab's and the saved one.
   void revoke(TrustKind kind);
 
@@ -247,6 +252,21 @@ class SafetyGate extends ChangeNotifier implements DbSafetyGate {
     );
     if (!ok || _disposed) return false;
     _readOnly = false;
+    notifyListeners();
+    return true;
+  }
+
+  @override
+  Future<bool> setLevel(int level) async {
+    if (level == _level) return true;
+    if (_level >= 4 && level < _level) {
+      final ok = await _authenticate(
+        'Lower the safe-mode level of $label',
+        typedAlready: false,
+      );
+      if (!ok || _disposed) return false;
+    }
+    _level = level;
     notifyListeners();
     return true;
   }
@@ -473,7 +493,7 @@ class FakeSafetyGate extends ChangeNotifier implements DbSafetyGate {
   bool get readOnly => _readOnly;
 
   @override
-  final int level;
+  int level;
 
   @override
   Set<TrustKind> get trusted => const {};
@@ -504,4 +524,11 @@ class FakeSafetyGate extends ChangeNotifier implements DbSafetyGate {
 
   @override
   void revoke(TrustKind kind) {}
+
+  @override
+  Future<bool> setLevel(int level) async {
+    this.level = level;
+    notifyListeners();
+    return true;
+  }
 }
