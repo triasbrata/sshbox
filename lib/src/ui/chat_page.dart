@@ -4304,6 +4304,7 @@ class _FolderChip extends StatelessWidget {
 /// remain.
 class FolderPicker extends StatefulWidget {
   const FolderPicker({
+    super.key,
     required this.start,
     required this.browser,
     required this.recent,

@@ -211,8 +211,9 @@ Subsystem sftp ${_sftpServer()}
   }) async {
     final end = DateTime.now().add(Duration(seconds: seconds));
     while (!ok()) {
-      if (DateTime.now().isAfter(end))
+      if (DateTime.now().isAfter(end)) {
         fail('timed out waiting for ${what ?? 'it'}');
+      }
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
   }
@@ -423,17 +424,7 @@ Subsystem sftp ${_sftpServer()}
             },
           });
       File('${folder.path}/$session.jsonl').writeAsStringSync(
-        [
-              line('u-1', 'user', 'please plan the zebra export', 1),
-              line(
-                'u-2',
-                'assistant',
-                'The zebra export plan has three steps.',
-                2,
-              ),
-              line('u-3', 'user', 'unrelated chatter', 3),
-            ].join('\n') +
-            '\n',
+        '${[line('u-1', 'user', 'please plan the zebra export', 1), line('u-2', 'assistant', 'The zebra export plan has three steps.', 2), line('u-3', 'user', 'unrelated chatter', 3)].join('\n')}\n',
       );
 
       final search = AgentSearch(a.openChannel);
