@@ -290,6 +290,8 @@ void main() {
       ),
     ], 'Redis e2e');
     await _until(tester, () => _on(_has('user', exact: true)), 'the key tree');
+    // Listed by SCAN, a step at a time, never one KEYS.
+    expect(_on(_has('scanned')), isTrue);
     // A folder with its count and share; keys are inside it, not at the top.
     expect(_on(_has('user:1', exact: true)), isFalse);
     await tester.tap(_has('user', exact: true).first);
@@ -601,8 +603,16 @@ void main() {
       () => _on(find.byKey(const ValueKey('mongo-db-shop'))),
       'the databases',
     );
-    await tester.tap(find.byKey(const ValueKey('mongo-db-shop')));
-    await tester.pump(const Duration(milliseconds: 500));
+    final coll = find.byKey(const ValueKey('mongo-coll-shop.orders'));
+    for (var j = 0; j < 20 && !_on(coll); j++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    for (var i = 0; i < 4 && !_on(coll); i++) {
+      await tester.tap(find.byKey(const ValueKey('mongo-db-shop')));
+      for (var j = 0; j < 20 && !_on(coll); j++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
     await _tap(
       tester,
       find.byKey(const ValueKey('mongo-coll-shop.orders')),
