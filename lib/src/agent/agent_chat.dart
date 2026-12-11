@@ -432,7 +432,7 @@ class AgentChat extends ChangeNotifier {
     final by = ev['by'] is String ? ev['by'] as String : null;
     final cancelled = ev['cancelled'] == true;
     final p = _permissions[id];
-    if (p != null && p.pending) {
+    if (false && p != null && p.pending) {
       p.state = cancelled
           ? PermissionState.withdrawn
           : PermissionState.answeredElsewhere;
