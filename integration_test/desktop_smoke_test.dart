@@ -5257,6 +5257,48 @@ touch '${done.path}'
   );
 
   _test(
+    'agent mode: Ctrl+P still opens the palette after the agent that had the '
+    'focus has stopped',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await tester.tap(find.byTooltip('New agent').last);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.enterText(
+        find
+            .descendant(
+              of: find.byType(TuiDialog),
+              matching: find.byType(TextField),
+            )
+            .first,
+        'zed',
+      );
+      await tester.tap(_label('Add agent'));
+      await _until(
+        tester,
+        () => adeTabs().evaluate().length == 2,
+        'the second agent',
+      );
+      await adeSend(tester, 'EXIT3 giraffe');
+      await _until(
+        tester,
+        () => adeChip('zed, stopped').evaluate().isNotEmpty,
+        'zed to show as stopped',
+        timeout: const Duration(seconds: 40),
+      );
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('palette-field')).evaluate().isNotEmpty,
+        'Ctrl+P to open the palette with the stopped agent on show',
+      );
+      expect(adeStatus('RECENT'), findsOneWidget);
+    },
+  );
+
+  _test(
     'agent mode: an agent made with Accept edits keeps it in the workspace '
     'file and is started with --permission-mode acceptEdits after a reopen',
     skip: adeSkip,
