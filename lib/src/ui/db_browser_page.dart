@@ -12,6 +12,7 @@ import 'connect_sheet.dart';
 import 'db_cell_editor.dart';
 import 'mongo/mongo_workspace.dart';
 import '../db/history/query_history.dart';
+import 'redis/redis_workspace.dart';
 import 'sql/sql_editor.dart';
 import 'sql/sql_workspace.dart';
 import '../db/safety/risk.dart' as risk show SqlDialect;
@@ -258,6 +259,10 @@ class DbBrowserPageState extends State<DbBrowserPage> {
   var _pgColumns = <String>[];
 
   bool get _redis => widget.db.kind == DbKind.redis;
+
+  /// Redis is browsed by its own workspace: keys by SCAN, a key's editor
+  /// and the CLI.
+  bool get _redisUi => _redis && _session?.redis != null;
 
   bool get _mongo => widget.db.kind == DbKind.mongo;
 
@@ -690,7 +695,11 @@ class DbBrowserPageState extends State<DbBrowserPage> {
               ],
             ),
             actions: [
-              if (session != null && !wide && !flow && session.mongo == null)
+              if (session != null &&
+                  !wide &&
+                  !flow &&
+                  session.mongo == null &&
+                  !_redisUi)
                 IconButton(
                   tooltip: objectsLabel,
                   onPressed: () => _scaffold.currentState?.openEndDrawer(),
@@ -703,7 +712,12 @@ class DbBrowserPageState extends State<DbBrowserPage> {
               ),
             ],
           ),
-          endDrawer: session != null && !wide && !flow && session.mongo == null
+          endDrawer:
+              session != null &&
+                  !wide &&
+                  !flow &&
+                  session.mongo == null &&
+                  !_redisUi
               ? Drawer(child: SafeArea(child: _objectsPane(objectsLabel)))
               : null,
           body: session == null
@@ -720,6 +734,13 @@ class DbBrowserPageState extends State<DbBrowserPage> {
                   engine: session.mongo!,
                   gate: _gate,
                   prefsKey: widget.db.id,
+                )
+              : _redisUi
+              ? RedisWorkspace(
+                  key: ValueKey(session),
+                  ops: session.redis!,
+                  gate: _gate,
+                  history: _history,
                 )
               : wide
               ? Row(

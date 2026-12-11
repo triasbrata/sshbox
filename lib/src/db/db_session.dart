@@ -19,6 +19,7 @@ import 'postgres_engine.dart';
 import 'sql_engine.dart';
 import 'sqlite.dart';
 import 'redis.dart';
+import 'redis_ops.dart';
 import 'safety/safety_settings.dart';
 import 'wire.dart';
 
@@ -561,6 +562,9 @@ abstract class DbSession {
 
   /// MongoDB's engine behind the document browser; null for the others.
   MongoEngine? get mongo => null;
+
+  /// The Redis commands behind the key browser, for a Redis session.
+  RedisOps? get redis => null;
 
   /// The query box's hint.
   String get hint;
@@ -1324,6 +1328,9 @@ class _RedisSession extends DbSession {
   _RedisSession(this._client);
 
   final RedisClient _client;
+
+  @override
+  late final RedisOps redis = RedisOps(_client);
 
   /// How many keys the side list scans for at most.
   static const maxKeys = 2000;
