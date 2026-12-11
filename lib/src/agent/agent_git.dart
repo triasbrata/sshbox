@@ -272,7 +272,9 @@ class AgentGit extends ChangeNotifier {
     try {
       final out = await _run(gitProbeCommand(folder));
       if (_disposed || gen != _gen) return;
-      status = parseGitProbe(out);
+      status =
+          parseGitProbe(out) ??
+          const GitStatus(branch: 'none', upstream: null, ahead: 0, behind: 0, files: []);
       error = null;
     } catch (e) {
       if (_disposed || gen != _gen) return;
