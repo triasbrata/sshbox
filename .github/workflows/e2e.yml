@@ -2508,7 +2508,7 @@ jobs:
       - name: Start an sshd for the test
         run: tools/e2e_sshd.sh
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v5
         with:
           go-version-file: agent/go.mod
 
