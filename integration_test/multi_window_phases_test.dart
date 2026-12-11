@@ -382,9 +382,7 @@ Future<void> _click(
     }
   }
 
-  if (Platform.isWindows) {
-    GestureBinding.instance.pointerRouter.addGlobalRoute(heard);
-  }
+  GestureBinding.instance.pointerRouter.addGlobalRoute(heard);
   try {
     await _xdo(['windowfocus', xid]);
     await Future<void>.delayed(const Duration(milliseconds: 300));
@@ -400,6 +398,12 @@ Future<void> _click(
       '$button',
     ]);
     await tester.pump(const Duration(milliseconds: 400));
+    if (Platform.isMacOS) {
+      _trace(
+        'click: aimed at ${at.dx.round()},${at.dy.round()} in view $viewId of '
+        'window $xid (ratio $ratio, button $button); the app saw $seen',
+      );
+    }
     if (Platform.isWindows) {
       _trace(
         'click: aimed at ${at.dx.round()},${at.dy.round()} in view $viewId of '
@@ -409,9 +413,7 @@ Future<void> _click(
     }
   } finally {
     binding.shouldPropagateDevicePointerEvents = Platform.isMacOS;
-    if (Platform.isWindows) {
-      GestureBinding.instance.pointerRouter.removeGlobalRoute(heard);
-    }
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(heard);
   }
 }
 
