@@ -1,6 +1,14 @@
-import 'package:convert/convert.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/db/ed25519.dart';
+
+final hex = (
+  decode: (String s) => [
+    for (var i = 0; i < s.length; i += 2)
+      int.parse(s.substring(i, i + 2), radix: 16),
+  ],
+  encode: (List<int> b) =>
+      b.map((x) => x.toRadixString(16).padLeft(2, '0')).join(),
+);
 
 void main() {
   // RFC 8032 section 7.1: a 32-byte seed is hashed as a password is.
