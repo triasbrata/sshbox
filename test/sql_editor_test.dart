@@ -1,0 +1,322 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/db/db_session.dart' show DbConnection, DbKind;
+import 'package:sshbox/src/db/history/query_history.dart';
+import 'package:sshbox/src/db/safety/safety_gate.dart' hide SqlDialect;
+import 'package:sshbox/src/db/sql_engine.dart';
+import 'package:sshbox/src/db/wire.dart' show DbException;
+import 'package:sshbox/src/ui/sql/sql_editor.dart';
+import 'package:sshbox/src/ui/toast.dart';
+import 'package:sshbox/src/ui/tui.dart';
+
+/// Answers each statement with one row naming it, refuses any holding FORM,
+/// and keeps what it was asked.
+class _Engine implements SqlEngine {
+  final runs = <String>[];
+  var cancels = 0;
+
+  @override
+  SqlDialect get dialect => SqlDialect.postgres;
+
+  @override
+  Future<List<SqlResultSet>> run(String sql, {int maxRows = 1000}) async {
+    runs.add(sql);
+    if (sql.contains('FORM')) {
+      throw const DbException('ERROR: syntax error at or near "FORM"');
+    }
+    if (sql.startsWith('UPDATE')) {
+      return [const SqlResultSet(note: 'UPDATE 3', affected: 3)];
+    }
+    return [
+      SqlResultSet(
+        columns: ['q', 'n'],
+        rows: [
+          [sql, '1'],
+          ['b', null],
+        ],
+      ),
+    ];
+  }
+
+  @override
+  Future<List<SqlRelation>> relations({String? schema}) async => [
+    const SqlRelation(schema: 'public', name: 'people'),
+  ];
+
+  @override
+  Future<SqlTableInfo> describe(String schema, String table) async =>
+      SqlTableInfo(
+        schema: schema,
+        name: table,
+        columns: const [
+          SqlColumnInfo(name: 'id', type: 'int'),
+          SqlColumnInfo(name: 'full_name', type: 'text'),
+        ],
+      );
+
+  @override
+  Future<void> runInTransaction(List<String> statements) async {}
+  @override
+  Future<String> serverVersion() async => '16';
+  @override
+  Future<List<String>> schemas() async => ['public'];
+  @override
+  Future<String> explain(String sql, {bool analyze = false}) async => '';
+  @override
+  bool get canCancel => true;
+  @override
+  Future<void> cancel() async => cancels++;
+  @override
+  Future<void> close() async {}
+}
+
+const _conn = DbConnection(
+  id: 'db',
+  kind: DbKind.postgres,
+  hostId: 'h',
+  port: 5432,
+);
+
+final _key = GlobalKey<SqlEditorState>();
+
+Future<void> _open(
+  WidgetTester tester,
+  _Engine e, {
+  DbSafetyGate? gate,
+  QueryHistory? history,
+  String text = '',
+}) async {
+  tester.view.physicalSize = const Size(1000, 900);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    MaterialApp(
+      builder: (context, child) => ToastLayer(child: child!),
+      home: Scaffold(
+        body: SqlEditor(
+          key: _key,
+          engine: e,
+          connectionId: 'db',
+          connectionName: 'Db',
+          gate: gate,
+          history: history,
+          initialText: text,
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Finder _btn(String label) =>
+    find.byWidgetPredicate((w) => w is TuiButton && w.label == label);
+
+void _cursor(WidgetTester tester, int at) {
+  final f = tester.widget<TextField>(find.byKey(const ValueKey('sql-box')));
+  f.controller!.selection = TextSelection.collapsed(offset: at);
+}
+
+void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets('Run sends the statement at the cursor, through the gate', (
+    tester,
+  ) async {
+    final e = _Engine();
+    final gate = FakeSafetyGate(connection: _conn);
+    const text = 'SELECT 1;\nSELECT 2;';
+    await _open(tester, e, gate: gate, text: text);
+    _cursor(tester, text.length - 3);
+    await tester.tap(_btn('Run'));
+    await tester.pumpAndSettle();
+    expect(e.runs, ['SELECT 2']);
+    expect(gate.checked.single.single.text, 'SELECT 2');
+    expect(find.byKey(const ValueKey('sql-note')), findsOneWidget);
+    expect(find.textContaining('2 rows'), findsOneWidget);
+  });
+
+  testWidgets('a selection runs alone; Run all runs every statement', (
+    tester,
+  ) async {
+    final e = _Engine();
+    const text = 'SELECT 1; SELECT 2; SELECT 3;';
+    await _open(tester, e, text: text);
+    tester
+        .widget<TextField>(find.byKey(const ValueKey('sql-box')))
+        .controller!
+        .selection = const TextSelection(
+      baseOffset: 10,
+      extentOffset: 19,
+    );
+    await tester.tap(_btn('Run'));
+    await tester.pumpAndSettle();
+    expect(e.runs, ['SELECT 2']);
+    e.runs.clear();
+    await tester.tap(_btn('Run all'));
+    await tester.pumpAndSettle();
+    expect(e.runs, ['SELECT 1', 'SELECT 2', 'SELECT 3']);
+    // A tab for each, and the last one's rows on show.
+    expect(find.text('✓ 3'), findsOneWidget);
+    await tester.tap(find.text('✓ 1'));
+    await tester.pumpAndSettle();
+    expect(find.text('SELECT 1'), findsWidgets);
+  });
+
+  testWidgets('a gate that says no runs nothing and says why', (tester) async {
+    final e = _Engine();
+    final gate = FakeSafetyGate(
+      connection: _conn,
+      result: const GateResult(
+        GateOutcome.blockedReadOnly,
+        'This tab is read-only',
+      ),
+    );
+    await _open(tester, e, gate: gate, text: 'UPDATE t SET a = 1');
+    await tester.tap(_btn('Run'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(e.runs, isEmpty);
+    expect(find.text('This tab is read-only'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('an error says where, marks the token, stops the script, and '
+      'is kept in the history', (tester) async {
+    final e = _Engine();
+    final h = InMemoryQueryHistory();
+    const text = 'SELECT 1;\nSELECT * FORM people;\nSELECT 3;';
+    await _open(tester, e, history: h, text: text);
+    await tester.tap(_btn('Run all'));
+    await tester.pumpAndSettle();
+    expect(e.runs, ['SELECT 1', 'SELECT * FORM people']);
+    expect(find.text('✕ 2'), findsOneWidget);
+    await tester.tap(find.text('✕ 2'));
+    await tester.pumpAndSettle();
+    final err = (tester.widget(
+      find.byKey(const ValueKey('sql-error')),
+    ) as SelectableText).data!;
+    expect(err, startsWith('Error at line 1, column 10'));
+    expect(err, contains('syntax error at or near "FORM"'));
+    final sel = tester
+        .widget<TextField>(find.byKey(const ValueKey('sql-box')))
+        .controller!
+        .selection;
+    expect(text.substring(sel.start, sel.end), 'FORM');
+    final all = await h.entries();
+    expect([for (final x in all) x.ok], [false, true]);
+    expect(all.first.command, 'SELECT * FORM people');
+    expect(all.first.error, startsWith('ERROR: syntax'));
+  });
+
+  testWidgets('a write shows what it changed, no grid', (tester) async {
+    await _open(tester, _Engine(), text: 'UPDATE t SET a = 1');
+    await tester.tap(_btn('Run'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('UPDATE 3'), findsOneWidget);
+    expect(find.byType(TuiDataGrid), findsNothing);
+  });
+
+  testWidgets('completion: aliases, columns, tables; a tap inserts', (
+    tester,
+  ) async {
+    await _open(tester, _Engine());
+    final box = find.byKey(const ValueKey('sql-box'));
+    await tester.enterText(box, 'SELECT p. FROM people p');
+    _cursor(tester, 9);
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('hint-full_name')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('hint-full_name')));
+    await tester.pumpAndSettle();
+    final c = tester.widget<TextField>(box).controller!;
+    expect(c.text, 'SELECT p.full_name FROM people p');
+    // Nothing offered where nothing is being typed.
+    await tester.enterText(box, 'SELECT 1 ');
+    _cursor(tester, 9);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('hints')), findsNothing);
+    // Keywords, and a table once the word starts it.
+    await tester.enterText(box, 'SELECT * FROM peo');
+    _cursor(tester, 17);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('hint-people')), findsOneWidget);
+  });
+
+  testWidgets('History lists what ran, searchable, and loads one', (
+    tester,
+  ) async {
+    final h = InMemoryQueryHistory();
+    await _open(tester, _Engine(), history: h, text: 'SELECT 1');
+    await tester.tap(_btn('Run'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('sql-box')), 'SELECT 22');
+    await tester.tap(_btn('Run'));
+    await tester.pumpAndSettle();
+    await tester.tap(_btn('History'));
+    await tester.pumpAndSettle();
+    final inDialog = find.byType(TuiDialog);
+    Finder item(String t) =>
+        find.descendant(of: inDialog, matching: find.text(t));
+    expect(item('SELECT 1'), findsOneWidget);
+    expect(item('SELECT 22'), findsOneWidget);
+    await tester.enterText(find.byKey(const ValueKey('history-search')), '22');
+    await tester.pumpAndSettle();
+    expect(item('SELECT 1'), findsNothing);
+    await tester.tap(item('SELECT 22'));
+    await tester.pumpAndSettle();
+    final c = tester
+        .widget<TextField>(find.byKey(const ValueKey('sql-box')))
+        .controller!;
+    expect(c.text, 'SELECT 22');
+  });
+
+  testWidgets('Export offers the three formats; none for a write', (
+    tester,
+  ) async {
+    await _open(tester, _Engine(), text: 'SELECT 1');
+    await tester.tap(_btn('Run'));
+    await tester.pumpAndSettle();
+    await tester.tap(_btn('Export'));
+    await tester.pumpAndSettle();
+    for (final k in ['csv', 'json', 'insert']) {
+      expect(find.byKey(ValueKey('export-$k')), findsOneWidget);
+    }
+    await tester.tap(_btn('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('sql-box')),
+      'UPDATE t SET a = 1',
+    );
+    await tester.tap(_btn('Run'));
+    await tester.pumpAndSettle();
+    expect(_btn('Export'), findsNothing);
+  });
+
+  testWidgets('nothing to run says so, and cancel reaches the engine', (
+    tester,
+  ) async {
+    final e = _Engine();
+    await _open(tester, e, text: '  ');
+    await tester.tap(_btn('Run'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Nothing to run'), findsOneWidget);
+    expect(e.runs, isEmpty);
+    await _key.currentState!.cancel();
+    expect(e.cancels, 1);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('on a phone the box, buttons and a wide result fit', (
+    tester,
+  ) async {
+    await _open(tester, _Engine(), text: 'SELECT 1');
+    tester.view.physicalSize = const Size(400, 800);
+    await tester.pumpAndSettle();
+    await tester.tap(_btn('Run'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(TuiDataGrid), findsOneWidget);
+  });
+}

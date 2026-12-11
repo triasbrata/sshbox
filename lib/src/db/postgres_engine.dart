@@ -25,11 +25,10 @@ class PostgresEngine implements SqlEngine {
 
   @override
   Future<List<String>> schemas() async => [
-    for (final [name]
-        in (await _client.query(
-          'SELECT n.nspname::text FROM pg_namespace n '
-          'WHERE n.nspname NOT IN $_system ORDER BY 1',
-        )).single.rows)
+    for (final [name] in (await _client.query(
+      'SELECT n.nspname::text FROM pg_namespace n '
+      'WHERE n.nspname NOT IN $_system ORDER BY 1',
+    )).single.rows)
       name!,
   ];
 

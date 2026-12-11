@@ -11,10 +11,14 @@ import '../platform.dart';
 import 'connect_sheet.dart';
 import 'db_cell_editor.dart';
 import 'mongo/mongo_workspace.dart';
+import '../db/history/query_history.dart';
+import 'sql/sql_editor.dart';
 import 'sql/sql_workspace.dart';
 import '../db/safety/risk.dart' as risk show SqlDialect;
 import '../db/sql_engine.dart' show SqlDialect;
 import '../db/safety/safety_gate.dart' hide SqlDialect;
+import 'db_safety_dialogs.dart';
+import 'db_safety_ui.dart';
 import 'right_click.dart';
 import 'terminal_page.dart' show ConnectionError, openUrl;
 import 'toast.dart';
@@ -43,6 +47,19 @@ typedef _ObjectView = ({
   Map<String, (String, IconData?)> types,
 });
 
+/// MySQL and MariaDB: a database holds the tables, as a schema does in
+/// PostgreSQL.
+const _ObjectView _mysqlView = (
+  label: 'Tables',
+  hint: 'Filter tables, or database.table',
+  group: Icons.storage_outlined,
+  types: {
+    'BASE TABLE': ('Tables', Icons.table_chart_outlined),
+    'VIEW': ('Views', Icons.visibility_outlined),
+    'SEQUENCE': ('Sequences', Icons.format_list_numbered),
+  },
+);
+
 const _views = <DbKind, _ObjectView>{
   DbKind.postgres: (
     label: 'Tables',
@@ -54,6 +71,17 @@ const _views = <DbKind, _ObjectView>{
       'MATERIALIZED VIEW': ('Materialized views', Icons.layers_outlined),
       'FOREIGN': ('Foreign tables', Icons.link),
       'LOCAL TEMPORARY': ('Temporary tables', Icons.timer_outlined),
+    },
+  ),
+  DbKind.mysql: _mysqlView,
+  DbKind.mariadb: _mysqlView,
+  DbKind.sqlite: (
+    label: 'Tables',
+    hint: 'Filter tables',
+    group: Icons.storage_outlined,
+    types: {
+      'BASE TABLE': ('Tables', Icons.table_chart_outlined),
+      'VIEW': ('Views', Icons.visibility_outlined),
     },
   ),
   DbKind.mongo: (
@@ -138,19 +166,6 @@ class DbBrowserPage extends StatefulWidget {
 
   @override
   State<DbBrowserPage> createState() => DbBrowserPageState();
-}
-
-/// Lets every question through, until db-safe's dialogs are wired in.
-class _AllowAll implements GatePrompter {
-  @override
-  Future<GateAnswer> confirm(GateRequest request) async =>
-      const GateAnswer(confirmed: true);
-
-  @override
-  Future<bool> offerEnableWrites(ReadOnlyBlock block) async => true;
-
-  @override
-  Future<bool> typedConfirmation(String expected, String reason) async => true;
 }
 
 /// Public so the tab strip can ask [DbBrowserPageState.mayDrop] before it
@@ -249,10 +264,13 @@ class DbBrowserPageState extends State<DbBrowserPage> {
 
   /// Whether PostgreSQL is browsed by the SQL workspace: any engine behind
   /// [DbSession.sql]. A session without one keeps the older Filters tab.
-  bool get _sqlUi => _pg && _session?.sql != null;
+  bool get _sqlUi => widget.db.kind.isSql && _session?.sql != null;
 
   final _sqlKey = GlobalKey<SqlWorkspaceState>();
   final _mongoKey = GlobalKey<MongoWorkspaceState>();
+
+  /// Every run of the SQL box is kept here, on this device.
+  static final QueryHistory _history = PrefsQueryHistory();
 
   /// What stands between the user and a command that changes data. One per
   /// tab; its dialogs are db-safe's, and until they land it lets through
@@ -260,8 +278,22 @@ class DbBrowserPageState extends State<DbBrowserPage> {
   late final DbSafetyGate _gate = SafetyGate(
     connection: widget.db,
     label: widget.title,
-    prompter: _AllowAll(),
+    prompter: DialogGatePrompter(() => context),
+    audit: _history,
   );
+
+  /// What the session was last told about writing, so a change in the gate
+  /// is passed on once.
+  bool? _toldReadOnly;
+
+  /// Passes the gate's read-only state to the session, which an engine with a
+  /// switch of its own (SQLite's file) acts on.
+  void _syncReadOnly() {
+    final session = _session;
+    if (session == null || _toldReadOnly == _gate.readOnly) return;
+    _toldReadOnly = _gate.readOnly;
+    session.setReadOnly(_gate.readOnly);
+  }
 
   /// Whether the Filters tab is what a run sends.
   bool get _onFilters => _pg && _pgTab == _PgTab.filters;
@@ -270,12 +302,14 @@ class DbBrowserPageState extends State<DbBrowserPage> {
   void initState() {
     super.initState();
     if (_pg) _pgConditions.add(_Condition());
+    _gate.addListener(_syncReadOnly);
     unawaited(_connect());
   }
 
   @override
   void dispose() {
     _attempt++;
+    _gate.removeListener(_syncReadOnly);
     _gate.dispose();
     _filtering?.cancel();
     unawaited(_session?.close());
@@ -323,6 +357,7 @@ class DbBrowserPageState extends State<DbBrowserPage> {
         return;
       }
       setState(() => _session = session);
+      _syncReadOnly();
       await _loadObjects();
     } catch (error) {
       if (mounted && attempt == _attempt) setState(() => _error = error);
@@ -874,9 +909,20 @@ class DbBrowserPageState extends State<DbBrowserPage> {
   }
 
   Widget _workspace(DbSession session) {
-    if (!_sqlUi) return _legacyWorkspace(session);
     // The workspace stays built under the SQL tab, so what is pending in it
     // is still there when the user comes back.
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DbEnvBar(gate: _gate),
+        Expanded(
+          child: _sqlUi ? _sqlStack(session) : _legacyWorkspace(session),
+        ),
+      ],
+    );
+  }
+
+  Widget _sqlStack(DbSession session) {
     return IndexedStack(
       index: _pgTab == _PgTab.filters ? 0 : 1,
       children: [
@@ -884,14 +930,22 @@ class DbBrowserPageState extends State<DbBrowserPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _pgTabs(setTab: (tab) => setState(() => _pgTab = tab)),
-            Expanded(child: SqlWorkspace(
+            Expanded(
+              child: SqlWorkspace(
                 key: _sqlKey,
                 engine: session.sql!,
                 gate: _gate,
-              )),
+              ),
+            ),
           ],
         ),
-        _legacyWorkspace(session),
+        SqlEditor(
+          engine: session.sql!,
+          connectionId: widget.db.id,
+          connectionName: widget.title,
+          gate: _gate,
+          history: _history,
+        ),
       ],
     );
   }
@@ -1022,7 +1076,8 @@ class DbBrowserPageState extends State<DbBrowserPage> {
                     ),
                   if (!changes.isEmpty)
                     TuiButton(
-                      label: 'Discard', logName: 'Discard',
+                      label: 'Discard',
+                      logName: 'Discard',
                       variant: TuiButtonVariant.ghost,
                       onPressed: _running
                           ? null
@@ -1035,7 +1090,8 @@ class DbBrowserPageState extends State<DbBrowserPage> {
                     ),
                   const SizedBox(width: 4),
                   TuiButton(
-                    label: 'Save', logName: 'Save',
+                    label: 'Save',
+                    logName: 'Save',
                     prefix: '✓',
                     onPressed: _running || changes.isEmpty ? null : _save,
                   ),
@@ -1104,9 +1160,8 @@ class DbBrowserPageState extends State<DbBrowserPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _pgTabs(
-            setTab: (tab) => unawaited(
-              _pickTab(tab != _pgTab, () => _pgTab = tab),
-            ),
+            setTab: (tab) =>
+                unawaited(_pickTab(tab != _pgTab, () => _pgTab = tab)),
           ),
           switch (_pgTab) {
             _PgTab.sql => _commandBox(mono, session),
@@ -1153,7 +1208,8 @@ class DbBrowserPageState extends State<DbBrowserPage> {
         Row(
           children: [
             TuiButton(
-              label: 'Add condition', logName: 'Add condition',
+              label: 'Add condition',
+              logName: 'Add condition',
               prefix: '+',
               variant: TuiButtonVariant.ghost,
               onPressed: () => setState(() => _pgConditions.add(_Condition())),
@@ -1363,7 +1419,8 @@ class DbBrowserPageState extends State<DbBrowserPage> {
             builder: (anchor) => TuiTooltip(
               message: 'Add a stage',
               child: TuiButton(
-                label: 'Add stage', logName: 'Add stage',
+                label: 'Add stage',
+                logName: 'Add stage',
                 prefix: '+',
                 variant: TuiButtonVariant.ghost,
                 onPressed: () async {
@@ -1484,7 +1541,8 @@ class _ResultGrid extends StatefulWidget {
           maxWidth: 520,
           actions: [
             TuiButton(
-              label: 'Copy', logName: 'Copy',
+              label: 'Copy',
+              logName: 'Copy',
               variant: TuiButtonVariant.ghost,
               onPressed: () {
                 unawaited(Clipboard.setData(ClipboardData(text: text)));
@@ -1492,7 +1550,8 @@ class _ResultGrid extends StatefulWidget {
               },
             ),
             TuiButton(
-              label: 'Close', logName: 'Close',
+              label: 'Close',
+              logName: 'Close',
               onPressed: () => Navigator.of(context).pop(),
             ),
           ],
