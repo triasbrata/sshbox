@@ -13,6 +13,7 @@ import '../../agent/agent_files.dart';
 import '../../agent/agent_git.dart';
 import '../../agent/agent_layout.dart';
 import '../../agent/agent_search.dart';
+import '../../agent/agent_terminals.dart' show TerminalRun;
 import '../../agent/agent_workspaces.dart';
 import '../../agent/workspace.dart';
 import '../../session/session_manager.dart';
@@ -62,6 +63,8 @@ class AgentWorkspaceView extends StatefulWidget {
     @visibleForTesting this.searchOpen,
     @visibleForTesting this.recent,
     @visibleForTesting this.gitRun,
+    @visibleForTesting this.terminalRun,
+    @visibleForTesting this.openPty,
     @visibleForTesting this.browser,
     @visibleForTesting this.editor,
     this.pollEvery = const Duration(seconds: 5),
@@ -89,6 +92,10 @@ class AgentWorkspaceView extends StatefulWidget {
 
   /// Runs a git command on the host; the session's own by default.
   final GitRun? gitRun;
+
+  /// Runs a tmux command for the terminals, and opens a pty for one.
+  final TerminalRun? terminalRun;
+  final OpenPty? openPty;
 
   /// The files of the host; the session's own by default.
   final FileBrowser? browser;
@@ -131,6 +138,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   Timer? _poll;
 
   bool _paletteOpen = false;
+
+  /// The projects whose terminal has been shown: each keeps its own dock, so
+  /// going back to one finds its tabs as they were.
+  final Map<String, ({Workspace ws, AgentProject project})> _docks = {};
 
   // The files panel and the files opened in full.
   final List<_FileTab> _fileTabs = [];
@@ -319,7 +330,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   bool _onKey(KeyEvent event) {
     if (event is! KeyDownEvent) return false;
     final key = event.logicalKey;
-    if (key != LogicalKeyboardKey.keyP && key != LogicalKeyboardKey.keyB) {
+    if (key != LogicalKeyboardKey.keyP &&
+        key != LogicalKeyboardKey.keyB &&
+        key != LogicalKeyboardKey.keyJ) {
       return false;
     }
     final keys = HardwareKeyboard.instance;
@@ -330,11 +343,28 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         : !keys.isControlPressed || keys.isMetaPressed) {
       return false;
     }
-    // P is the palette, Shift+B the panel; the other pairs are not ours.
+    // P is the palette, Shift+B the panel, J and Shift+J the terminal; the
+    // other pairs are not ours.
     final panel = key == LogicalKeyboardKey.keyB;
-    if (panel != keys.isShiftPressed) return false;
+    final terminal = key == LogicalKeyboardKey.keyJ;
+    if (!terminal && panel != keys.isShiftPressed) return false;
     if (!mounted || !WindowKey.of(context)) return false;
     if (ModalRoute.of(context)?.isCurrent == false) return false;
+    if (terminal) {
+      final now = agentLayout.terminal;
+      unawaited(
+        agentLayout.setTerminal(
+          keys.isShiftPressed
+              ? (now == AgentTerminalSize.maximized
+                    ? AgentTerminalSize.normal
+                    : AgentTerminalSize.maximized)
+              : (now == AgentTerminalSize.normal
+                    ? AgentTerminalSize.folded
+                    : AgentTerminalSize.normal),
+        ),
+      );
+      return true;
+    }
     if (panel) {
       unawaited(
         agentLayout.setPanel(
@@ -990,6 +1020,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           );
     final wide = _wide(context);
     final panel = wide ? _panel() : null;
+    if (sel != null) {
+      _docks['${ws.id}/${sel.project.id}'] = (ws: ws, project: sel.project);
+    }
     final tabs = Column(
       children: [
         if (strip)
@@ -1005,7 +1038,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             modelOf: (e) => e.tab.model,
             extra: [for (final f in _fileTabs) _fileChip(f, side: false)],
           ),
-        Expanded(child: content),
+        Expanded(child: _withTerminal(content, ws, sel, wide)),
       ],
     );
     return panel == null
@@ -1016,6 +1049,119 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
               panel,
             ],
           );
+  }
+
+  /// The agent's view with the project's terminal under it, at the size this
+  /// device keeps it: folded to its bar, its own height, or nearly all of the
+  /// area with the conversation as a thin bar.
+  Widget _withTerminal(
+    Widget content,
+    Workspace ws,
+    ({AgentProject project, AgentTab tab})? sel,
+    bool wide,
+  ) {
+    final current = sel == null ? null : '${ws.id}/${sel.project.id}';
+    final chosen = agentLayout.terminalChosen;
+    final size = !wide && !chosen
+        ? AgentTerminalSize.folded
+        : agentLayout.terminal;
+    final run = widget.terminalRun ?? LiveAgentRemote(widget.session).exec;
+    final open =
+        widget.openPty ??
+        (command, cols, rows) =>
+            widget.session.openPty(command, columns: cols, rows: rows);
+    return LayoutBuilder(
+      builder: (context, box) {
+        const bar = 40.0;
+        // The bar and the hairline over it.
+        const head = 33.0;
+        final maximized = size == AgentTerminalSize.maximized;
+        final height = switch (size) {
+          AgentTerminalSize.folded => head,
+          AgentTerminalSize.normal => agentLayout.terminalHeight.clamp(
+            head + 60,
+            (box.maxHeight * 0.75).clamp(head + 60, 1e9),
+          ),
+          AgentTerminalSize.maximized => (box.maxHeight - bar).clamp(head, 1e9),
+        };
+        final p = TermulThemeData.of(context).palette;
+        return Column(
+          children: [
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  // Kept while the terminal is maximized: the conversation is
+                  // where it was when it comes back.
+                  Offstage(offstage: maximized, child: content),
+                  if (maximized)
+                    Container(
+                      key: const ValueKey('conversation-bar'),
+                      color: p.sidebar,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: TuiText(
+                              sel == null
+                                  ? 'Conversation'
+                                  : '${sel.tab.name} · ${_word(statusOf(ws.id, sel.tab.id))}',
+                              tone: TuiTextTone.muted,
+                              size: 12,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          TuiButton(
+                            label: 'Show conversation',
+                            variant: TuiButtonVariant.ghost,
+                            logName: 'Agent restore terminal',
+                            onPressed: () => agentLayout.setTerminal(
+                              AgentTerminalSize.normal,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (size == AgentTerminalSize.normal)
+              MouseRegion(
+                cursor: SystemMouseCursors.resizeRow,
+                child: GestureDetector(
+                  key: const ValueKey('terminal-resize'),
+                  behavior: HitTestBehavior.opaque,
+                  onVerticalDragUpdate: (d) => agentLayout.dragTerminalHeight(
+                    agentLayout.terminalHeight - d.delta.dy,
+                  ),
+                  onVerticalDragEnd: (_) => agentLayout.saveTerminalHeight(),
+                  child: const SizedBox(height: 5, width: double.infinity),
+                ),
+              ),
+            SizedBox(
+              height: height,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  for (final e in _docks.entries)
+                    Offstage(
+                      offstage: e.key != current,
+                      child: AgentTerminalDock(
+                        key: ValueKey('dock-${e.key}'),
+                        workspace: e.value.ws,
+                        project: e.value.project,
+                        run: run,
+                        open: open,
+                        folded: size == AgentTerminalSize.folded,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   /// A file open in full, as a chip of the tab strip or a row of the side
@@ -1082,20 +1228,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   }
 
   Widget _defaultTabView(BuildContext context, AgentTabContext tab) =>
-      AgentTabView(
-        tabContext: tab,
-        terminal: (context, t) => AgentTerminal(
-          key: ValueKey('terminal-${t.workspace.id}-${t.tab.id}'),
-          workspace: t.workspace,
-          project: t.project,
-          tab: t.tab,
-          startOpen:
-              MediaQuery.sizeOf(context).width >=
-              AgentLayoutSetting.narrowBelow,
-          open: (command, cols, rows) =>
-              widget.session.openPty(command, columns: cols, rows: rows),
-        ),
-      );
+      AgentTabView(tabContext: tab);
 }
 
 typedef AgentEntryRef = ({AgentProject project, AgentTab tab});

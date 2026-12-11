@@ -7,6 +7,7 @@ import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_ensure.dart';
 import 'package:sshbox/src/agent/agent_search.dart';
+import 'package:sshbox/src/agent/agent_terminals.dart';
 import 'package:sshbox/src/agent/agent_workspaces.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/data/known_host_store.dart';
@@ -60,6 +61,7 @@ void main() {
     home = '${dir.path}/home';
     Directory('$home/.local/share/jeansh').createSync(recursive: true);
     Directory('${dir.path}/state').createSync();
+    Directory('${dir.path}/sock').createSync();
     Directory('${dir.path}/fakebin').createSync();
     File('${tools.path}/jeansh-agent')
         .copySync('$home/.local/share/jeansh/jeansh-agent');
@@ -95,6 +97,7 @@ export PATH="${dir.path}/fakebin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export FAKE_CLAUDE_STATE="${dir.path}/state"
 export JEANSH_AGENT_IDLE=3s
 export FAKE_CLAUDE_ARGS="${dir.path}/state/args"
+export TMUX_TMPDIR="${dir.path}/sock"
 cd "\$HOME"
 if [ -n "\$SSH_ORIGINAL_COMMAND" ]; then exec sh -c "\$SSH_ORIGINAL_COMMAND"; fi
 exec sh
@@ -145,6 +148,15 @@ Subsystem sftp ${_sftpServer()}
         }
       }
     }
+    // The tmux server this test's terminals made, on its own socket.
+    Process.runSync(
+      'tmux',
+      ['kill-server'],
+      environment: {
+        'TMUX_TMPDIR': '${dir.path}/sock',
+        'PATH': Platform.environment['PATH']!,
+      },
+    );
     server.kill();
     await server.exitCode;
     dir.deleteSync(recursive: true);
@@ -522,6 +534,54 @@ Subsystem sftp ${_sftpServer()}
       expect(args, contains('--resume'));
     },
     skip: skip,
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
+
+  test(
+    'a project\'s terminal is a real tmux session on the host: a pty in it '
+    'runs commands, and a second device sees the same tabs',
+    () async {
+      final a = await device();
+      final b = await device();
+      TerminalRun runOn(LiveSession s) => LiveAgentRemote(s).exec;
+      final ta = AgentTerminals(runOn(a), 'blur', 'svc', home);
+      await ta.ensureOne();
+      expect(ta.tabs.single.session, 'ade-blur-svc-1');
+      await ta.add();
+      final tb = AgentTerminals(runOn(b), 'blur', 'svc', home);
+      await tb.refresh();
+      expect([for (final t in tb.tabs) t.n], [1, 2]);
+      await ta.rename(ta.tabs.first, 'server');
+      await tb.refresh();
+      expect(tb.tabs.first.label, 'server');
+
+      // A pty in the first: its shell is in the folder and answers.
+      final pty = await a.openPty(
+        terminalAttachCommand('ade-blur-svc-1', home),
+        columns: 100,
+        rows: 20,
+      );
+      final seen = StringBuffer();
+      final sub = utf8.decoder.bind(pty.output).listen(seen.write);
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      pty.write(utf8.encode('echo from_the_pty_\$((6*7))\n'));
+      await until(
+        () => seen.toString().contains('from_the_pty_42'),
+        what: 'the shell',
+      );
+      // Hanging the client up leaves the session, and so does a pty of device B.
+      pty.close();
+      await sub.cancel();
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      await tb.refresh();
+      expect(tb.tabs.map((t) => t.n), [1, 2]);
+
+      expect(await tb.busy(tb.tabs.first), isFalse);
+      await tb.close(tb.tabs.last);
+      await ta.refresh();
+      expect(ta.tabs.map((t) => t.n), [1]);
+    },
+    skip: skip == false && _which('tmux') == null ? 'no tmux here' : skip,
     timeout: const Timeout(Duration(seconds: 90)),
   );
 }
