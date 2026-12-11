@@ -279,6 +279,19 @@ class DbBrowserPageState extends State<DbBrowserPage> {
     prompter: DialogGatePrompter(() => context),
   );
 
+  /// What the session was last told about writing, so a change in the gate
+  /// is passed on once.
+  bool? _toldReadOnly;
+
+  /// Passes the gate's read-only state to the session, which an engine with a
+  /// switch of its own (SQLite's file) acts on.
+  void _syncReadOnly() {
+    final session = _session;
+    if (session == null || _toldReadOnly == _gate.readOnly) return;
+    _toldReadOnly = _gate.readOnly;
+    session.setReadOnly(_gate.readOnly);
+  }
+
   /// Whether the Filters tab is what a run sends.
   bool get _onFilters => _pg && _pgTab == _PgTab.filters;
 
@@ -286,12 +299,14 @@ class DbBrowserPageState extends State<DbBrowserPage> {
   void initState() {
     super.initState();
     if (_pg) _pgConditions.add(_Condition());
+    _gate.addListener(_syncReadOnly);
     unawaited(_connect());
   }
 
   @override
   void dispose() {
     _attempt++;
+    _gate.removeListener(_syncReadOnly);
     _gate.dispose();
     _filtering?.cancel();
     unawaited(_session?.close());
@@ -339,6 +354,7 @@ class DbBrowserPageState extends State<DbBrowserPage> {
         return;
       }
       setState(() => _session = session);
+      _syncReadOnly();
       await _loadObjects();
     } catch (error) {
       if (mounted && attempt == _attempt) setState(() => _error = error);
@@ -879,14 +895,15 @@ class DbBrowserPageState extends State<DbBrowserPage> {
   }
 
   Widget _workspace(DbSession session) {
-    if (!_sqlUi) return _legacyWorkspace(session);
     // The workspace stays built under the SQL tab, so what is pending in it
     // is still there when the user comes back.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         DbEnvBar(gate: _gate),
-        Expanded(child: _sqlStack(session)),
+        Expanded(
+          child: _sqlUi ? _sqlStack(session) : _legacyWorkspace(session),
+        ),
       ],
     );
   }
