@@ -24,6 +24,18 @@ enum AgentPanelState {
   expanded,
 }
 
+/// How big the project's terminal is.
+enum AgentTerminalSize {
+  /// One bar.
+  folded,
+
+  /// [AgentLayoutSetting.terminalHeight] high.
+  normal,
+
+  /// Nearly all the conversation's area.
+  maximized,
+}
+
 /// This device's choice of [AgentTabsPlace] and how the left column is shared
 /// between its two sections. Per device, a local preference, apart from the
 /// main tab strip's own position. A phone ignores both.
@@ -104,6 +116,35 @@ class AgentLayoutSetting extends ChangeNotifier {
     await _put((p) => p.setBool(_gitCollapsedKey, v));
   }
 
+  static const _termKey = 'sshbox.agent.terminal.size';
+  static const _termHeightKey = 'sshbox.agent.terminal.height';
+  static const minTerminalHeight = 100.0;
+  static const maxTerminalHeight = 600.0;
+
+  AgentTerminalSize _terminal = AgentTerminalSize.normal;
+  AgentTerminalSize get terminal => _terminal;
+  double _terminalHeight = 190;
+  double get terminalHeight => _terminalHeight;
+
+  /// Whether the user has picked a size: until then a phone has it folded.
+  bool _terminalChosen = false;
+  bool get terminalChosen => _terminalChosen;
+
+  Future<void> setTerminal(AgentTerminalSize s) async {
+    _terminal = s;
+    _terminalChosen = true;
+    notifyListeners();
+    await _put((p) => p.setString(_termKey, s.name));
+  }
+
+  void dragTerminalHeight(double h) {
+    _terminalHeight = h.clamp(minTerminalHeight, maxTerminalHeight);
+    notifyListeners();
+  }
+
+  Future<void> saveTerminalHeight() =>
+      _put((p) => p.setDouble(_termHeightKey, _terminalHeight));
+
   bool _loaded = false;
 
   Future<void> load() async {
@@ -125,6 +166,15 @@ class AgentLayoutSetting extends ChangeNotifier {
         maxWidth,
       );
       _panelSplit = (prefs.getDouble(_panelSplitKey) ?? 0.5).clamp(0.15, 0.85);
+      final term = prefs.getString(_termKey);
+      _terminalChosen = term != null;
+      _terminal =
+          AgentTerminalSize.values.where((t) => t.name == term).firstOrNull ??
+          AgentTerminalSize.normal;
+      _terminalHeight = (prefs.getDouble(_termHeightKey) ?? 190).clamp(
+        minTerminalHeight,
+        maxTerminalHeight,
+      );
       _fileCollapsed = prefs.getBool(_fileCollapsedKey) ?? false;
       _gitCollapsed = prefs.getBool(_gitCollapsedKey) ?? false;
       notifyListeners();
@@ -165,6 +215,9 @@ class AgentLayoutSetting extends ChangeNotifier {
     _panelSplit = 0.5;
     _fileCollapsed = false;
     _gitCollapsed = false;
+    _terminal = AgentTerminalSize.normal;
+    _terminalHeight = 190;
+    _terminalChosen = false;
     _loaded = false;
   }
 }
