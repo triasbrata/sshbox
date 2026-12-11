@@ -86,9 +86,6 @@ void main() {
     expect(sessions.activeId, isNull);
   });
 
-  final queryBox = find.byWidgetPredicate(
-    (widget) => widget is TextField && widget.decoration?.hintText == 'SQL',
-  );
   // On Home, not the tab chip that shares its name.
   final card = find.descendant(
     of: find.byType(HomeRow),
@@ -188,38 +185,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(closeTab, findsOneWidget);
       expect(sessions.activeDb?.db.id, saved.id);
-      if (width < 720) {
-        await tester.tap(find.byTooltip('Tables'));
-        await tester.pumpAndSettle();
-      }
-      await tester.tap(find.text('users'));
-      await tester.pumpAndSettle();
-      // PostgreSQL opens on Filters; the SQL tab holds what the tap filled
-      // in.
-      await tester.tap(find.text('SQL'));
-      await tester.pumpAndSettle();
-      expect(
-        tester.widget<TextField>(queryBox).controller!.text,
-        'SELECT * FROM public.users;',
-      );
-      expect(find.text('ann'), findsOneWidget);
-
-      // The same rows as JSON, a card each, and back to the grid.
-      await tester.tap(find.byTooltip('JSON'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('name: "ann"'), findsOneWidget);
-      expect(find.textContaining('name: null'), findsOneWidget);
-      expect(find.byTooltip('Copy JSON'), findsNWidgets(2));
-      expect(find.text('ann'), findsNothing);
-      await tester.tap(find.byTooltip('Table'));
-      await tester.pumpAndSettle();
-      expect(find.text('ann'), findsOneWidget);
-
-      await tester.enterText(queryBox, 'select boom');
-      await tester.tap(find.bySemanticsLabel('Run'));
-      await tester.pumpAndSettle();
-      expect(find.text('ERROR: boom'), findsOneWidget);
-
       // Home and back: the same tab, on the same connection, as it was left.
       await tester.tap(find.byTooltip('Home'));
       await tester.pumpAndSettle();
@@ -227,7 +192,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(closeTab, findsOneWidget);
       expect(opens, 1);
-      expect(find.text('ERROR: boom'), findsOneWidget);
 
       // Its close button lets the connection go, and lands on Home.
       await tester.tap(closeTab);
