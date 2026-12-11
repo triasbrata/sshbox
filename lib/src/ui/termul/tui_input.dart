@@ -104,9 +104,17 @@ class _TuiInputState extends State<TuiInput> {
                   fontFamily: TermulFonts.mono,
                   height: 1.3,
                 ),
+                // The frame is this widget's own box above: the app theme's
+                // enabled/focused borders would draw a second box inside it.
                 decoration: InputDecoration(
                   isDense: true,
+                  filled: false,
                   border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  disabledBorder: InputBorder.none,
+                  errorBorder: InputBorder.none,
+                  focusedErrorBorder: InputBorder.none,
                   hintText: widget.hint,
                   hintStyle: TextStyle(color: p.dim, fontSize: 13),
                   contentPadding: EdgeInsets.zero,
