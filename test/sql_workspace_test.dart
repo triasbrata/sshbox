@@ -525,4 +525,19 @@ INSERT INTO "public"."people" DEFAULT VALUES;''');
       expect(find.text('Show details'), findsOneWidget);
     });
   });
+
+  testWidgets('the Data tab exports the page, INSERTs into its own table', (
+    tester,
+  ) async {
+    await _open(tester, _Engine(total: 5));
+    await tester.tap(_btn('Export'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('export-insert')));
+    await tester.pumpAndSettle();
+    final name = (tester.widget(
+      find.byKey(const ValueKey('export-table')),
+    ) as TextField).controller!.text;
+    expect(name, contains('public'));
+    expect(name, contains('people'));
+  });
 }

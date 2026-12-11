@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../data/secret_store.dart';
 import '../data/known_host_store.dart' show HostKeyCheck;
 import '../db/db_session.dart';
+import '../db/history/last_used.dart';
 import '../db/safety/safety_settings.dart';
 import '../session/isolate_transport.dart';
 import '../session/terminal_session.dart' show FileBrowseCapable;
@@ -130,6 +131,7 @@ Future<void> _forget(DbConnection db, SecretStore secrets) async {
       if (saved.id != db.id) saved,
   ]);
   await secrets.write(DbConnection.passwordKey(db.id), null);
+  await const DbLastUsed().forget(db.id);
 }
 
 Future<bool> _confirmDelete(BuildContext context) => showTuiConfirmDialog(
@@ -437,12 +439,26 @@ class _DbEditorState extends State<_DbEditor> {
                       const SizedBox(height: 20),
                       const TuiSectionLabel('Database'),
                       const SizedBox(height: 10),
-                      TuiSelect<DbKind>(
-                        options: [
-                          for (final kind in DbKind.values) (kind, kind.label),
+                      Wrap(
+                        key: const ValueKey('engine-picker'),
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final kind in DbKind.values)
+                            SizedBox(
+                              width: 150,
+                              child: TuiEngineTile(
+                                key: ValueKey('engine-${kind.name}'),
+                                mark: DbBadge(kind, size: 28),
+                                name: kind.label,
+                                subtitle: kind == DbKind.sqlite
+                                    ? 'file on a host'
+                                    : 'via SSH host',
+                                selected: kind == _kind,
+                                onTap: () => _pickKind(kind),
+                              ),
+                            ),
                         ],
-                        value: _kind,
-                        onChanged: _pickKind,
                       ),
                       gap,
                       DropdownField<String>(

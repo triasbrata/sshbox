@@ -6,6 +6,9 @@ import '../data/host_repository.dart';
 import '../data/known_host_store.dart';
 import '../data/secret_store.dart';
 import '../db/db_session.dart';
+import '../db/history/last_used.dart';
+import '../db/history/query_history.dart';
+import '../db/safety/safety_settings.dart' show DbEnvironment;
 import '../models/host_profile.dart';
 import '../platform.dart';
 import '../session/local_transport.dart';
@@ -79,6 +82,9 @@ class _HostsPageState extends State<HostsPage> {
   List<HostProfile>? _hosts;
   List<DbConnection>? _databases;
 
+  /// When each database was last sent a command, from the local history.
+  var _lastUsed = <String, DateTime>{};
+
   /// Asked for once, as Home first shows: a distro installed while the app
   /// runs shows the next time it starts.
   List<String> _wsl = const [];
@@ -113,11 +119,30 @@ class _HostsPageState extends State<HostsPage> {
   Future<void> _reload() async {
     final hosts = await widget.repository.load();
     final databases = await loadDatabases();
+    final used = databases.isEmpty ? const <String, DateTime>{} : await _used();
     if (!mounted) return;
     setState(() {
       _hosts = hosts;
       _databases = databases;
+      _lastUsed = used;
     });
+  }
+
+  /// The newest command's time for each connection; none where the history
+  /// cannot be read.
+  Future<Map<String, DateTime>> _used() async {
+    try {
+      final all = await PrefsQueryHistory().entries(limit: 1000);
+      final out = await const DbLastUsed().all();
+      for (final e in all) {
+        // The later of the last open and the last command.
+        final seen = out[e.connectionId];
+        if (seen == null || e.at.isAfter(seen)) out[e.connectionId] = e.at;
+      }
+      return out;
+    } on Object {
+      return const {};
+    }
   }
 
   Future<void> _openEditor({HostProfile? existing}) async {
@@ -407,6 +432,7 @@ class _HostsPageState extends State<HostsPage> {
         onOpen: () => widget.sessions.openDb(db, db.displayName(host)),
         onEdit: () => _editDatabase(db),
         onDelete: () => _deleteDatabase(db),
+        lastUsed: _lastUsed[db.id],
       );
     }
 
@@ -661,6 +687,7 @@ class HomeRow extends StatelessWidget {
     this.badge,
     this.live = false,
     this.menu = const [],
+    this.connection,
   });
 
   /// A saved host.
@@ -722,15 +749,31 @@ class HomeRow extends StatelessWidget {
     required VoidCallback onOpen,
     required VoidCallback onEdit,
     required VoidCallback onDelete,
-  }) => HomeRow._(
-    title: db.displayName(host),
-    endpoint: '${db.kind.label} · ${db.summary}',
-    status: 'via ${host?.displayName ?? 'a deleted host'}',
-    verb: 'open',
-    onOpen: onOpen,
-    badge: DbBadge(db.kind),
-    menu: [('Edit', onEdit), ('Delete', onDelete)],
-  );
+    DateTime? lastUsed,
+    DateTime? now,
+  }) {
+    final safety = db.safety;
+    final guarded =
+        safety.env != DbEnvironment.none || safety.readOnly || safety.level > 1;
+    return HomeRow._(
+      title: db.displayName(host),
+      endpoint: '${db.kind.label} · ${db.summary}',
+      status:
+          'via ${host?.displayName ?? 'a deleted host'}'
+          '${lastUsed == null ? '' : ' · last used ${sinceLabel(now ?? DateTime.now(), lastUsed)}'}',
+      verb: 'open',
+      onOpen: onOpen,
+      badge: DbBadge(db.kind),
+      menu: [('Edit', onEdit), ('Delete', onDelete)],
+      connection: (
+        envLabel: safety.env == DbEnvironment.none ? null : safety.env.label,
+        envColor: safety.env.color,
+        safety: guarded
+            ? 'safe mode ${safety.level}${safety.readOnly ? ' · read-only' : ''}'
+            : null,
+      ),
+    );
+  }
 
   /// This machine's own shell, or a WSL distro's: no address, no
   /// credentials and nothing to edit. It counts the shells open on it, and a
@@ -758,6 +801,10 @@ class HomeRow extends StatelessWidget {
   final VoidCallback onOpen;
   final Widget? badge;
 
+  /// A database's environment and how it is guarded: drawn as termul's
+  /// connection card; null for a host.
+  final ({String? envLabel, Color? envColor, String? safety})? connection;
+
   /// Something of it is running: its status in the accent.
   final bool live;
   final List<(String, VoidCallback)> menu;
@@ -768,62 +815,77 @@ class HomeRow extends StatelessWidget {
     final theme = Theme.of(context);
     final small = theme.textTheme.labelSmall!;
 
-    final text = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Text(
-                title,
+    final card = connection;
+    final text = card != null
+        ? TuiConnectionCard(
+            title: title,
+            endpoint: endpoint,
+            status: status,
+            verb: verb,
+            envLabel: card.envLabel,
+            envColor: card.envColor,
+            safety: card.safety,
+            live: live,
+          )
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.headlineMedium!.copyWith(
+                        color: p.accent,
+                        fontSize: 22,
+                      ),
+                    ),
+                  ),
+                  ExcludeSemantics(
+                    child: Text(
+                      verb.toUpperCase(),
+                      style: small.copyWith(
+                        color: p.accent,
+                        letterSpacing: 0.4,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              // Not in capitals, as termul draws its host:port: here it carries
+              // the login, and a username is case-sensitive.
+              Text(
+                endpoint,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.headlineMedium!.copyWith(
-                  color: p.accent,
-                  fontSize: 22,
-                ),
+                style: small.copyWith(color: p.dim, letterSpacing: 0.4),
               ),
-            ),
-            ExcludeSemantics(
-              child: Text(
-                verb.toUpperCase(),
-                style: small.copyWith(color: p.accent, letterSpacing: 0.4),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        // Not in capitals, as termul draws its host:port: here it carries
-        // the login, and a username is case-sensitive.
-        Text(
-          endpoint,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: small.copyWith(color: p.dim, letterSpacing: 0.4),
-        ),
-        const SizedBox(height: 4),
-        Row(
-          children: [
-            Expanded(
-              child: Semantics(
-                label: status,
-                excludeSemantics: true,
-                child: Text(
-                  status.toUpperCase(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: small.copyWith(
-                    color: live ? p.accent : p.muted,
-                    letterSpacing: 0.3,
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  Expanded(
+                    child: Semantics(
+                      label: status,
+                      excludeSemantics: true,
+                      child: Text(
+                        status.toUpperCase(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: small.copyWith(
+                          color: live ? p.accent : p.muted,
+                          letterSpacing: 0.3,
+                        ),
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
-            ),
-          ],
-        ),
-      ],
-    );
+            ],
+          );
 
     List<TuiMenuEntry<VoidCallback>> entries() => [
       for (final (label, onTap) in menu)
