@@ -75,113 +75,140 @@ void main() {
     });
   });
 
-  test('PostgreSQL engine: metadata, run, transaction, explain, cancel', () async {
-    final tunnel = await _dial(_pgPort);
-    if (tunnel == null) return printOnFailure('skipped: no server on $_pgPort');
-    final client = await PostgresClient.connect(
-      tunnel,
-      user: 'postgres',
-      password: 'pgsecret',
-    );
-    final engine = PostgresEngine(client, redial: () async => (await _dial(_pgPort))!);
-    addTearDown(engine.close);
-    expect(engine.dialect, SqlDialect.postgres);
-    expect(await engine.serverVersion(), isNotEmpty);
+  test(
+    'PostgreSQL engine: metadata, run, transaction, explain, cancel',
+    () async {
+      final tunnel = await _dial(_pgPort);
+      if (tunnel == null)
+        return printOnFailure('skipped: no server on $_pgPort');
+      final client = await PostgresClient.connect(
+        tunnel,
+        user: 'postgres',
+        password: 'pgsecret',
+      );
+      final engine = PostgresEngine(
+        client,
+        redial: () async => (await _dial(_pgPort))!,
+      );
+      addTearDown(engine.close);
+      expect(engine.dialect, SqlDialect.postgres);
+      expect(await engine.serverVersion(), isNotEmpty);
 
-    await engine.run(
-      'DROP SCHEMA IF EXISTS dbeng CASCADE; CREATE SCHEMA dbeng; '
-      'CREATE TABLE dbeng.owner (id int PRIMARY KEY, name text NOT NULL); '
-      'CREATE TABLE dbeng.pet (id serial PRIMARY KEY, owner_id int NOT NULL '
-      'REFERENCES dbeng.owner(id) ON DELETE CASCADE ON UPDATE RESTRICT, '
-      "nick text DEFAULT 'rex'); "
-      'CREATE INDEX pet_nick ON dbeng.pet (nick, owner_id); '
-      'CREATE VIEW dbeng.pet_v AS SELECT * FROM dbeng.pet',
-    );
-    addTearDown(
-      () => engine.run('DROP SCHEMA IF EXISTS dbeng CASCADE'),
-    );
+      await engine.run(
+        'DROP SCHEMA IF EXISTS dbeng CASCADE; CREATE SCHEMA dbeng; '
+        'CREATE TABLE dbeng.owner (id int PRIMARY KEY, name text NOT NULL); '
+        'CREATE TABLE dbeng.pet (id serial PRIMARY KEY, owner_id int NOT NULL '
+        'REFERENCES dbeng.owner(id) ON DELETE CASCADE ON UPDATE RESTRICT, '
+        "nick text DEFAULT 'rex'); "
+        'CREATE INDEX pet_nick ON dbeng.pet (nick, owner_id); '
+        'CREATE VIEW dbeng.pet_v AS SELECT * FROM dbeng.pet',
+      );
+      addTearDown(() => engine.run('DROP SCHEMA IF EXISTS dbeng CASCADE'));
 
-    expect(await engine.schemas(), contains('dbeng'));
-    final relations = await engine.relations(schema: 'dbeng');
-    expect([for (final r in relations) (r.name, r.kind)], [
-      ('owner', SqlRelationKind.table),
-      ('pet', SqlRelationKind.table),
-      ('pet_v', SqlRelationKind.view),
-    ]);
-    expect((await engine.relations()).any((r) => r.schema == 'pg_catalog'), isFalse);
+      expect(await engine.schemas(), contains('dbeng'));
+      final relations = await engine.relations(schema: 'dbeng');
+      expect(
+        [for (final r in relations) (r.name, r.kind)],
+        [
+          ('owner', SqlRelationKind.table),
+          ('pet', SqlRelationKind.table),
+          ('pet_v', SqlRelationKind.view),
+        ],
+      );
+      expect(
+        (await engine.relations()).any((r) => r.schema == 'pg_catalog'),
+        isFalse,
+      );
 
-    final info = await engine.describe('dbeng', 'pet');
-    expect(info.columns, const [
-      SqlColumnInfo(
-        name: 'id',
-        type: 'integer',
-        nullable: false,
-        defaultValue: "nextval('dbeng.pet_id_seq'::regclass)",
-        primaryKey: true,
-      ),
-      SqlColumnInfo(name: 'owner_id', type: 'integer', nullable: false),
-      SqlColumnInfo(name: 'nick', type: 'text', defaultValue: "'rex'::text"),
-    ]);
-    expect(info.primaryKey, ['id']);
-    expect(info.indexes, const [
-      SqlIndexInfo(name: 'pet_nick', columns: ['nick', 'owner_id'], method: 'btree'),
-      SqlIndexInfo(
-        name: 'pet_pkey',
-        columns: ['id'],
-        unique: true,
-        primary: true,
-        method: 'btree',
-      ),
-    ]);
-    expect(info.foreignKeys, const [
-      SqlForeignKey(
-        name: 'pet_owner_id_fkey',
-        columns: ['owner_id'],
-        refSchema: 'dbeng',
-        refTable: 'owner',
-        refColumns: ['id'],
-        onDelete: 'CASCADE',
-        onUpdate: 'RESTRICT',
-      ),
-    ]);
+      final info = await engine.describe('dbeng', 'pet');
+      expect(info.columns, const [
+        SqlColumnInfo(
+          name: 'id',
+          type: 'integer',
+          nullable: false,
+          defaultValue: "nextval('dbeng.pet_id_seq'::regclass)",
+          primaryKey: true,
+        ),
+        SqlColumnInfo(name: 'owner_id', type: 'integer', nullable: false),
+        SqlColumnInfo(name: 'nick', type: 'text', defaultValue: "'rex'::text"),
+      ]);
+      expect(info.primaryKey, ['id']);
+      expect(info.indexes, const [
+        SqlIndexInfo(
+          name: 'pet_nick',
+          columns: ['nick', 'owner_id'],
+          method: 'btree',
+        ),
+        SqlIndexInfo(
+          name: 'pet_pkey',
+          columns: ['id'],
+          unique: true,
+          primary: true,
+          method: 'btree',
+        ),
+      ]);
+      expect(info.foreignKeys, const [
+        SqlForeignKey(
+          name: 'pet_owner_id_fkey',
+          columns: ['owner_id'],
+          refSchema: 'dbeng',
+          refTable: 'owner',
+          refColumns: ['id'],
+          onDelete: 'CASCADE',
+          onUpdate: 'RESTRICT',
+        ),
+      ]);
 
-    final inserted = await engine.run("INSERT INTO dbeng.owner VALUES (1, 'ann'), (2, 'bo')");
-    expect(inserted.single.affected, 2);
-    final rows = await engine.run('SELECT * FROM dbeng.owner ORDER BY id', maxRows: 1);
-    expect(rows.single.rows, [
-      ['1', 'ann'],
-    ]);
-    expect(rows.single.truncated, isTrue);
+      final inserted = await engine.run(
+        "INSERT INTO dbeng.owner VALUES (1, 'ann'), (2, 'bo')",
+      );
+      expect(inserted.single.affected, 2);
+      final rows = await engine.run(
+        'SELECT * FROM dbeng.owner ORDER BY id',
+        maxRows: 1,
+      );
+      expect(rows.single.rows, [
+        ['1', 'ann'],
+      ]);
+      expect(rows.single.truncated, isTrue);
 
-    // All or none.
-    await expectLater(
-      engine.runInTransaction([
-        "INSERT INTO dbeng.owner VALUES (3, 'cy');",
-        "INSERT INTO dbeng.owner VALUES (1, 'dup');",
-      ]),
-      throwsA(isA<DbException>()),
-    );
-    expect(
-      (await engine.run('SELECT count(*) FROM dbeng.owner')).single.rows.single,
-      ['2'],
-    );
+      // All or none.
+      await expectLater(
+        engine.runInTransaction([
+          "INSERT INTO dbeng.owner VALUES (3, 'cy');",
+          "INSERT INTO dbeng.owner VALUES (1, 'dup');",
+        ]),
+        throwsA(isA<DbException>()),
+      );
+      expect(
+        (await engine.run('SELECT count(*) FROM dbeng.owner'))
+            .single
+            .rows
+            .single,
+        ['2'],
+      );
 
-    expect(
-      await engine.explain('SELECT * FROM dbeng.owner'),
-      contains('Seq Scan'),
-    );
+      expect(
+        await engine.explain('SELECT * FROM dbeng.owner'),
+        contains('Seq Scan'),
+      );
 
-    // A cancel stops a running statement, and says why.
-    expect(engine.canCancel, isTrue);
-    final slow = engine.run('SELECT pg_sleep(30)');
-    await Future<void>.delayed(const Duration(milliseconds: 300));
-    await engine.cancel();
-    await expectLater(
-      slow,
-      throwsA(
-        isA<DbException>().having((e) => e.message, 'message', contains('cancel')),
-      ),
-    );
-    expect((await engine.run('SELECT 1')).single.rows.single, ['1']);
-  });
+      // A cancel stops a running statement, and says why.
+      expect(engine.canCancel, isTrue);
+      final slow = engine.run('SELECT pg_sleep(30)');
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await engine.cancel();
+      await expectLater(
+        slow,
+        throwsA(
+          isA<DbException>().having(
+            (e) => e.message,
+            'message',
+            contains('cancel'),
+          ),
+        ),
+      );
+      expect((await engine.run('SELECT 1')).single.rows.single, ['1']);
+    },
+  );
 }

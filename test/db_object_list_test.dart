@@ -23,7 +23,10 @@ class _Listed extends DbSession {
                  type:
                      types[name] ??
                      switch (kind) {
-                       DbKind.postgres => 'BASE TABLE',
+                       DbKind.postgres ||
+                       DbKind.mysql ||
+                       DbKind.mariadb ||
+                       DbKind.sqlite => 'BASE TABLE',
                        DbKind.mongo => 'collection',
                        DbKind.redis => 'string',
                      },
