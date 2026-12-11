@@ -4592,7 +4592,8 @@ touch '${done.path}'
   }
 
   Future<void> adeSend(WidgetTester tester, String text) async {
-    // The conversation's box, not a field of the panel beside it.
+    // The box that sits in the row of the Send button: with a peek open a
+    // second Message box may be in the tree.
     final box = find.byWidgetPredicate(
       (w) => w is TuiInput && w.hint.startsWith('Message'),
     );
@@ -4602,13 +4603,22 @@ touch '${done.path}'
       "the agent's message box",
       timeout: const Duration(seconds: 40),
     );
+    final send = _label('Send').last;
+    final row = find
+        .ancestor(
+          of: send,
+          matching: find.byWidgetPredicate(
+            (w) => w is Row && w.children.any((c) => c is Expanded),
+          ),
+        )
+        .first;
+    debugPrint('ADE message boxes: ${box.evaluate().length}');
     final input = find.descendant(
-      of: box.last,
+      of: row,
       matching: find.byType(EditableText),
     );
     await tester.enterText(input, text);
     await tester.pump();
-    final send = _label('Send').last;
     debugPrint('ADE send button at ${tester.getCenter(send)} of '
         '${tester.view.physicalSize / tester.view.devicePixelRatio}');
     await tester.tap(send, warnIfMissed: false);
