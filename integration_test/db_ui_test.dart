@@ -241,12 +241,7 @@ void main() {
     expect(_on(_has('STRING', exact: true)), isTrue);
     expect(_on(_has('No limit')), isFalse); // plain has a TTL
     // Edit it and Save now: the server has it, the TTL is kept.
-    await tester.enterText(
-      find.byWidgetPredicate(
-        (w) => w is TextField && w.maxLines == null && w.expands,
-      ),
-      'bye',
-    );
+    await tester.enterText(find.byType(TextField).last, 'bye');
     await tester.pump();
     await _tap(tester, _button('Save now'), 'Save now');
     await _until(tester, () => !_on(_button('Save now')), 'the save');
@@ -299,11 +294,15 @@ void main() {
     expect(pageLabel(), contains('1'));
     final next = _iconButton('Next page');
     await tester.tap(next);
-    await tester.pump(const Duration(milliseconds: 600));
+    await _until(tester, () => pageLabel().contains('2 /'), 'page 2');
     await tester.tap(next);
-    await _until(tester, () => pageLabel().contains('3'), 'page 3');
+    await _until(tester, () => pageLabel().contains('3 /'), 'page 3');
     // The last page: no next.
-    expect(tester.widget<IconButton>(next).onPressed, isNull);
+    await _until(
+      tester,
+      () => tester.widget<IconButton>(next).onPressed == null,
+      'Next to be off on the last page (label ${pageLabel()})',
+    );
     final prev = _iconButton('Previous page');
     expect(tester.widget<IconButton>(prev).onPressed, isNotNull);
   });
