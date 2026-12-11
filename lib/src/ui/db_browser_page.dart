@@ -11,6 +11,9 @@ import '../platform.dart';
 import 'connect_sheet.dart';
 import 'db_cell_editor.dart';
 import 'sql/sql_workspace.dart';
+import '../db/safety/risk.dart' as risk show SqlDialect;
+import '../db/sql_engine.dart' show SqlDialect;
+import '../db/safety/safety_gate.dart' hide SqlDialect;
 import 'right_click.dart';
 import 'terminal_page.dart' show ConnectionError, openUrl;
 import 'toast.dart';
@@ -136,6 +139,19 @@ class DbBrowserPage extends StatefulWidget {
   State<DbBrowserPage> createState() => DbBrowserPageState();
 }
 
+/// Lets every question through, until db-safe's dialogs are wired in.
+class _AllowAll implements GatePrompter {
+  @override
+  Future<GateAnswer> confirm(GateRequest request) async =>
+      const GateAnswer(confirmed: true);
+
+  @override
+  Future<bool> offerEnableWrites(ReadOnlyBlock block) async => true;
+
+  @override
+  Future<bool> typedConfirmation(String expected, String reason) async => true;
+}
+
 /// Public so the tab strip can ask [DbBrowserPageState.mayDrop] before it
 /// closes the tab out from under changes not saved.
 class DbBrowserPageState extends State<DbBrowserPage> {
@@ -236,6 +252,15 @@ class DbBrowserPageState extends State<DbBrowserPage> {
 
   final _sqlKey = GlobalKey<SqlWorkspaceState>();
 
+  /// What stands between the user and a command that changes data. One per
+  /// tab; its dialogs are db-safe's, and until they land it lets through
+  /// what the classifier lets through.
+  late final DbSafetyGate _gate = SafetyGate(
+    connection: widget.db,
+    label: widget.title,
+    prompter: _AllowAll(),
+  );
+
   /// Whether the Filters tab is what a run sends.
   bool get _onFilters => _pg && _pgTab == _PgTab.filters;
 
@@ -249,6 +274,7 @@ class DbBrowserPageState extends State<DbBrowserPage> {
   @override
   void dispose() {
     _attempt++;
+    _gate.dispose();
     _filtering?.cancel();
     unawaited(_session?.close());
     _filter.dispose();
@@ -401,7 +427,29 @@ class DbBrowserPageState extends State<DbBrowserPage> {
   /// Runs [query], or what the box holds, once whatever is not saved may go.
   Future<void> _run([String? query]) async {
     appLog.add('action database run ${widget.db.kind.name}');
-    if (await mayDrop()) await _read(query);
+    if (!await mayDrop()) return;
+    // What the SQL box sends goes past the gate first: it lets a read
+    // through and asks about the rest as the level says.
+    if (_sqlUi && query == null && _pgTab == _PgTab.sql) {
+      final result = await _gate.check([
+        PlannedCommand.sql(
+          _query.text,
+          dialect: switch (_session!.sql!.dialect) {
+            SqlDialect.postgres => risk.SqlDialect.postgres,
+            SqlDialect.sqlite => risk.SqlDialect.sqlite,
+            _ => risk.SqlDialect.mysql,
+          },
+        ),
+      ]);
+      if (!mounted) return;
+      if (!result.allowed) {
+        if (result.message.isNotEmpty) {
+          showToast(context, result.message, type: TuiToastType.warning);
+        }
+        return;
+      }
+    }
+    await _read(query);
   }
 
   /// Whether the changes not saved may go: there are none, or the user said
@@ -448,7 +496,8 @@ class DbBrowserPageState extends State<DbBrowserPage> {
         setState(() {
           _result = result;
           _shownQuery = text;
-          _changes = result.edit == null ? null : DbChanges();
+          // The SQL workspace edits tables; a free query's rows only read.
+          _changes = result.edit == null || _sqlUi ? null : DbChanges();
         });
       }
     } catch (error) {
@@ -822,7 +871,11 @@ class DbBrowserPageState extends State<DbBrowserPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _pgTabs(setTab: (tab) => setState(() => _pgTab = tab)),
-            Expanded(child: SqlWorkspace(key: _sqlKey, engine: session.sql!)),
+            Expanded(child: SqlWorkspace(
+                key: _sqlKey,
+                engine: session.sql!,
+                gate: _gate,
+              )),
           ],
         ),
         _legacyWorkspace(session),

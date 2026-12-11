@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sshbox/src/db/db_session.dart' show DbConnection, DbKind;
+import 'package:sshbox/src/db/safety/risk.dart' as risk show SqlDialect;
+import 'package:sshbox/src/db/safety/safety_gate.dart' hide SqlDialect;
 import 'package:sshbox/src/db/sql_browse.dart';
 import 'package:sshbox/src/db/sql_engine.dart';
 import 'package:sshbox/src/ui/sql/sql_workspace.dart';
@@ -76,10 +79,19 @@ class _Engine implements SqlEngine {
 
 final _key = GlobalKey<SqlWorkspaceState>();
 
+FakeSafetyGate _gate() => FakeSafetyGate(
+  connection: const DbConnection(
+    id: 'db',
+    kind: DbKind.postgres,
+    hostId: 'h',
+    port: 5432,
+  ),
+);
+
 Future<void> _open(
   WidgetTester tester,
   _Engine engine, {
-  SqlWriteGate? gate,
+  DbSafetyGate? gate,
 }) async {
   tester.view.physicalSize = const Size(1200, 900);
   tester.view.devicePixelRatio = 1;
@@ -319,25 +331,19 @@ INSERT INTO "public"."people" DEFAULT VALUES;''');
       tester,
     ) async {
       final e = _Engine(total: 5);
-      final asked = <SqlWrite>[];
-      await _open(
-        tester,
-        e,
-        gate: (w) async {
-          // The transaction has not run when the gate is asked.
-          expect(e.transactions, isEmpty);
-          asked.add(w);
-          return true;
-        },
-      );
+      final gate = _gate();
+      await _open(tester, e, gate: gate);
       await _type(tester, find.text('n2'), 'x');
+      expect(gate.checked, isEmpty);
       await tester.tap(_btn('Save'));
       await tester.pumpAndSettle();
-      expect(asked.single.target, '"public"."people"');
-      expect(asked.single.statements, [
-        '''UPDATE "public"."people" SET "name" = E'x' WHERE "id" = E'2';''',
+      final asked = gate.checked.single;
+      expect(asked.single.text,
+          '''UPDATE "public"."people" SET "name" = E'x' WHERE "id" = E'2';''');
+      expect(asked.single.dialect, risk.SqlDialect.postgres);
+      expect(e.transactions, [
+        [asked.single.text],
       ]);
-      expect(e.transactions, [asked.single.statements]);
       // Read back, nothing left to save.
       expect(e.runs, hasLength(2));
       expect(find.byType(TuiPendingBar), findsNothing);
@@ -348,13 +354,30 @@ INSERT INTO "public"."people" DEFAULT VALUES;''');
       tester,
     ) async {
       final e = _Engine(total: 5);
-      await _open(tester, e, gate: (w) async => false);
+      final gate = _gate()
+        ..result = const GateResult(GateOutcome.cancelled, 'Cancelled');
+      await _open(tester, e, gate: gate);
       await _type(tester, find.text('n2'), 'x');
       await tester.tap(_btn('Save'));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(gate.checked, hasLength(1));
       expect(e.transactions, isEmpty);
       expect(e.runs, hasLength(1));
       expect(find.text('1 unsaved change'), findsOneWidget);
+      expect(find.text('Cancelled'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('browsing is never gated, only saving', (tester) async {
+      final e = _Engine(total: 300);
+      final gate = _gate();
+      await _open(tester, e, gate: gate);
+      await tester.tap(find.byTooltip('Next page'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('id'));
+      await tester.pumpAndSettle();
+      expect(gate.checked, isEmpty);
     });
   });
 

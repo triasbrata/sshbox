@@ -247,17 +247,3 @@ Map<int, String?> duplicateOf(
   for (var c = 0; c < rows[r].length; c++)
     if (!key.contains(c)) c: rows[r][c],
 };
-
-/// What the safety layer is asked before statements that change data go
-/// out: the exact statements and the table they change. True lets them go;
-/// false means the user said no, or could not be asked.
-typedef SqlWriteGate = Future<bool> Function(SqlWrite write);
-
-class SqlWrite {
-  const SqlWrite({required this.statements, required this.target});
-
-  final List<String> statements;
-
-  /// `schema.table`, for the confirmation's words.
-  final String target;
-}

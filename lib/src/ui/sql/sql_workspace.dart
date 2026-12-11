@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../db/db_session.dart' show DbChanges;
+import '../../db/safety/risk.dart' as risk show SqlDialect;
+import '../../db/safety/safety_gate.dart' hide SqlDialect;
 import '../../db/sql_browse.dart';
 import '../../db/sql_engine.dart';
 import '../../telemetry/app_log.dart';
@@ -25,8 +27,9 @@ class SqlWorkspace extends StatefulWidget {
 
   final SqlEngine engine;
 
-  /// Asked before statements that change data are sent. Null lets them go.
-  final SqlWriteGate? gate;
+  /// Asked before statements that change data are sent: each one is a
+  /// planned command. Null lets them go.
+  final DbSafetyGate? gate;
 
   @override
   State<SqlWorkspace> createState() => SqlWorkspaceState();
@@ -365,10 +368,22 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     // exactly what it is.
     final gate = widget.gate;
     if (gate != null) {
-      final ok = await gate(
-        SqlWrite(statements: statements, target: view.qualified),
-      );
-      if (!ok || !mounted) return;
+      final dialect = switch (_d) {
+        SqlDialect.postgres => risk.SqlDialect.postgres,
+        SqlDialect.sqlite => risk.SqlDialect.sqlite,
+        _ => risk.SqlDialect.mysql,
+      };
+      final result = await gate.check([
+        for (final s in statements)
+          PlannedCommand.sql(s, dialect: dialect, affectedRows: 1),
+      ], affectedRows: statements.length);
+      if (!mounted) return;
+      if (!result.allowed) {
+        if (result.message.isNotEmpty) {
+          showToast(context, result.message, type: TuiToastType.warning);
+        }
+        return;
+      }
     }
     appLog.add('action database save');
     setState(() => _running = true);
