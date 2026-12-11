@@ -48,7 +48,7 @@ on:
       only:
         description: Run every job, or one of them alone
         type: choice
-        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape, windows-block, windows-buttons, windows-ssh, macos-drop, linux-2fa, android-2fa, android-link, android-lock, macos-lock, macos-paths, linux-mw, linux-menu, windows-menu, linux-strip, linux-names, macos-names, macos-cycle, macos-focus, linux-wrap, macos-wrap, linux-detach, windows-folder, linux-settings-nav, windows-settings-nav, macos-settings-nav, linux-dup, macos-dup, linux-dupssh, linux-splitssh]
+        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape, windows-block, windows-buttons, windows-ssh, macos-drop, linux-2fa, android-2fa, android-link, android-lock, macos-lock, macos-paths, linux-mw, linux-menu, windows-menu, linux-strip, linux-names, macos-names, macos-cycle, macos-focus, linux-wrap, macos-wrap, linux-detach, windows-folder, linux-settings-nav, windows-settings-nav, macos-settings-nav, linux-dup, macos-dup, linux-dupssh, linux-splitssh, linux-agent]
         default: all
       plain_name:
         description: Linux desktop only, a hand run - run just the smoke tests whose name contains this
@@ -2475,3 +2475,63 @@ jobs:
         timeout-minutes: 25
         run: |
           tools/e2e_desktop.sh linux --name 'split reconnect:'
+
+  # #483: jeansh-agent installed on a host from the release. The real agent is
+  # built three times (the app's own version, an older and a newer), a loopback
+  # server stands in for the release, and the app is built to download from it.
+  # Report-only.
+  desktop-agent:
+    if: ${{ inputs.only == 'linux-agent' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Install the Linux build and Xvfb
+        timeout-minutes: 10
+        uses: ./.github/actions/apt-install
+        with:
+          args: >-
+            -yq --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev
+            liblzma-dev libstdc++-12-dev libsecret-1-dev xvfb dbus-x11 gnome-keyring
+            tmux xclip dunst xdotool openbox x11-utils
+
+      - name: Install the sshd
+        timeout-minutes: 10
+        uses: ./.github/actions/apt-install
+        with:
+          args: -y -qq openssh-server
+
+      - name: Start an sshd for the test
+        run: tools/e2e_sshd.sh
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+
+      - name: Build the agent three times
+        run: |
+          mkdir -p /tmp/agent-e2e
+          for v in 1.2.3 1.0.0 9.0.0; do
+            (cd agent && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+              -ldflags "-s -w -X main.Version=$v" -o "/tmp/agent-e2e/jeansh-agent-$v" .)
+          done
+          chmod -R a+rX /tmp/agent-e2e
+          {
+            echo "AGENT_BIN_NEW=/tmp/agent-e2e/jeansh-agent-1.2.3"
+            echo "AGENT_BIN_OLD=/tmp/agent-e2e/jeansh-agent-1.0.0"
+            echo "AGENT_BIN_NEWER=/tmp/agent-e2e/jeansh-agent-9.0.0"
+          } >>"$GITHUB_ENV"
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: Drive the agent install
+        timeout-minutes: 25
+        run: |
+          tools/e2e_desktop.sh linux --name 'agent install:' \
+            --dart-define=JEANSH_VERSION=1.2.3 \
+            --dart-define=JEANSH_AGENT_BASE=http://127.0.0.1:8483/

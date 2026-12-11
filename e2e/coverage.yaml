@@ -1077,3 +1077,9 @@ split-pane-on-an-ssh-tmux-tab-whose-connection:
   by: integration_test/desktop_smoke_test.dart
   platforms: linux
   why: "three 'split reconnect:' tests on the job's own sshd with a tmux tab, green on Linux (run 48532126661): a dropped tab offers Reconnect and split and splits through tmux, a stopped sshd says Not split and opens nothing, a tmux-off host opens a session in a group; red with the group fallback back (48532132528). macOS, Windows and Android are not covered"
+
+installing-jeansh-agent-on-a-host-ensureagent-asks-once:
+  guard: e2e-desktop
+  by: integration_test/desktop_smoke_test.dart
+  platforms: linux
+  why: "six 'agent install:' tests on the job's own sshd with the real agent and a loopback release, green on Linux (run 48701495956): consent dialog then a 0700 agent reporting the release version, Not now writes nothing and does not ask again, a tampered binary is refused on the host's download and over SFTP, the SFTP path installs, an older agent updates with a toast and a newer one is left alone; red with the hash checks removed (48702056992). macOS, Windows, arm64 and Remove from server are not covered"

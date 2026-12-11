@@ -588,6 +588,17 @@ class LiveSession extends ChangeNotifier {
     return why;
   }
 
+  /// Starts [command] on the host beside the shell, in raw bytes both ways:
+  /// what the jeansh-agent install runs. Throws where the connection is down
+  /// or cannot carry one.
+  Future<CommandChannel> openChannel(String command) async {
+    final session = _session;
+    if (session is! ChannelCapable || !isConnected) {
+      throw const SshSessionException('Not connected.');
+    }
+    return (session as ChannelCapable).open(command);
+  }
+
   ClaudeChat? _chat;
 
   /// The conversation the chat tab shows, made the first time it is asked
