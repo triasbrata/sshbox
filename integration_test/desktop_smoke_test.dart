@@ -4584,15 +4584,15 @@ touch '${done.path}'
   }
 
   Future<void> adeSend(WidgetTester tester, String text) async {
+    await _until(
+      tester,
+      () => find.byType(TuiInput).evaluate().isNotEmpty,
+      "the agent's message box",
+      timeout: const Duration(seconds: 40),
+    );
     final input = find.descendant(
       of: find.byType(TuiInput).last,
       matching: find.byType(EditableText),
-    );
-    await _until(
-      tester,
-      () => input.evaluate().isNotEmpty,
-      "the agent's message box",
-      timeout: const Duration(seconds: 40),
     );
     await tester.enterText(input, text);
     await tester.pump();
