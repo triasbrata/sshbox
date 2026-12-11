@@ -755,7 +755,9 @@ Future<void> _p5(WidgetTester tester) async {
   await _shell(tester, tmux: false);
   expect(_handleKey, findsNothing);
   await _paneMenu(tester, _focused());
-  await _click(tester, await _menuItem(tester, 'Split pane vertically'));
+  // A shell with no tmux has no tmux to split: since #476 its menu offers a
+  // new session beside it, which makes the same group of two shells.
+  await _click(tester, await _menuItem(tester, 'Open a new session beside'));
   await _until(
     tester,
     () => _terminals().length == 2 && _handleKey.evaluate().length == 2,
