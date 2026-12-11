@@ -623,6 +623,35 @@ void main() {
     });
   });
 
+  group('level in the tab', () {
+    test('raising it is free and takes effect at once', () async {
+      final t = make(lvl(1));
+      expect(await t.gate.setLevel(3), isTrue);
+      expect(t.gate.level, 3);
+      await t.gate.check([write]);
+      expect(t.prompter.requests, hasLength(1));
+      // the saved level is the connection's own
+      expect(t.gate.safety.level, 1);
+    });
+
+    test('lowering from 4 or 5 asks the device', () async {
+      final t = make(lvl(5));
+      t.bio.result = BiometricResult.failed;
+      expect(await t.gate.setLevel(1), isFalse);
+      expect(t.gate.level, 5);
+      t.bio.result = BiometricResult.success;
+      expect(await t.gate.setLevel(3), isTrue);
+      expect(t.gate.level, 3);
+      expect(t.bio.asked, hasLength(2));
+    });
+
+    test('lowering from 3 asks nothing', () async {
+      final t = make(lvl(3));
+      expect(await t.gate.setLevel(1), isTrue);
+      expect(t.bio.asked, isEmpty);
+    });
+  });
+
   group('the fake', () {
     test('records what it was asked and answers as told', () async {
       final f = FakeSafetyGate(connection: connectionWith(DbSafety.legacy));

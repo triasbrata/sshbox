@@ -1,4 +1,5 @@
 import '../agent/agent_layout.dart';
+import '../db/safety/safety_prefs.dart';
 import 'duplicate_tab.dart';
 import 'tab_order.dart';
 
@@ -937,6 +938,7 @@ class _SettingsPageState extends State<SettingsPage> {
     'tmux' => const _TmuxClosingSection(),
     'tabs' => const _TabsSection(),
     'git' => const _GitSection(),
+    'database' => const _DatabaseSection(),
     'chat' => const _ChatSection(),
     'local' => const _LocalShellSection(),
     'notifications' => _NotificationsSection(widget.notifyKeys),
@@ -2884,6 +2886,77 @@ class _GitSection extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Safe mode's one app-wide choice: whether levels 4 and 5, and lifting
+/// read-only, ask the device's biometric. Off or unavailable, they ask for the
+/// connection's name typed.
+class _DatabaseSection extends StatefulWidget {
+  const _DatabaseSection({BiometricAuth? biometrics})
+    : biometrics = biometrics ?? const LocalBiometricAuth();
+
+  final BiometricAuth biometrics;
+
+  @override
+  State<_DatabaseSection> createState() => _DatabaseSectionState();
+}
+
+class _DatabaseSectionState extends State<_DatabaseSection> {
+  bool _on = true;
+  bool _touched = false;
+  bool _available = true;
+
+  @override
+  void initState() {
+    super.initState();
+    () async {
+      final on = await DbSafetyPrefs.biometricsEnabled();
+      final available = await widget.biometrics.available();
+      if (mounted) {
+        setState(() {
+          // A switch flipped before the reading came back wins.
+          if (!_touched) _on = on;
+          _available = available;
+        });
+      }
+    }();
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      SettingAnchor(
+        id: 'database.biometrics',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TuiSwitch(
+              label: 'Biometrics for safe mode',
+              logName: 'Biometrics for safe mode',
+              value: _on,
+              onChanged: (v) {
+                setState(() {
+                  _on = v;
+                  _touched = true;
+                });
+                DbSafetyPrefs.setBiometricsEnabled(v);
+              },
+            ),
+            _Note(
+              _available
+                  ? 'Safe-mode levels 4 and 5, destructive commands at those '
+                        'levels, and allowing writes on a read-only connection '
+                        'ask for your fingerprint or face. Off, they ask for '
+                        'the connection name typed instead.'
+                  : 'This device has no fingerprint or face set up, so safe '
+                        'mode asks for the connection name typed instead.',
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
 }
 
 class _ChatSection extends StatelessWidget {

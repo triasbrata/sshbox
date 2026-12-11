@@ -93,6 +93,11 @@ final List<SettingsSection> settingsSections = [
   ),
   const SettingsSection(id: 'git', title: 'Git', summary: 'Tab or drawer'),
   const SettingsSection(
+    id: 'database',
+    title: 'Database',
+    summary: 'Safe mode, biometrics',
+  ),
+  const SettingsSection(
     id: 'chat',
     title: 'Chat',
     summary: 'What sends a message',
@@ -289,6 +294,23 @@ final List<SettingEntry> settingsIndex = [
     'git',
     help: 'a tab beside the shell or a drawer over the terminal',
     keywords: ['tab', 'drawer', 'repository', 'diff', 'commit'],
+  ),
+  const SettingEntry(
+    'database.biometrics',
+    'Biometrics for safe mode',
+    'database',
+    help: 'ask the device\'s fingerprint or face before a protected command',
+    keywords: [
+      'safe mode',
+      'fingerprint',
+      'face id',
+      'touch id',
+      'hello',
+      'biometric',
+      'confirm',
+      'read-only',
+      'production',
+    ],
   ),
   const SettingEntry(
     'chat.send',
