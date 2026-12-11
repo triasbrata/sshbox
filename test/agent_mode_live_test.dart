@@ -512,7 +512,6 @@ Subsystem sftp ${_sftpServer()}
 
       // Stop the editing agent, then open it again from another device.
       await wa.cli.stop('perm', tab!.id);
-      await until(() => !File('${dir.path}/state/args').existsSync() || true);
       await Future<void>.delayed(const Duration(seconds: 2));
       final b = await device();
       final wb = workspaces(b, 'tablet');
