@@ -46,7 +46,8 @@ class AgentChat extends ChangeNotifier {
     this.sessionId,
     this.reconnectDelay = const Duration(seconds: 2),
     this.canReconnect,
-  });
+    int lastSeq = 0,
+  }) : _lastSeq = lastSeq;
 
   final AgentOpen open;
   final String ws;
@@ -81,7 +82,7 @@ class AgentChat extends ChangeNotifier {
   /// The relay's last words about a state of the agent, for the tab chip.
   String? error;
 
-  int _lastSeq = 0;
+  int _lastSeq;
   int get lastSeq => _lastSeq;
 
   bool _disposed = false;
@@ -237,14 +238,11 @@ class AgentChat extends ChangeNotifier {
   bool send(String text) {
     final clean = text.trim();
     if (clean.isEmpty) return false;
+    // A plain string: Claude Code takes it as the text of the message, and so
+    // does every stand-in.
     return _write({
       'type': 'user',
-      'message': {
-        'role': 'user',
-        'content': [
-          {'type': 'text', 'text': clean},
-        ],
-      },
+      'message': {'role': 'user', 'content': clean},
     });
   }
 

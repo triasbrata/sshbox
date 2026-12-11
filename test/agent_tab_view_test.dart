@@ -249,10 +249,7 @@ void main() {
       await tester.tap(find.bySemanticsLabel('Send'));
       await tester.pump(const Duration(milliseconds: 50));
       expect(wire.written, hasLength(1));
-      expect(
-        wire.written.single['message']['content'][0]['text'],
-        'run the tests',
-      );
+      expect(wire.written.single['message']['content'], 'run the tests');
       // Nothing shows until the host echoes it.
       expect(find.text('run the tests'), findsNothing);
       wire.ev({'relay': 'user', 'by': 'mac', 'message': wire.written.single});

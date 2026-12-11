@@ -190,7 +190,7 @@ void main() {
     expect(attach.written, hasLength(1));
     final line = attach.written.single;
     expect(line['type'], 'user');
-    expect(line['message']['content'][0]['text'], 'hello');
+    expect(line['message']['content'], 'hello');
     chat.dispose();
   });
 
