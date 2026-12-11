@@ -11,6 +11,8 @@ import '../session/session_manager.dart' show LiveSession;
 import '../session/terminal_session.dart';
 import 'mongo.dart';
 import 'postgres.dart';
+import 'postgres_engine.dart';
+import 'sql_engine.dart';
 import 'redis.dart';
 import 'wire.dart';
 
@@ -469,6 +471,11 @@ abstract class DbSession {
 
   Future<DbResult> run(String query);
 
+  /// The relational engine behind this session, for the SQL browser's
+  /// structure, paging, transactions, explain and cancel; null for MongoDB
+  /// and Redis.
+  SqlEngine? get sql => null;
+
   /// The query box's hint.
   String get hint;
 
@@ -527,7 +534,12 @@ abstract class DbSession {
         );
       }
       final password = await secrets.read(DbConnection.passwordKey(db.id));
-      return (await over(tunnel, db, password ?? '')).._ssh = ssh;
+      return (await over(
+        tunnel,
+        db,
+        password ?? '',
+        redial: () => (ssh as ForwardCapable).forward(db.address, db.port),
+      )).._ssh = ssh;
     } catch (_) {
       await ssh.dispose();
       rethrow;
@@ -539,8 +551,9 @@ abstract class DbSession {
   static Future<DbSession> over(
     Tunnel tunnel,
     DbConnection db,
-    String password,
-  ) async {
+    String password, {
+    Future<Tunnel> Function()? redial,
+  }) async {
     final user = db.user.isEmpty ? db.kind.user : db.user;
     final database = db.database.isEmpty ? db.kind.database : db.database;
     return switch (db.kind) {
@@ -551,6 +564,7 @@ abstract class DbSession {
           password: password,
           database: database,
         ),
+        redial,
       ),
       DbKind.mongo => _MongoSession(
         await MongoClient.connect(
@@ -626,9 +640,13 @@ String? _cell(Object? value) => switch (value) {
 };
 
 class _PostgresSession extends DbSession {
-  _PostgresSession(this._client);
+  _PostgresSession(this._client, Future<Tunnel> Function()? redial)
+    : sql = PostgresEngine(_client, redial: redial);
 
   final PostgresClient _client;
+
+  @override
+  final SqlEngine sql;
 
   @override
   String get hint => 'SQL, like SELECT * FROM users LIMIT 10;';

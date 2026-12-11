@@ -29,6 +29,10 @@ class PostgresClient {
 
   final Wire _wire;
 
+  /// The backend's pid and secret from BackendKeyData, which a cancel
+  /// request names.
+  (int, int)? cancelKey;
+
   /// Signed in as [user] with scram-sha-256, md5 or a plain password, as
   /// pg_hba.conf asks, to [database], or the one named after [user].
   static Future<PostgresClient> connect(
@@ -72,7 +76,11 @@ class PostgresClient {
       final (type, data) = await _message();
       if (type == 'E') throw DbException(_error(data));
       if (type == 'Z') return;
-      // S (a setting), K (the cancel key) and N (a notice) need nothing.
+      if (type == 'K' && data.length >= 8) {
+        final view = ByteData.sublistView(data);
+        cancelKey = (view.getInt32(0), view.getInt32(4));
+      }
+      // S (a setting) and N (a notice) need nothing.
       if (type != 'R') continue;
       final code = ByteData.sublistView(data).getInt32(0);
       final rest = Uint8List.sublistView(data, 4);
@@ -161,6 +169,22 @@ class PostgresClient {
       }
     }
   });
+
+  /// Asks the server to stop what this connection is running, over [tunnel],
+  /// a new connection to it: a CancelRequest carries the pid and secret and
+  /// nothing else, and the server closes it without a reply.
+  Future<void> cancel(Tunnel tunnel) async {
+    final key = cancelKey;
+    if (key == null) return;
+    final wire = Wire(tunnel);
+    wire.write([
+      ..._int32(16),
+      ..._int32(80877102),
+      ..._int32(key.$1),
+      ..._int32(key.$2),
+    ]);
+    await wire.close();
+  }
 
   Future<void> close() async {
     _send('X', const []);
