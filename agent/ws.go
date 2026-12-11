@@ -8,7 +8,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -54,7 +56,11 @@ func cmdWS(args []string) int {
 		if err != nil {
 			return fail(exitNotFound, "workspace %s not found", id)
 		}
-		os.Stdout.Write(bytes.TrimSpace(b))
+		out, ok := upgradeStored(b)
+		if !ok {
+			return fail(1, "workspace %s is unreadable", id)
+		}
+		os.Stdout.Write(out)
 		fmt.Println()
 		return 0
 	case "put":
@@ -80,7 +86,11 @@ func wsList() int {
 		if err != nil || !json.Valid(b) {
 			continue
 		}
-		docs = append(docs, json.RawMessage(bytes.TrimSpace(b)))
+		out, ok := upgradeStored(b)
+		if !ok {
+			continue
+		}
+		docs = append(docs, json.RawMessage(out))
 	}
 	return printJSON(map[string]any{"workspaces": docs})
 }
@@ -92,7 +102,27 @@ type wsTab struct {
 	Model   *string `json:"model,omitempty"`
 }
 
+// wsProject is a folder with its tabs; a workspace holds any number of them,
+// from anywhere on the host.
+type wsProject struct {
+	ID   string  `json:"id"`
+	Name string  `json:"name"`
+	Path string  `json:"path"`
+	Tabs []wsTab `json:"tabs"`
+}
+
+// wsDoc is schema v2, the only shape ws get / list / put ever return.
 type wsDoc struct {
+	V        int         `json:"v"`
+	ID       string      `json:"id"`
+	Name     string      `json:"name"`
+	Projects []wsProject `json:"projects"`
+	Updated  string      `json:"updated"`
+	By       string      `json:"by"`
+}
+
+// wsDocV1 is the older one-folder shape, still accepted on put and read.
+type wsDocV1 struct {
 	V       int     `json:"v"`
 	ID      string  `json:"id"`
 	Name    string  `json:"name"`
@@ -102,19 +132,101 @@ type wsDoc struct {
 	By      string  `json:"by"`
 }
 
-// validateWS checks the v1 schema and returns the document to store.
-func validateWS(id string, body []byte) (*wsDoc, error) {
+var nonIDChars = regexp.MustCompile(`[^a-z0-9]+`)
+
+// projectFromFolder names the single project a v1 workspace becomes.
+func projectFromFolder(folder string, tabs []wsTab) wsProject {
+	base := filepath.Base(strings.TrimRight(folder, "/"))
+	if base == "." || base == "/" || base == "" {
+		base = folder
+	}
+	id := strings.Trim(nonIDChars.ReplaceAllString(strings.ToLower(base), "-"), "-")
+	if len(id) > 64 {
+		id = strings.Trim(id[:64], "-")
+	}
+	if id == "" {
+		id = "project"
+	}
+	name := base
+	if len(name) > 200 {
+		name = name[:200]
+	}
+	if tabs == nil {
+		tabs = []wsTab{}
+	}
+	return wsProject{ID: id, Name: name, Path: folder, Tabs: tabs}
+}
+
+func (d1 *wsDocV1) upgrade() *wsDoc {
+	return &wsDoc{V: 2, ID: d1.ID, Name: d1.Name, Updated: d1.Updated, By: d1.By,
+		Projects: []wsProject{projectFromFolder(d1.Folder, d1.Tabs)}}
+}
+
+// upgradeStored returns a stored file as v2 JSON, converting a v1 file.
+func upgradeStored(b []byte) ([]byte, bool) {
+	var probe struct {
+		V int `json:"v"`
+	}
+	if json.Unmarshal(b, &probe) != nil {
+		return nil, false
+	}
+	if probe.V != 1 {
+		return bytes.TrimSpace(b), true
+	}
+	var d1 wsDocV1
+	if json.Unmarshal(b, &d1) != nil {
+		return nil, false
+	}
+	out, _ := json.Marshal(d1.upgrade())
+	return out, true
+}
+
+// validPath: an absolute folder or one relative to the login home (~, ~/x).
+func validPath(p string) bool {
+	if p == "" || len(p) > 4096 || strings.ContainsRune(p, 0) {
+		return false
+	}
+	return p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, "/")
+}
+
+func decodeStrict(body []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
-	var d wsDoc
-	if err := dec.Decode(&d); err != nil {
-		return nil, fmt.Errorf("not a workspace v1 document: %v", err)
+	if err := dec.Decode(v); err != nil {
+		return err
 	}
 	if dec.More() {
-		return nil, fmt.Errorf("trailing data after the document")
+		return fmt.Errorf("trailing data after the document")
 	}
-	if d.V != 1 {
-		return nil, fmt.Errorf("v must be 1")
+	return nil
+}
+
+// validateWS accepts schema v1 or v2 and returns the v2 document to store.
+func validateWS(id string, body []byte) (*wsDoc, error) {
+	var probe struct {
+		V int `json:"v"`
+	}
+	if err := json.Unmarshal(body, &probe); err != nil {
+		return nil, fmt.Errorf("not a workspace document: %v", err)
+	}
+	var d *wsDoc
+	switch probe.V {
+	case 1:
+		var d1 wsDocV1
+		if err := decodeStrict(body, &d1); err != nil {
+			return nil, fmt.Errorf("not a workspace v1 document: %v", err)
+		}
+		if !validPath(d1.Folder) {
+			return nil, fmt.Errorf("folder must be an absolute or ~-relative path")
+		}
+		d = d1.upgrade()
+	case 2:
+		d = &wsDoc{}
+		if err := decodeStrict(body, d); err != nil {
+			return nil, fmt.Errorf("not a workspace v2 document: %v", err)
+		}
+	default:
+		return nil, fmt.Errorf("v must be 1 or 2")
 	}
 	if d.ID != id {
 		return nil, fmt.Errorf("id in the document (%q) is not %q", d.ID, id)
@@ -122,29 +234,46 @@ func validateWS(id string, body []byte) (*wsDoc, error) {
 	if d.Name == "" || len(d.Name) > 200 {
 		return nil, fmt.Errorf("name is required (at most 200 bytes)")
 	}
-	if d.Folder == "" || len(d.Folder) > 4096 {
-		return nil, fmt.Errorf("folder is required")
-	}
-	if d.Tabs == nil {
-		d.Tabs = []wsTab{}
-	}
-	seen := map[string]bool{}
-	for _, t := range d.Tabs {
-		if !validID(t.ID) {
-			return nil, fmt.Errorf("tab id %q must match [a-z0-9-]{1,64}", t.ID)
-		}
-		if seen[t.ID] {
-			return nil, fmt.Errorf("tab id %q twice", t.ID)
-		}
-		seen[t.ID] = true
-		if len(t.Name) > 200 {
-			return nil, fmt.Errorf("tab name too long")
-		}
-	}
 	if len(d.By) > 200 {
 		return nil, fmt.Errorf("by too long")
 	}
-	return &d, nil
+	if d.Projects == nil {
+		d.Projects = []wsProject{}
+	}
+	projects, tabIDs := map[string]bool{}, map[string]bool{}
+	for i := range d.Projects {
+		p := &d.Projects[i]
+		if !validID(p.ID) {
+			return nil, fmt.Errorf("project id %q must match [a-z0-9-]{1,64}", p.ID)
+		}
+		if projects[p.ID] {
+			return nil, fmt.Errorf("project id %q twice", p.ID)
+		}
+		projects[p.ID] = true
+		if p.Name == "" || len(p.Name) > 200 {
+			return nil, fmt.Errorf("project %q: name is required (at most 200 bytes)", p.ID)
+		}
+		if !validPath(p.Path) {
+			return nil, fmt.Errorf("project %q: path must be an absolute or ~-relative folder", p.ID)
+		}
+		if p.Tabs == nil {
+			p.Tabs = []wsTab{}
+		}
+		for _, t := range p.Tabs {
+			if !validID(t.ID) {
+				return nil, fmt.Errorf("tab id %q must match [a-z0-9-]{1,64}", t.ID)
+			}
+			if tabIDs[t.ID] {
+				return nil, fmt.Errorf("tab id %q twice in the workspace", t.ID)
+			}
+			tabIDs[t.ID] = true
+			if len(t.Name) > 200 {
+				return nil, fmt.Errorf("tab name too long")
+			}
+		}
+	}
+	d.V = 2
+	return d, nil
 }
 
 func wsPut(id, ifUpdated string, ifSet bool) int {

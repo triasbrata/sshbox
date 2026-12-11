@@ -840,7 +840,7 @@ func TestWorkspaces(t *testing.T) {
 	}
 	var d wsDoc
 	json.Unmarshal([]byte(out), &d)
-	if d.Updated == "" || d.Updated == "x" || len(d.Tabs) != 2 {
+	if d.Updated == "" || d.Updated == "x" || len(d.Projects) != 1 || len(d.Projects[0].Tabs) != 2 {
 		t.Fatalf("stored %+v", d)
 	}
 	// creating again with "new" is a conflict
@@ -870,7 +870,7 @@ func TestWorkspaces(t *testing.T) {
 	}
 	var d2 wsDoc
 	json.Unmarshal([]byte(out2), &d2)
-	if d2.Updated == d.Updated || len(d2.Tabs) != 3 {
+	if d2.Updated == d.Updated || len(d2.Projects[0].Tabs) != 3 {
 		t.Errorf("second put %+v", d2)
 	}
 	cout, code := r.run([]byte(wsDocJSON("ws-1")), "ws", "put", "ws-1", "--if-updated", d.Updated)
@@ -921,14 +921,15 @@ func TestWorkspaceRejectsBadInput(t *testing.T) {
 		t.Error("traversal touched a file outside")
 	}
 	bad := map[string]string{
-		"not json":      `nope`,
-		"wrong version": strings.Replace(wsDocJSON("ws-1"), `"v":1`, `"v":2`, 1),
-		"id mismatch":   wsDocJSON("other"),
-		"no name":       strings.Replace(wsDocJSON("ws-1"), `"name":"blurface"`, `"name":""`, 1),
-		"unknown field": strings.Replace(wsDocJSON("ws-1"), `"by":"tablet"`, `"by":"tablet","x":1`, 1),
-		"tab traversal": wsDocJSON("ws-1", "../x"),
-		"tab twice":     wsDocJSON("ws-1", "a", "a"),
-		"trailing":      wsDocJSON("ws-1") + `{"v":1}`,
+		"not json":           `nope`,
+		"wrong version":      strings.Replace(wsDocJSON("ws-1"), `"v":1`, `"v":3`, 1),
+		"id mismatch":        wsDocJSON("other"),
+		"no name":            strings.Replace(wsDocJSON("ws-1"), `"name":"blurface"`, `"name":""`, 1),
+		"unknown field":      strings.Replace(wsDocJSON("ws-1"), `"by":"tablet"`, `"by":"tablet","x":1`, 1),
+		"tab traversal":      wsDocJSON("ws-1", "../x"),
+		"tab twice":          wsDocJSON("ws-1", "a", "a"),
+		"trailing":           wsDocJSON("ws-1") + `{"v":1}`,
+		"v1 relative folder": strings.Replace(wsDocJSON("ws-1"), `~/dev/blurface-app`, `dev/x`, 1),
 	}
 	for name, body := range bad {
 		if out, code := r.run([]byte(body), "ws", "put", "ws-1"); code != 2 {
@@ -937,6 +938,123 @@ func TestWorkspaceRejectsBadInput(t *testing.T) {
 	}
 	if l, _ := r.run(nil, "ws", "list"); l != `{"workspaces":[]}` {
 		t.Errorf("a refused put left something: %s", l)
+	}
+}
+
+func wsV2JSON(id string, projects ...string) string {
+	return fmt.Sprintf(`{"v":2,"id":%q,"name":"work","projects":[%s],"updated":"x","by":"tablet"}`, id, strings.Join(projects, ","))
+}
+
+func wsProj(id, path string, tabs ...string) string {
+	var ts []string
+	for _, t := range tabs {
+		ts = append(ts, fmt.Sprintf(`{"id":%q,"name":%q,"session":null}`, t, t))
+	}
+	return fmt.Sprintf(`{"id":%q,"name":%q,"path":%q,"tabs":[%s]}`, id, id, path, strings.Join(ts, ","))
+}
+
+// A v1 file on disk reads back as v2 with one project, untouched on disk.
+func TestWorkspaceV1ReadsAsV2(t *testing.T) {
+	r := newRig(t)
+	wsd := filepath.Join(r.home, ".local/share/jeansh/workspaces")
+	os.MkdirAll(wsd, 0o700)
+	v1 := wsDocJSON("old", "a", "b")
+	v1 = strings.Replace(v1, `~/dev/blurface-app`, `/srv/My App_2/`, 1)
+	file := filepath.Join(wsd, "old.json")
+	os.WriteFile(file, []byte(v1), 0o600)
+
+	check := func(label, js string) {
+		var d wsDoc
+		if err := json.Unmarshal([]byte(js), &d); err != nil {
+			t.Fatalf("%s: %v %s", label, err, js)
+		}
+		if d.V != 2 || d.ID != "old" || d.By != "tablet" || d.Updated != "x" || len(d.Projects) != 1 {
+			t.Fatalf("%s: %+v", label, d)
+		}
+		p := d.Projects[0]
+		if p.ID != "my-app-2" || p.Name != "My App_2" || p.Path != "/srv/My App_2/" || len(p.Tabs) != 2 || p.Tabs[0].ID != "a" {
+			t.Errorf("%s: project %+v", label, p)
+		}
+		if strings.Contains(js, `"folder"`) {
+			t.Errorf("%s: v1 field leaked: %s", label, js)
+		}
+	}
+	got, code := r.run(nil, "ws", "get", "old")
+	if code != 0 {
+		t.Fatal(code, got)
+	}
+	check("get", got)
+	l, _ := r.run(nil, "ws", "list")
+	var lst struct{ Workspaces []json.RawMessage }
+	json.Unmarshal([]byte(l), &lst)
+	if len(lst.Workspaces) != 1 {
+		t.Fatalf("list: %s", l)
+	}
+	check("list", string(lst.Workspaces[0]))
+	if b, _ := os.ReadFile(file); string(b) != v1 {
+		t.Error("reading rewrote the v1 file")
+	}
+	// a conditional put against the v1 file's timestamp works, and stores v2
+	out, code := r.run([]byte(wsV2JSON("old", wsProj("p", "~/x", "a"))), "ws", "put", "old", "--if-updated", "x")
+	if code != 0 || !strings.Contains(out, `"v":2`) {
+		t.Fatalf("put over v1: %d %s", code, out)
+	}
+}
+
+func TestWorkspaceV2RoundTrip(t *testing.T) {
+	r := newRig(t)
+	body := wsV2JSON("multi", wsProj("api", "/srv/api", "t1", "t2"), wsProj("web", "~/dev/web", "t3"), wsProj("empty", "~"))
+	out, code := r.run([]byte(body), "ws", "put", "multi", "--if-updated", "new")
+	if code != 0 {
+		t.Fatalf("put: %d %s", code, out)
+	}
+	var d wsDoc
+	json.Unmarshal([]byte(out), &d)
+	if d.V != 2 || len(d.Projects) != 3 || d.Projects[0].Path != "/srv/api" || d.Projects[1].Tabs[0].ID != "t3" ||
+		d.Projects[2].Tabs == nil || d.Updated == "x" {
+		t.Fatalf("stored %+v", d)
+	}
+	if got, _ := r.run(nil, "ws", "get", "multi"); got != out {
+		t.Errorf("get != put:\n%s\n%s", got, out)
+	}
+	// stale timestamp still conflicts on v2
+	if _, code := r.run([]byte(body), "ws", "put", "multi", "--if-updated", "nope"); code != 3 {
+		t.Errorf("stale v2 put: %d", code)
+	}
+	// a v1 put is stored as v2
+	if o, code := r.run([]byte(wsDocJSON("one", "a")), "ws", "put", "one"); code != 0 || !strings.Contains(o, `"projects"`) {
+		t.Errorf("v1 put: %d %s", code, o)
+	}
+}
+
+func TestWorkspaceV2Validation(t *testing.T) {
+	r := newRig(t)
+	bad := map[string]string{
+		"tab id across projects": wsV2JSON("x", wsProj("a", "/a", "t1"), wsProj("b", "/b", "t1")),
+		"project id twice":       wsV2JSON("x", wsProj("a", "/a"), wsProj("a", "/b")),
+		"bad project id":         wsV2JSON("x", wsProj("A_b", "/a")),
+		"relative path":          wsV2JSON("x", wsProj("a", "dev/a")),
+		"empty path":             wsV2JSON("x", wsProj("a", "")),
+		"~user path":             wsV2JSON("x", wsProj("a", "~root/x")),
+		"path not a string":      strings.Replace(wsV2JSON("x", wsProj("a", "/a")), `"path":"/a"`, `"path":42`, 1),
+		"projects not a list":    `{"v":2,"id":"x","name":"n","projects":{},"updated":"","by":""}`,
+		"v1 field in v2":         strings.Replace(wsV2JSON("x", wsProj("a", "/a")), `"by"`, `"folder":"/a","by"`, 1),
+		"tab traversal":          wsV2JSON("x", wsProj("a", "/a", "../t")),
+		"project no name":        strings.Replace(wsV2JSON("x", wsProj("a", "/a")), `"name":"a"`, `"name":""`, 1),
+	}
+	for name, body := range bad {
+		if out, code := r.run([]byte(body), "ws", "put", "x"); code != 2 {
+			t.Errorf("%s accepted: %d %s", name, code, out)
+		}
+	}
+	if l, _ := r.run(nil, "ws", "list"); l != `{"workspaces":[]}` {
+		t.Errorf("a refused put left something: %s", l)
+	}
+	// the same tab id in two different workspaces is fine
+	for _, w := range []string{"w1", "w2"} {
+		if _, code := r.run([]byte(wsV2JSON(w, wsProj("a", "/a", "t1"))), "ws", "put", w); code != 0 {
+			t.Errorf("%s: %d", w, code)
+		}
 	}
 }
 
