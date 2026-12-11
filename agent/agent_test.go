@@ -1171,3 +1171,41 @@ func TestWorkspaceTabPermission(t *testing.T) {
 		t.Error("a refused put left a file")
 	}
 }
+
+// A second start for an agent that holds its lock but is still setting up
+// waits for its meta instead of failing.
+func TestStartWaitsForAgentStillSettingUp(t *testing.T) {
+	r := newRig(t)
+	dir := filepath.Join(r.home, ".local/state/jeansh/agents/w/t")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lk, ok, err := lockFile(filepath.Join(dir, "lock"), true)
+	if err != nil || !ok {
+		t.Fatal("lock", err)
+	}
+	defer lk.Close()
+
+	// slow setup: the meta shows up after a second
+	go func() {
+		time.Sleep(time.Second)
+		os.WriteFile(filepath.Join(dir, "meta.json"), []byte(`{"ws":"w","tab":"t","session_id":"`+sidA+`"}`), 0o600)
+	}()
+	began := time.Now()
+	out, code := r.run(nil, "start", "--ws", "w", "--tab", "t", "--cwd", r.home)
+	if code != 0 || !strings.Contains(out, sidA) || !strings.Contains(out, `"agent":"w/t"`) {
+		t.Fatalf("start while setting up: %d %s", code, out)
+	}
+	if d := time.Since(began); d < 800*time.Millisecond {
+		t.Errorf("returned in %v, before the meta existed", d)
+	}
+
+	// setup that never finishes: an error after the bound, not a hang
+	os.Remove(filepath.Join(dir, "meta.json"))
+	c := r.cmd("start", "--ws", "w", "--tab", "t", "--cwd", r.home)
+	c.Env = append(c.Env, "JEANSH_AGENT_META_WAIT=600ms")
+	b, _ := c.Output()
+	if c.ProcessState.ExitCode() != 1 || !strings.Contains(string(b), "has no meta") {
+		t.Errorf("never-ready: %d %s", c.ProcessState.ExitCode(), b)
+	}
+}
