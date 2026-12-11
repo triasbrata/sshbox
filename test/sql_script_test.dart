@@ -20,6 +20,22 @@ SELECT 'it''s; ok'
     );
   });
 
+  test('a trigger stays whole, CASE … END inside it too', () {
+    const trigger =
+        'CREATE TRIGGER t AFTER INSERT ON a BEGIN '
+        'UPDATE b SET x = CASE WHEN 1 THEN 2 END; INSERT INTO c VALUES (1); END';
+    final all = splitStatements('SELECT 1; $trigger; SELECT 2');
+    expect([for (final x in all) x.text], ['SELECT 1', trigger, 'SELECT 2']);
+    // The cursor anywhere inside the body is in the trigger.
+    final s = 'SELECT 1; $trigger; SELECT 2';
+    expect(statementAt(s, s.indexOf('INSERT INTO c'))!.text, trigger);
+    // A BEGIN outside a trigger splits as usual (a transaction).
+    expect(
+      [for (final x in splitStatements('BEGIN; SELECT 1; END')) x.text],
+      ['BEGIN', 'SELECT 1', 'END'],
+    );
+  });
+
   test('empty and comment-only statements are dropped', () {
     expect(splitStatements(';;  ;\n-- nothing\n;/* x */;'), isEmpty);
     expect(splitStatements(''), isEmpty);

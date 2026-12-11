@@ -13,6 +13,29 @@ List<SqlStatement> splitStatements(String script) {
   final out = <SqlStatement>[];
   var start = 0;
   var i = 0;
+  // A trigger's body is BEGIN … END with its own `;`s and CASE … END inside:
+  // the statement is not over until that END.
+  var depth = 0;
+  var trigger = false;
+  var wordStart = -1;
+  void word(String w) {
+    final up = w.toUpperCase();
+    if (up == 'TRIGGER') {
+      trigger = true;
+    } else if (trigger && (up == 'BEGIN' || up == 'CASE')) {
+      depth++;
+    } else if (trigger && up == 'END' && depth > 0) {
+      depth--;
+    }
+  }
+
+  void endWord(int at) {
+    if (wordStart >= 0) {
+      word(script.substring(wordStart, at));
+      wordStart = -1;
+    }
+  }
+
   void cut(int end) {
     final raw = script.substring(start, end);
     final text = raw.trim();
@@ -29,6 +52,13 @@ List<SqlStatement> splitStatements(String script) {
   while (i < script.length) {
     final c = script[i];
     final next = i + 1 < script.length ? script[i + 1] : '';
+    if (RegExp('[A-Za-z_]').hasMatch(c) ||
+        (wordStart >= 0 && RegExp(r'[0-9$]').hasMatch(c))) {
+      if (wordStart < 0) wordStart = i;
+      i++;
+      continue;
+    }
+    endWord(i);
     if (c == "'" || c == '"' || c == '`') {
       i = _skipQuoted(script, i, c);
     } else if (c == '-' && next == '-') {
@@ -45,14 +75,16 @@ List<SqlStatement> splitStatements(String script) {
         final close = script.indexOf(tag, i + tag.length);
         i = close < 0 ? script.length : close + tag.length;
       }
-    } else if (c == ';') {
+    } else if (c == ';' && depth == 0) {
       cut(i);
       start = i + 1;
+      trigger = false;
       i++;
     } else {
       i++;
     }
   }
+  endWord(script.length);
   cut(script.length);
   return out;
 }
