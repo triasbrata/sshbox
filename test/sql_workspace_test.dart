@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/db/db_session.dart' show DbConnection, DbKind;
 import 'package:sshbox/src/db/safety/risk.dart' as risk show SqlDialect;
 import 'package:sshbox/src/db/safety/safety_gate.dart' hide SqlDialect;
-import 'package:sshbox/src/db/sql_browse.dart';
 import 'package:sshbox/src/db/sql_engine.dart';
 import 'package:sshbox/src/ui/sql/sql_workspace.dart';
 import 'package:sshbox/src/ui/toast.dart';

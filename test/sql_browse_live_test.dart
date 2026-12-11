@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/db/sql_browse.dart';
 import 'package:sshbox/src/db/sql_engine.dart';
-import 'package:sshbox/src/session/terminal_session.dart';
 
 /// The SQL browser's queries against a real PostgreSQL: set JEANSH_SQL_PG_HOST
 /// (and JEANSH_SQL_PG_PORT) to one, for instance a throwaway container.

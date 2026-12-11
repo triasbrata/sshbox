@@ -263,8 +263,9 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
         _ms = watch.elapsedMilliseconds;
         _changes = null;
         _sel = null;
-        if (_total.exact && _hasMore && !view.filtered)
+        if (_total.exact && _hasMore && !view.filtered) {
           _total = const SqlTotal.unknown();
+        }
         _settle();
         _targetFor();
       });
@@ -286,8 +287,9 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     try {
       final sets = await widget.engine.run(view.countQuery);
       final n = int.tryParse(sets.last.rows.firstOrNull?.firstOrNull ?? '');
-      if (mounted && n != null)
+      if (mounted && n != null) {
         setState(() => _total = SqlTotal(n, exact: true));
+      }
     } catch (error) {
       if (mounted) showToast(context, '$error', type: TuiToastType.error);
     }
@@ -924,7 +926,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
         if (canJump)
           TuiButton(
             key: ValueKey('fk-jump-$name'),
-            label: value!,
+            label: value,
             logName: 'Open referenced row',
             variant: TuiButtonVariant.ghost,
             onPressed: () => unawaited(
