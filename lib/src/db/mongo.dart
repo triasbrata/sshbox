@@ -201,6 +201,9 @@ void _element(BytesBuilder out, String key, Object? value) {
       out.add(_int32(int.parse(number)));
     case {r'$numberDouble': String number}:
       _element(out, key, double.parse(number));
+    case {r'$numberDecimal': String number}:
+      head(0x13);
+      out.add(_decimal128(number));
     case {r'$binary': {'base64': String data, 'subType': String type}}:
       head(0x05);
       final bytes = base64.decode(data);
@@ -229,6 +232,44 @@ void _element(BytesBuilder out, String key, Object? value) {
     default:
       throw DbException('Cannot send ${value.runtimeType} to MongoDB.');
   }
+}
+
+/// A Decimal128 from the text [bsonDecode] reads it as: `1.5`, `-0.001`,
+/// `1E+2`, `NaN`, `Infinity`. Throws a [DbException] for a number it cannot
+/// hold (more than 34 digits, or an exponent out of range).
+Uint8List _decimal128(String text) {
+  final t = text.trim();
+  BigInt bits;
+  final lower = t.toLowerCase();
+  if (lower == 'nan') {
+    bits = BigInt.from(0x1F) << 122;
+  } else if (lower == 'infinity' || lower == '+infinity' || lower == '-infinity') {
+    bits = BigInt.from(0x1E) << 122;
+    if (lower.startsWith('-')) bits |= BigInt.one << 127;
+  } else {
+    final m = RegExp(r'^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$').firstMatch(t);
+    if (m == null || ((m[2] ?? '').isEmpty && (m[3] ?? '').isEmpty)) {
+      throw DbException('"$text" is not a Decimal128.');
+    }
+    final whole = m[2] ?? '';
+    final fraction = m[3] ?? '';
+    var digits = '$whole$fraction'.replaceFirst(RegExp(r'^0+(?=\d)'), '');
+    if (digits.isEmpty) digits = '0';
+    if (digits.length > 34) {
+      throw DbException('"$text" has more than 34 digits.');
+    }
+    final exponent = (int.tryParse(m[4] ?? '0') ?? 0) - fraction.length + 6176;
+    if (exponent < 0 || exponent > 12287) {
+      throw DbException('"$text" is out of Decimal128\'s range.');
+    }
+    bits = (BigInt.from(exponent) << 113) | BigInt.parse(digits);
+    if (m[1] == '-') bits |= BigInt.one << 127;
+  }
+  final out = Uint8List(16);
+  for (var i = 0; i < 16; i++) {
+    out[i] = ((bits >> (8 * i)) & BigInt.from(0xFF)).toInt();
+  }
+  return out;
 }
 
 Uint8List _int32(int value) =>

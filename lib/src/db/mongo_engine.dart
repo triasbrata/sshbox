@@ -134,6 +134,22 @@ class MongoWriteResult {
   final int modified;
 }
 
+/// What a command typed into the Aggregate or Command tab gave back.
+class MongoCommandResult {
+  const MongoCommandResult({
+    required this.documents,
+    required this.note,
+    this.ms = 0,
+  });
+
+  /// The documents of the reply's cursor, or the reply itself.
+  final List<Map<String, Object?>> documents;
+
+  /// `3 documents`, `3 documents, more on the server`, or `OK`.
+  final String note;
+  final int ms;
+}
+
 String idKey(Object? id) => jsonEncode(id);
 
 /// MongoDB's reads and its write commands, over any [MongoRun]. The writes
@@ -327,6 +343,36 @@ class MongoEngine {
     return MongoWriteResult(
       n: n is num ? n.toInt() : 0,
       modified: modified is num ? modified.toInt() : 0,
+    );
+  }
+
+  /// Runs a command typed by the user and reads its reply the way the old
+  /// Command tab did: a cursor's first batch, or the reply as one document.
+  Future<MongoCommandResult> runCommand(
+    String db,
+    Map<String, Object?> command,
+  ) async {
+    final watch = Stopwatch()..start();
+    final reply = await _run(db, command);
+    watch.stop();
+    final List<Object?> found;
+    final String note;
+    if (reply['cursor'] case {'id': final id} && final Map cursor) {
+      found = (cursor['firstBatch'] ?? cursor['nextBatch']) as List? ?? [];
+      note =
+          '${found.length} document${found.length == 1 ? '' : 's'}'
+          '${id == 0 ? '' : ', more on the server'}';
+    } else {
+      found = [reply];
+      note = 'OK';
+    }
+    return MongoCommandResult(
+      documents: [
+        for (final d in found)
+          if (d is Map<String, Object?>) d,
+      ],
+      note: note,
+      ms: watch.elapsedMilliseconds,
     );
   }
 

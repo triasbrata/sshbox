@@ -143,7 +143,45 @@ class FakeMongo {
           },
           'ok': 1,
         };
+      case 'drop':
+        if (!(data[db] ?? {}).containsKey(coll)) {
+          throw const DbException('ns not found');
+        }
+        data[db]!.remove(coll);
+        return {'ok': 1};
       case 'aggregate':
+        final pipeline = (cmd['pipeline'] as List).cast<Map>();
+        if (pipeline.isNotEmpty &&
+            !pipeline.first.containsKey(r'$indexStats')) {
+          var rows = docs().map(_copy).toList();
+          for (final stage in pipeline) {
+            final op = stage.keys.first;
+            final arg = stage[op];
+            switch (op) {
+              case r'$match':
+                rows = rows
+                    .where(
+                      (d) => matches(d, (arg as Map).cast<String, Object?>()),
+                    )
+                    .toList();
+              case r'$limit':
+                rows = rows.take(arg as int).toList();
+              case r'$count':
+                rows = [
+                  {arg as String: rows.length},
+                ];
+              case r'$out':
+                (data[db] ??= {})[arg as String] = rows;
+                rows = [];
+              default:
+                throw DbException('FakeMongo: no stage $op');
+            }
+          }
+          return {
+            'cursor': {'firstBatch': rows, 'id': 0},
+            'ok': 1,
+          };
+        }
         if (failIndexStats) throw const DbException('not allowed');
         final list = _indexes(db, coll as String);
         return {
