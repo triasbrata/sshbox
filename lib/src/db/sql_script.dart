@@ -13,6 +13,29 @@ List<SqlStatement> splitStatements(String script) {
   final out = <SqlStatement>[];
   var start = 0;
   var i = 0;
+  // A trigger's body is BEGIN … END with its own `;`s and CASE … END inside:
+  // the statement is not over until that END.
+  var depth = 0;
+  var trigger = false;
+  var wordStart = -1;
+  void word(String w) {
+    final up = w.toUpperCase();
+    if (up == 'TRIGGER') {
+      trigger = true;
+    } else if (trigger && (up == 'BEGIN' || up == 'CASE')) {
+      depth++;
+    } else if (trigger && up == 'END' && depth > 0) {
+      depth--;
+    }
+  }
+
+  void endWord(int at) {
+    if (wordStart >= 0) {
+      word(script.substring(wordStart, at));
+      wordStart = -1;
+    }
+  }
+
   void cut(int end) {
     final raw = script.substring(start, end);
     final text = raw.trim();
@@ -29,6 +52,13 @@ List<SqlStatement> splitStatements(String script) {
   while (i < script.length) {
     final c = script[i];
     final next = i + 1 < script.length ? script[i + 1] : '';
+    if (RegExp('[A-Za-z_]').hasMatch(c) ||
+        (wordStart >= 0 && RegExp(r'[0-9$]').hasMatch(c))) {
+      if (wordStart < 0) wordStart = i;
+      i++;
+      continue;
+    }
+    endWord(i);
     if (c == "'" || c == '"' || c == '`') {
       i = _skipQuoted(script, i, c);
     } else if (c == '-' && next == '-') {
@@ -45,14 +75,16 @@ List<SqlStatement> splitStatements(String script) {
         final close = script.indexOf(tag, i + tag.length);
         i = close < 0 ? script.length : close + tag.length;
       }
-    } else if (c == ';') {
+    } else if (c == ';' && depth == 0) {
       cut(i);
       start = i + 1;
+      trigger = false;
       i++;
     } else {
       i++;
     }
   }
+  endWord(script.length);
   cut(script.length);
   return out;
 }
@@ -169,4 +201,32 @@ List<SqlStatement> toRun(
   // last place it appears that the statement reaches.
   final at = statement.indexOf(token);
   return at < 0 ? null : (start: at, end: at + token.length);
+}
+
+/// The one table a plain `SELECT … FROM [schema.]table [WHERE|ORDER|GROUP|
+/// LIMIT…]` reads, as written with its quotes taken off (`public.users`);
+/// null for a join, a comma list, a subquery, a CTE or anything else whose
+/// rows are not one table's.
+String? singleTableOf(String statement) {
+  final m = RegExp(
+    r'^\s*select\s[\s\S]+?\sfrom\s+((?:[`"\[]?[\w$ ]+[`"\]]?\.)*[`"\[]?[\w$]+[`"\]]?)'
+    r'(?:\s+(?:as\s+)?\w+)?\s*(?:$|;|\s(?:where|order|group|limit|offset|having|fetch|for)\b)',
+    caseSensitive: false,
+  ).firstMatch(statement);
+  if (m == null) return null;
+  // Anything the match could not see past: a join or a comma in the FROM.
+  final rest = statement.substring(m.start, m.end).toLowerCase();
+  if (RegExp(r'\b(join|union|intersect|except)\b').hasMatch(rest) ||
+      RegExp(
+        r'^\s*select\s+[\s\S]*\(\s*select\b',
+        caseSensitive: false,
+      ).hasMatch(statement) ||
+      RegExp(
+        r'\sfrom\s+[^\s,]+\s*,',
+        caseSensitive: false,
+      ).hasMatch(statement) ||
+      statement.toLowerCase().contains(' union ')) {
+    return null;
+  }
+  return m.group(1)!.replaceAll(RegExp(r'[`"\[\]]'), '');
 }

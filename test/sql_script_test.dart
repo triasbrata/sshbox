@@ -20,6 +20,22 @@ SELECT 'it''s; ok'
     );
   });
 
+  test('a trigger stays whole, CASE … END inside it too', () {
+    const trigger =
+        'CREATE TRIGGER t AFTER INSERT ON a BEGIN '
+        'UPDATE b SET x = CASE WHEN 1 THEN 2 END; INSERT INTO c VALUES (1); END';
+    final all = splitStatements('SELECT 1; $trigger; SELECT 2');
+    expect([for (final x in all) x.text], ['SELECT 1', trigger, 'SELECT 2']);
+    // The cursor anywhere inside the body is in the trigger.
+    final s = 'SELECT 1; $trigger; SELECT 2';
+    expect(statementAt(s, s.indexOf('INSERT INTO c'))!.text, trigger);
+    // A BEGIN outside a trigger splits as usual (a transaction).
+    expect(
+      [for (final x in splitStatements('BEGIN; SELECT 1; END')) x.text],
+      ['BEGIN', 'SELECT 1', 'END'],
+    );
+  });
+
   test('empty and comment-only statements are dropped', () {
     expect(splitStatements(';;  ;\n-- nothing\n;/* x */;'), isEmpty);
     expect(splitStatements(''), isEmpty);
@@ -94,6 +110,30 @@ SELECT 'it''s; ok'
     });
     test('nothing to point at', () {
       expect(errorRange('connection refused', 'SELECT 1'), isNull);
+    });
+  });
+
+  group('the table a SELECT reads', () {
+    String? t(String s) => singleTableOf(s);
+    test('one table, with or without schema, quotes or an alias', () {
+      expect(t('SELECT * FROM users'), 'users');
+      expect(
+        t('select id, name from public.users u where id > 1'),
+        'public.users',
+      );
+      expect(
+        t('SELECT * FROM "public"."users" ORDER BY 1 LIMIT 5;'),
+        'public.users',
+      );
+      expect(t('SELECT * FROM `shop`.`orders` AS o'), 'shop.orders');
+    });
+    test('not a join, a list, a union or a subquery', () {
+      expect(t('SELECT * FROM a JOIN b ON a.id = b.id'), isNull);
+      expect(t('SELECT * FROM a, b'), isNull);
+      expect(t('SELECT * FROM a UNION SELECT * FROM b'), isNull);
+      expect(t('SELECT (SELECT 1) FROM a'), isNull);
+      expect(t('SELECT 1'), isNull);
+      expect(t('UPDATE a SET x = 1'), isNull);
     });
   });
 }

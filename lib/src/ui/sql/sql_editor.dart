@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,11 +8,10 @@ import '../../db/safety/risk.dart' as risk show SqlDialect;
 import '../../db/safety/safety_gate.dart' hide SqlDialect;
 import '../../db/sql_complete.dart';
 import '../../db/sql_engine.dart';
-import '../../db/sql_export.dart';
 import '../../db/sql_script.dart';
 import '../../db/wire.dart' show DbException;
 import '../../telemetry/app_log.dart';
-import '../file_download.dart' show saveDownloadedFile;
+import 'sql_export_dialog.dart';
 import '../text_size.dart';
 import '../toast.dart';
 import '../tui.dart';
@@ -247,7 +245,7 @@ class SqlEditorState extends State<SqlEditor> {
     final c = classifyCommand(
       PlannedCommand.sql(ran.sql, dialect: _riskDialect),
     );
-    await h.add(
+    await h.record(
       HistoryEntry(
         at: DateTime.now(),
         connectionId: widget.connectionId,
@@ -278,43 +276,6 @@ class SqlEditorState extends State<SqlEditor> {
       _text.text = picked;
       _focus.requestFocus();
     }
-  }
-
-  Future<void> _export(SqlResultSet set) async {
-    final format = await showDialog<SqlExportFormat>(
-      context: context,
-      builder: (context) => TuiDialog(
-        title: 'Export this result',
-        actions: [
-          TuiButton(
-            label: 'Cancel',
-            logName: 'Cancel',
-            variant: TuiButtonVariant.ghost,
-            onPressed: () => Navigator.of(context).pop(),
-          ),
-        ],
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (final f in SqlExportFormat.values)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: TuiButton(
-                  key: ValueKey('export-${f.name}'),
-                  label: f.label,
-                  logName: 'Export ${f.label}',
-                  variant: TuiButtonVariant.ghost,
-                  onPressed: () => Navigator.of(context).pop(f),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-    if (format == null || !mounted) return;
-    final text = export(format, widget.engine.dialect, 'table_name', set);
-    await exportText(context, text, 'result.${format.extension}');
   }
 
   @override
@@ -497,7 +458,14 @@ class SqlEditorState extends State<SqlEditor> {
               label: 'Export',
               logName: 'Export',
               variant: TuiButtonVariant.ghost,
-              onPressed: () => _export(set),
+              onPressed: () => unawaited(
+                exportResult(
+                  context,
+                  widget.engine.dialect,
+                  set,
+                  table: singleTableOf(r.sql),
+                ),
+              ),
             ),
         ],
       ),
@@ -548,23 +516,6 @@ class SqlEditorState extends State<SqlEditor> {
         ),
       ],
     );
-  }
-}
-
-/// Where an export goes: the OS's save dialog, from a file of the app's own.
-Future<void> exportText(BuildContext context, String text, String name) async {
-  final dir = await Directory.systemTemp.createTemp('jeansh-export');
-  final file = File('${dir.path}/$name');
-  try {
-    await file.writeAsString(text);
-    final saved = await saveDownloadedFile(file.path, name, (_) async => true);
-    if (context.mounted && saved != null) showToast(context, 'Saved $name');
-  } on Object catch (e) {
-    if (context.mounted) {
-      showToast(context, 'Could not save $name: $e', type: TuiToastType.error);
-    }
-  } finally {
-    await dir.delete(recursive: true);
   }
 }
 

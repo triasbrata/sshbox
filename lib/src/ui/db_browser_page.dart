@@ -282,6 +282,7 @@ class DbBrowserPageState extends State<DbBrowserPage> {
     connection: widget.db,
     label: widget.title,
     prompter: DialogGatePrompter(() => context),
+    audit: _history,
   );
 
   /// What the session was last told about writing, so a change in the gate
