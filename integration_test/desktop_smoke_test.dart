@@ -5482,6 +5482,15 @@ touch '${done.path}'
         'zed to show as stopped',
         timeout: const Duration(seconds: 40),
       );
+      // Nothing in the page holds the focus now, as after a click on blank
+      // space: it falls to the route's own scope.
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        FocusManager.instance.primaryFocus,
+        isA<FocusScopeNode>(),
+        reason: 'the focus is not on a scope, so this proves nothing',
+      );
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
