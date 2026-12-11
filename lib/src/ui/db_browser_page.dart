@@ -9,6 +9,7 @@ import '../data/known_host_store.dart' show HostKeyCheck;
 import '../db/db_session.dart';
 import '../platform.dart';
 import 'connect_sheet.dart';
+import 'db_cell_editor.dart';
 import 'right_click.dart';
 import 'terminal_page.dart' show ConnectionError, openUrl;
 import 'toast.dart';
@@ -1406,7 +1407,7 @@ class _ResultGrid extends StatefulWidget {
     final unset = isNew && !changes.added[d].containsKey(c);
     final picked = await showDialog<(String?,)>(
       context: context,
-      builder: (context) => _CellEditor(
+      builder: (context) => DbCellEditor(
         column: result.columns[c],
         value: isNew ? changes.added[d][c] : changes.value(result.rows, r, c),
         hint: unset ? edit.unset : 'NULL',
@@ -1586,80 +1587,6 @@ class _ResultGridState extends State<_ResultGrid> {
       onLongPressStart: (details) => menuAt(details.globalPosition),
       onSecondaryTapUp: rightClick(menuAt),
       child: grid,
-    );
-  }
-}
-
-/// A cell's new value: what is typed, or NULL where there is one. It pops a
-/// record of one, so a NULL is told apart from Cancel's null.
-class _CellEditor extends StatefulWidget {
-  const _CellEditor({
-    required this.column,
-    required this.value,
-    required this.hint,
-    required this.nulls,
-  });
-
-  final String column;
-  final String? value;
-
-  /// What an empty box stands for: NULL, or a new row's untouched cell.
-  final String hint;
-
-  /// Whether the value can be NULL.
-  final bool nulls;
-
-  @override
-  State<_CellEditor> createState() => _CellEditorState();
-}
-
-class _CellEditorState extends State<_CellEditor> {
-  late final _text = TextEditingController(text: widget.value);
-
-  @override
-  void dispose() {
-    _text.dispose();
-    super.dispose();
-  }
-
-  void _ok() => Navigator.of(context).pop(
-    // An empty box left empty keeps what it stood for.
-    widget.value == null && _text.text.isEmpty ? null : (_text.text,),
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    // One line, where Enter is OK, unless the value has more: a one-line
-    // box takes line breaks out of what is edited in it.
-    final lines = widget.value?.contains('\n') ?? false;
-    return TuiDialog(
-      title: 'edit cell',
-      maxWidth: 420,
-      actions: [
-        TuiButton(
-          label: 'Cancel', logName: 'Cancel',
-          variant: TuiButtonVariant.ghost,
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        if (widget.nulls)
-          TuiButton(
-            label: 'Set NULL', logName: 'Set NULL',
-            variant: TuiButtonVariant.ghost,
-            onPressed: () => Navigator.of(context).pop((null,)),
-          ),
-        TuiButton(label: 'OK', logName: 'OK', onPressed: _ok),
-      ],
-      child: TuiField(
-        label: widget.column,
-        controller: _text,
-        autofocus: true,
-        minLines: 1,
-        maxLines: lines ? 8 : 1,
-        autocorrect: false,
-        enableSuggestions: false,
-        onSubmitted: lines ? null : (_) => _ok(),
-        hint: widget.hint,
-      ),
     );
   }
 }

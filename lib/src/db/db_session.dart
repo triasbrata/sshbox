@@ -242,6 +242,8 @@ class DbEdit {
     this.nulls = true,
     this.adds = true,
     this.unset = 'DEFAULT',
+    this.preview,
+    this.keys = const {},
   });
 
   /// Makes the changes: null once all are made, or why one was not after
@@ -259,6 +261,15 @@ class DbEdit {
 
   /// What a new row's cell shows until it is given a value.
   final String unset;
+
+  /// The exact statements [save] would send for [changes], in the order
+  /// they run, so the user reads them before they are sent. Null where the
+  /// engine cannot say.
+  final List<String> Function(DbChanges changes)? preview;
+
+  /// The result columns that hold the primary key: a duplicated row leaves
+  /// them to the database.
+  final Set<int> keys;
 }
 
 /// A table a result's rows can be edited in: PostgreSQL's, when every
@@ -314,7 +325,11 @@ class DbChanges {
   /// The statements that make these changes to [rows] in [table], to run
   /// as one transaction: deletes, updates, then inserts, each row found by
   /// its primary key as it was read.
-  String sql(DbTable table, List<List<String?>> rows) {
+  String sql(DbTable table, List<List<String?>> rows) =>
+      statements(table, rows).join('\n');
+
+  /// [sql], one statement to an entry.
+  List<String> statements(DbTable table, List<List<String?>> rows) {
     String where(int r) => [
       for (final c in table.key)
         '${table.columns[c]} = ${pgLiteral(rows[r][c])}',
@@ -332,7 +347,7 @@ class DbChanges {
             : 'INSERT INTO ${table.name} '
                   '(${[for (final c in cells.keys) table.columns[c]].join(', ')}) '
                   'VALUES (${cells.values.map(pgLiteral).join(', ')});',
-    ].join('\n');
+    ];
   }
 }
 
@@ -400,13 +415,7 @@ String postgresFilterQuery({
   if (table.isEmpty) {
     throw const DbException('Tap a table in the list to filter it.');
   }
-  final where = [
-    for (final (index, filter) in filters.indexed)
-      // A row with nothing filled in asks nothing: the Filters tab always
-      // holds one, so a table tapped reads it whole.
-      if (filter.on && !(filter.column.isEmpty && filter.value.isEmpty))
-        _pgCondition(index + 1, filter),
-  ];
+  final where = pgConditions(filters);
   final name = schema.isEmpty
       ? pgIdentifier(table)
       : '${pgIdentifier(schema)}.${pgIdentifier(table)}';
@@ -414,6 +423,15 @@ String postgresFilterQuery({
       '${where.isEmpty ? '' : ' WHERE ${where.join(any ? ' OR ' : ' AND ')}'}'
       ' LIMIT $limit;';
 }
+
+/// Each ticked row of [filters] as a condition, in order. A row with nothing
+/// filled in asks nothing. Throws a [DbException] naming the row that is half
+/// filled in.
+List<String> pgConditions(List<PgFilter> filters) => [
+  for (final (index, filter) in filters.indexed)
+    if (filter.on && !(filter.column.isEmpty && filter.value.isEmpty))
+      _pgCondition(index + 1, filter),
+];
 
 String _pgCondition(int row, PgFilter filter) {
   if (filter.column.isEmpty) {
@@ -726,7 +744,8 @@ class _PostgresSession extends DbSession {
       return DbEdit((changes) async {
         await _client.query(changes.sql(target, result.rows));
         return null;
-      });
+      }, preview: (changes) => changes.statements(target, result.rows),
+          keys: target.key.toSet());
     } on DbException {
       return null;
     }

@@ -2,7 +2,8 @@
 // lib/components/tui_data_grid.dart. MIT License, Copyright (c) 2026 TUI-Termul: see
 // LICENSE beside this file.
 //
-// As upstream.
+// As upstream, plus Jeansh's additions for the SQL browser: header sort,
+// a menu per row, and the selected row.
 
 import 'dart:convert';
 import 'dart:math' as math;
@@ -62,6 +63,11 @@ class TuiDataGrid extends StatelessWidget {
     this.readOnly = false,
     this.errorBanner,
     this.minColumnWidth = 100,
+    this.sortColumn,
+    this.sortDesc = false,
+    this.onSort,
+    this.onRowMenu,
+    this.selectedRow,
   });
 
   final List<TuiDataGridColumn> columns;
@@ -76,6 +82,18 @@ class TuiDataGrid extends StatelessWidget {
   final bool readOnly;
   final String? errorBanner;
   final double minColumnWidth;
+
+  /// The column the rows are ordered by, and which way: its header shows an
+  /// arrow. A tap on a header calls [onSort] with the column's index.
+  final int? sortColumn;
+  final bool sortDesc;
+  final ValueChanged<int>? onSort;
+
+  /// A long press or a right-click on a row, where it was made.
+  final void Function(int row, Offset at)? onRowMenu;
+
+  /// The row the detail panel shows, marked in the grid.
+  final int? selectedRow;
 
   List<double> get _widths => [
     for (final c in columns) math.max(c.width, minColumnWidth),
@@ -114,7 +132,13 @@ class TuiDataGrid extends StatelessWidget {
                 width: tableWidth,
                 child: Column(
                   children: [
-                    _HeaderRow(columns: columns, widths: widths),
+                    _HeaderRow(
+                      columns: columns,
+                      widths: widths,
+                      sortColumn: sortColumn,
+                      sortDesc: sortDesc,
+                      onSort: onSort,
+                    ),
                     Divider(height: 1, thickness: 1, color: p.border),
                     Expanded(
                       child: ListView.builder(
@@ -128,6 +152,8 @@ class TuiDataGrid extends StatelessWidget {
                           readOnly: readOnly,
                           onSelect: onSelect,
                           onCellTap: onCellTap,
+                          onRowMenu: onRowMenu,
+                          marked: selectedRow == r,
                         ),
                       ),
                     ),
@@ -143,10 +169,19 @@ class TuiDataGrid extends StatelessWidget {
 }
 
 class _HeaderRow extends StatelessWidget {
-  const _HeaderRow({required this.columns, required this.widths});
+  const _HeaderRow({
+    required this.columns,
+    required this.widths,
+    this.sortColumn,
+    this.sortDesc = false,
+    this.onSort,
+  });
 
   final List<TuiDataGridColumn> columns;
   final List<double> widths;
+  final int? sortColumn;
+  final bool sortDesc;
+  final ValueChanged<int>? onSort;
 
   @override
   Widget build(BuildContext context) {
@@ -158,21 +193,36 @@ class _HeaderRow extends StatelessWidget {
           for (var i = 0; i < columns.length; i++)
             SizedBox(
               width: widths[i],
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 8,
-                ),
-                child: Text(
-                  columns[i].label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: TermulFonts.mono,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
-                    letterSpacing: 0.3,
-                    color: p.accent,
+              child: InkWell(
+                onTap: onSort == null ? null : () => onSort!(i),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          columns[i].label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: TermulFonts.mono,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                            letterSpacing: 0.3,
+                            color: p.accent,
+                          ),
+                        ),
+                      ),
+                      if (sortColumn == i)
+                        Text(
+                          sortDesc ? '▼' : '▲',
+                          key: ValueKey('sort-${sortDesc ? 'desc' : 'asc'}'),
+                          style: TextStyle(fontSize: 9, color: p.accent),
+                        ),
+                    ],
                   ),
                 ),
               ),
@@ -193,8 +243,12 @@ class _DataRow extends StatelessWidget {
     required this.readOnly,
     this.onSelect,
     this.onCellTap,
+    this.onRowMenu,
+    this.marked = false,
   });
 
+  final void Function(int row, Offset at)? onRowMenu;
+  final bool marked;
   final int rowIndex;
   final TuiDataGridRow row;
   final List<TuiDataGridColumn> columns;
@@ -209,13 +263,16 @@ class _DataRow extends StatelessWidget {
     final p = TermulThemeData.of(context).palette;
 
     Color? bg;
+    if (marked) {
+      bg = p.selection.withValues(alpha: 0.5);
+    }
     if (row.deleted) {
       bg = p.red.withValues(alpha: p.isLight ? 0.06 : 0.12);
     } else if (row.isNew) {
       bg = p.accent.withValues(alpha: p.isLight ? 0.05 : 0.1);
     }
 
-    return DecoratedBox(
+    Widget line = DecoratedBox(
       decoration: BoxDecoration(
         color: bg,
         border: Border(
@@ -246,6 +303,16 @@ class _DataRow extends StatelessWidget {
         ],
       ),
     );
+    final menu = onRowMenu;
+    if (menu != null) {
+      line = GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onLongPressStart: (d) => menu(rowIndex, d.globalPosition),
+        onSecondaryTapUp: (d) => menu(rowIndex, d.globalPosition),
+        child: line,
+      );
+    }
+    return line;
   }
 }
 
