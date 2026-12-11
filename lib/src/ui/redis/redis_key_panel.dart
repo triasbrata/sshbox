@@ -472,6 +472,7 @@ class _StringEditorState extends State<StringEditor> {
         ),
         if (dirty)
           TuiPendingBar(
+            previewLabel: 'Preview commands',
             message: '1 unsaved change',
             busy: _busy,
             onPreview: _value == null
@@ -911,6 +912,7 @@ class _TableEditorState extends State<TableEditor> {
           ),
         if (_pending > 0)
           TuiPendingBar(
+            previewLabel: 'Preview commands',
             message: '$_pending unsaved change${_pending == 1 ? '' : 's'}',
             busy: _busy,
             onPreview: () => previewRedis(context, _commands),
