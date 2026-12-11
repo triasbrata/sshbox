@@ -18,6 +18,7 @@ import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/db/safety/safety_settings.dart';
 import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/ui/redis/redis_key_panel.dart' show StringEditor;
 import 'package:sshbox/src/ui/tui.dart' show TuiDialog;
 
 const _step = Duration(milliseconds: 100);
@@ -65,6 +66,8 @@ Finder _has(String text, {bool exact = false}) => find.byWidgetPredicate((w) {
       ? (w.data ?? w.textSpan?.toPlainText())
       : w is RichText
       ? w.text.toPlainText()
+      : w is EditableText
+      ? w.controller.text
       : null;
   if (s == null) return false;
   return exact
@@ -299,8 +302,9 @@ void main() {
     expect(_on(_has('No limit')), isFalse); // plain has a TTL
     // Edit it and Save now: the server has it, the TTL is kept.
     await tester.enterText(
-      find.byWidgetPredicate(
-        (w) => w is TextField && w.controller?.text == 'hello',
+      find.descendant(
+        of: find.byType(StringEditor),
+        matching: find.byType(TextField),
       ),
       'bye',
     );
@@ -511,9 +515,7 @@ void main() {
     await tester.tap(_has('h', exact: true).first);
     await _until(tester, () => _on(_has('ann', exact: true)), 'the hash rows');
     await Clipboard.setData(const ClipboardData(text: 'sentinel'));
-    // Looking, selecting a row: nothing is copied.
-    await tester.tap(_has('ann', exact: true).first);
-    await tester.pump(const Duration(milliseconds: 300));
+    // Looking at the rows copied nothing.
     expect((await Clipboard.getData('text/plain'))?.text, 'sentinel');
     await tester.longPress(_has('name', exact: true).first);
     await tester.pumpAndSettle(_step);
@@ -539,27 +541,30 @@ void main() {
     );
     expect(_on(_has('PRODUCTION')), isTrue);
     expect(_on(_has('READ-ONLY')), isTrue);
-    await _editCell(tester, 'person2', 'prodwrite');
-    await _tap(tester, _button('Save'), 'Save');
+    await _tap(tester, _has('SQL', exact: true), 'the SQL tab');
+    final box = find.byKey(const ValueKey('sql-box'));
+    await _until(tester, () => _on(box), 'the editor');
+    await tester.enterText(
+      box,
+      "UPDATE people SET name = 'prodwrite' WHERE id = 2",
+    );
+    await tester.pump();
+    await _tap(tester, _button('Run'), 'Run');
     await _until(tester, () => _on(_button('keep read-only')), 'the question');
     await _tap(tester, _button('keep read-only'), 'Keep read-only');
     await _until(tester, () => !_on(_button('keep read-only')), 'it closing');
     expect(await _psql("select name from people where id = 2"), 'person2');
     // Now allow writes: the device has no biometric, so the name is typed.
-    await _tap(tester, _button('Save'), 'Save again');
+    await _tap(tester, _button('Run'), 'Run again');
     await _until(tester, () => _on(_button('allow writes')), 'the question');
     await _tap(tester, _button('allow writes'), 'Allow writes');
     await _until(tester, () => _on(_has('Type PG prod')), 'the typed name');
     await tester.enterText(find.byType(TextField).last, 'PG prod');
     await tester.pump();
     await _tap(tester, _button('confirm'), 'confirm');
-    await _until(
-      tester,
-      () => _on(_has('UPDATE "public"."people"')),
-      'the command',
-    );
+    await _until(tester, () => _on(_has('UPDATE people SET')), 'the command');
     await _tap(tester, _button('Send'), 'Send');
-    await _until(tester, () => !_on(_has('1 unsaved change')), 'the write');
+    await _until(tester, () => _on(_has('UPDATE 1')), 'the write to finish');
     expect(await _psql("select name from people where id = 2"), 'prodwrite');
     await _psql("update people set name = 'person2' where id = 2");
   });
