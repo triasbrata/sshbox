@@ -2587,6 +2587,9 @@ jobs:
       - name: Give the host's agents a 3 s idle time and the fake claude a state folder
         run: |
           sudo install -d -o e2e -g e2e /home/e2e/fakestate
+          # tmux reads $XDG_CONFIG_HOME/tmux/tmux.conf, which on the runner is under
+          # the runner's own home: a refusal opens tmux's error view and takes keys.
+          chmod a+x /home/runner /home/runner/.config 2>/dev/null || true
           printf 'SetEnv JEANSH_AGENT_IDLE=3s FAKE_CLAUDE_STATE=/home/e2e/fakestate FAKE_CLAUDE_ARGS=/home/e2e/fakestate/args.txt\n' |
             sudo tee /etc/ssh/sshd_config.d/01-e2e-agent.conf >/dev/null
           sudo systemctl restart ssh

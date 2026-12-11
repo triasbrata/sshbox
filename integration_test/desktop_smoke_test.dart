@@ -5129,6 +5129,12 @@ touch '${done.path}'
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump(const Duration(milliseconds: 600));
+        if (find.byKey(const ValueKey('palette-field')).evaluate().isEmpty) {
+          debugPrint('ADE Ctrl+P: the test binding\'s key did not open it; real X key');
+          await _xdo(['windowfocus', '--sync', await _window()]);
+          await _xdo(['key', '--clearmodifiers', 'ctrl+p']);
+        }
         await _until(
           tester,
           () => find.byKey(const ValueKey('palette-field')).evaluate().isNotEmpty,
