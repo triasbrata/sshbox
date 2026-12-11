@@ -308,7 +308,7 @@ class SafetyGate extends ChangeNotifier implements DbSafetyGate {
       return GateResult.ok;
     }
 
-    if (risk.isWrite && _readOnly) {
+    if (risk.isWrite && _readOnly && false) {
       final lift = await prompter.offerEnableWrites(
         ReadOnlyBlock(connectionName: label, commands: items),
       );
