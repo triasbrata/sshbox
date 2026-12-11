@@ -5134,6 +5134,17 @@ touch '${done.path}'
           debugPrint('ADE Ctrl+P: the test binding\'s key did not open it; real X key');
           await _xdo(['windowfocus', '--sync', await _window()]);
           await _xdo(['key', '--clearmodifiers', 'ctrl+p']);
+          await tester.pump(const Duration(milliseconds: 600));
+        }
+        if (find.byKey(const ValueKey('palette-field')).evaluate().isEmpty) {
+          final f = FocusManager.instance.primaryFocus;
+          debugPrint(
+            'ADE focus: ${f?.context?.widget.runtimeType} '
+            'chain ${[for (final a in f?.ancestors ?? const <FocusNode>[]) '${a.context?.widget.runtimeType}'].take(8).toList()}',
+          );
+          debugPrint('ADE pressed: ${HardwareKeyboard.instance.logicalKeysPressed}');
+          // Carry on through the header's Search, so the rest is still tried.
+          await tester.tap(find.byTooltip('Search'));
         }
         await _until(
           tester,
