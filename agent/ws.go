@@ -100,7 +100,12 @@ type wsTab struct {
 	Name    string  `json:"name"`
 	Session *string `json:"session"`
 	Model   *string `json:"model,omitempty"`
+	// Permission is Claude's --permission-mode for this tab, kept so a resumed
+	// agent starts the same way. Absent means the default.
+	Permission *string `json:"permission,omitempty"`
 }
+
+var permissionModes = map[string]bool{"default": true, "acceptEdits": true, "plan": true, "bypassPermissions": true}
 
 // wsProject is a folder with its tabs; a workspace holds any number of them,
 // from anywhere on the host.
@@ -269,6 +274,9 @@ func validateWS(id string, body []byte) (*wsDoc, error) {
 			tabIDs[t.ID] = true
 			if len(t.Name) > 200 {
 				return nil, fmt.Errorf("tab name too long")
+			}
+			if t.Permission != nil && !permissionModes[*t.Permission] {
+				return nil, fmt.Errorf("tab %q: permission must be default, acceptEdits, plan or bypassPermissions", t.ID)
 			}
 		}
 	}
