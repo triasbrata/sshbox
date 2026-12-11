@@ -10,6 +10,8 @@ import '../db/db_session.dart';
 import '../platform.dart';
 import 'connect_sheet.dart';
 import 'db_cell_editor.dart';
+import '../db/history/query_history.dart';
+import 'sql/sql_editor.dart';
 import 'sql/sql_workspace.dart';
 import '../db/safety/risk.dart' as risk show SqlDialect;
 import '../db/sql_engine.dart' show SqlDialect;
@@ -264,6 +266,9 @@ class DbBrowserPageState extends State<DbBrowserPage> {
   bool get _sqlUi => widget.db.kind.isSql && _session?.sql != null;
 
   final _sqlKey = GlobalKey<SqlWorkspaceState>();
+
+  /// Every run of the SQL box is kept here, on this device.
+  static final QueryHistory _history = PrefsQueryHistory();
 
   /// What stands between the user and a command that changes data. One per
   /// tab; its dialogs are db-safe's, and until they land it lets through
@@ -903,7 +908,13 @@ class DbBrowserPageState extends State<DbBrowserPage> {
             ),
           ],
         ),
-        _legacyWorkspace(session),
+        SqlEditor(
+          engine: session.sql!,
+          connectionId: widget.db.id,
+          connectionName: widget.title,
+          gate: _gate,
+          history: _history,
+        ),
       ],
     );
   }
