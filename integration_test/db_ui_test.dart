@@ -19,7 +19,7 @@ import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/db/safety/safety_settings.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/ui/redis/redis_key_panel.dart' show StringEditor;
-import 'package:sshbox/src/ui/tui.dart' show TuiDialog;
+import 'package:sshbox/src/ui/tui.dart' show TuiButton, TuiDialog, TuiField;
 
 const _step = Duration(milliseconds: 100);
 
