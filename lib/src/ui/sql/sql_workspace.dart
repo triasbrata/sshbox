@@ -47,6 +47,8 @@ class _Cond {
   void dispose() => value.dispose();
 }
 
+enum _Tab { data, structure }
+
 class SqlWorkspaceState extends State<SqlWorkspace> {
   SqlDialect get _d => widget.engine.dialect;
 
@@ -71,6 +73,14 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
 
   /// Changes not saved, or null while nothing editable is open.
   DbChanges? _changes;
+
+  var _tab = _Tab.data;
+
+  /// The row the detail panel shows (as the grid numbers them, new rows
+  /// first), and whether it is open. It opens on demand: the table keeps the
+  /// full width until then.
+  int? _sel;
+  var _detail = false;
 
   var _filterOpen = false;
   final _conds = <_Cond>[_Cond()];
@@ -114,17 +124,36 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
 
   /// Opens [table] of [schema] on its first page, once whatever is not
   /// saved may go.
-  Future<void> openTable(String schema, String table) async {
+  Future<void> openTable(
+    String schema,
+    String table, {
+    SqlFilter? filter,
+  }) async {
     if (!await mayDrop() || !mounted) return;
     for (final c in _conds) {
       c.dispose();
     }
     setState(() {
-      _view = SqlTableView(dialect: _d, schema: schema, table: table);
+      _view = SqlTableView(
+        dialect: _d,
+        schema: schema,
+        table: table,
+        filters: [?filter],
+      );
       _conds
         ..clear()
         ..add(_Cond());
+      if (filter != null) {
+        _conds.first
+          ..column = filter.column
+          ..op = filter.op
+          ..value.text = filter.value;
+        _filterOpen = true;
+      }
       _any = false;
+      _sel = null;
+      _detail = false;
+      _tab = _Tab.data;
       _index = 0;
       _info = null;
       _target = null;
@@ -181,9 +210,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     final view = _view, info = _info, result = _result;
     if (view == null || result == null || info == null) return;
     final names = [for (final c in info.columns) c.name];
-    final key = [
-      for (final k in info.primaryKey) result.columns.indexOf(k),
-    ];
+    final key = [for (final k in info.primaryKey) result.columns.indexOf(k)];
     if (info.primaryKey.isEmpty) {
       _readOnly = 'Read-only: this table has no primary key to find a row by.';
       _target = null;
@@ -235,7 +262,9 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
         );
         _ms = watch.elapsedMilliseconds;
         _changes = null;
-        if (_total.exact && _hasMore && !view.filtered) _total = const SqlTotal.unknown();
+        _sel = null;
+        if (_total.exact && _hasMore && !view.filtered)
+          _total = const SqlTotal.unknown();
         _settle();
         _targetFor();
       });
@@ -257,7 +286,8 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     try {
       final sets = await widget.engine.run(view.countQuery);
       final n = int.tryParse(sets.last.rows.firstOrNull?.firstOrNull ?? '');
-      if (mounted && n != null) setState(() => _total = SqlTotal(n, exact: true));
+      if (mounted && n != null)
+        setState(() => _total = SqlTotal(n, exact: true));
     } catch (error) {
       if (mounted) showToast(context, '$error', type: TuiToastType.error);
     }
@@ -267,7 +297,9 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     final view = _view;
     if (view == null || !await mayDrop()) return;
     appLog.add('action database sort');
-    setState(() => _view = view.copyWith(sort: () => nextSort(view.sort, column)));
+    setState(
+      () => _view = view.copyWith(sort: () => nextSort(view.sort, column)),
+    );
     await _load(index: 0);
   }
 
@@ -445,15 +477,22 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
 
   Future<void> _rowMenu(int d, Offset at) async {
     final changes = _changes, result = _result;
-    if (changes == null || result == null) return;
-    final isNew = d < changes.added.length;
-    final r = d - changes.added.length;
-    final deleted = !isNew && changes.deleted.contains(r);
+    if (result == null) return;
+    final added = changes?.added.length ?? 0;
+    final isNew = d < added;
+    final r = d - added;
+    final deleted = !isNew && (changes?.deleted.contains(r) ?? false);
     final picked = await showTuiMenu<VoidCallback>(
       context,
       at: at,
       entries: [
-        if (!deleted)
+        menuAction('Show details', () {
+          setState(() {
+            _sel = d;
+            _detail = true;
+          });
+        }),
+        if (changes != null && !deleted)
           menuAction('Duplicate row', () {
             setState(() {
               changes.added.insert(
@@ -461,30 +500,34 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                 isNew
                     ? Map.of(changes.added[d])
                     : {
-                        for (final c
-                            in duplicateOf(result.rows, r, _target!.key).keys)
+                        for (final c in duplicateOf(
+                          result.rows,
+                          r,
+                          _target!.key,
+                        ).keys)
                           c: changes.value(result.rows, r, c),
                       },
               );
             });
           }),
-        menuAction(
-          isNew
-              ? 'Remove new row'
-              : deleted
-              ? 'Restore row'
-              : 'Delete row',
-          () => setState(() {
-            if (isNew) {
-              changes.added.removeAt(d);
-            } else if (deleted) {
-              changes.deleted.remove(r);
-            } else {
-              changes.deleted.add(r);
-            }
-          }),
-          destructive: !isNew && !deleted,
-        ),
+        if (changes != null)
+          menuAction(
+            isNew
+                ? 'Remove new row'
+                : deleted
+                ? 'Restore row'
+                : 'Delete row',
+            () => setState(() {
+              if (isNew) {
+                changes.added.removeAt(d);
+              } else if (deleted) {
+                changes.deleted.remove(r);
+              } else {
+                changes.deleted.add(r);
+              }
+            }),
+            destructive: !isNew && !deleted,
+          ),
       ],
     );
     if (mounted) picked?.call();
@@ -509,9 +552,12 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
         const SingleActivator(LogicalKeyboardKey.keyS, meta: true): _save,
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (_detail) setState(() => _detail = false);
+        },
       },
       child: Focus(
-        autofocus: false,
+        autofocus: true,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -521,8 +567,12 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
               const TuiProgressBar()
             else
               Divider(height: 1, thickness: 1, color: p.border),
-            Expanded(child: _body(view, p)),
-            if (changes != null && !changes.isEmpty)
+            Expanded(
+              child: _tab == _Tab.structure
+                  ? _structure(view, p)
+                  : _dataArea(view, p),
+            ),
+            if (_tab == _Tab.data && changes != null && !changes.isEmpty)
               TuiPendingBar(
                 message: _count(changes.count)
                     .replaceFirst('change', 'unsaved change'),
@@ -539,7 +589,9 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
   }
 
   Widget _toolbar(SqlTableView view, TermulPalette p) {
-    final name = view.schema.isEmpty ? view.table : '${view.schema}.${view.table}';
+    final name = view.schema.isEmpty
+        ? view.table
+        : '${view.schema}.${view.table}';
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       child: Wrap(
@@ -560,6 +612,11 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
               message: why,
               child: Icon(Icons.lock_outline, size: 16, color: p.dim),
             ),
+          TuiTabs(
+            tabs: const ['Data', 'Structure'],
+            index: _tab.index,
+            onChanged: (i) => setState(() => _tab = _Tab.values[i]),
+          ),
           const SizedBox(width: 8),
           TuiButton(
             label: 'Filter',
@@ -568,6 +625,22 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                 ? TuiButtonVariant.primary
                 : TuiButtonVariant.ghost,
             onPressed: () => setState(() => _filterOpen = !_filterOpen),
+          ),
+          TuiButton(
+            label: 'Detail',
+            logName: 'Detail',
+            variant: _detail
+                ? TuiButtonVariant.primary
+                : TuiButtonVariant.ghost,
+            onPressed: () => setState(() {
+              _detail = !_detail;
+              // Nothing picked yet: the first row.
+              if (_detail &&
+                  _sel == null &&
+                  (_result?.rows.isNotEmpty ?? false)) {
+                _sel = (_changes?.added.length ?? 0);
+              }
+            }),
           ),
           if (_changes != null)
             TuiButton(
@@ -586,7 +659,8 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     final columns = [
       ...?_result?.columns,
       for (final c in _conds)
-        if (c.column.isNotEmpty && !(_result?.columns.contains(c.column) ?? false))
+        if (c.column.isNotEmpty &&
+            !(_result?.columns.contains(c.column) ?? false))
           c.column,
     ];
     final mono = TextStyle(fontFamily: TermulFonts.mono, fontSize: 12);
@@ -701,6 +775,346 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     );
   }
 
+  Widget _dataArea(SqlTableView view, TermulPalette p) {
+    final body = _body(view, p);
+    final sel = _sel;
+    if (!_detail || sel == null || _result == null) return body;
+    final panel = _detailPanel(view, p, sel);
+    return LayoutBuilder(
+      builder: (context, box) {
+        if (box.maxWidth >= 760) {
+          return Row(
+            children: [
+              Expanded(child: body),
+              SizedBox(width: 340, child: panel),
+            ],
+          );
+        }
+        // A phone: the panel rises over the table instead of squeezing it.
+        return Stack(
+          children: [
+            body,
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: box.maxHeight * 0.6,
+              child: panel,
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// The value of column [c] in displayed row [d], as the grid shows it.
+  String? _shown(int d, int c) {
+    final changes = _changes, result = _result!;
+    final added = changes?.added.length ?? 0;
+    if (d < added) {
+      final cells = changes!.added[d];
+      return cells.containsKey(c) ? cells[c] : 'DEFAULT';
+    }
+    final r = d - added;
+    return changes == null
+        ? result.rows[r][c]
+        : changes.value(result.rows, r, c);
+  }
+
+  /// Every column of one row in full, with its type, editable where the
+  /// grid is, and a jump where the column is a foreign key.
+  Widget _detailPanel(SqlTableView view, TermulPalette p, int d) {
+    final result = _result!;
+    final added = _changes?.added.length ?? 0;
+    final isNew = d < added;
+    if (d >= added + result.rows.length) return const SizedBox();
+    final key = _target?.key.firstOrNull;
+    final title = isNew
+        ? '${view.table} · new row'
+        : key == null
+        ? '${view.table} · row ${d - added + 1 + _index * _size}'
+        : '${view.table} · ${result.columns[key]} ${result.rows[d - added][key]}';
+    final label = TextStyle(
+      fontFamily: TermulFonts.mono,
+      fontSize: 10,
+      letterSpacing: 0.4,
+      color: p.accent,
+    );
+    final mono = TextStyle(
+      fontFamily: TermulFonts.mono,
+      fontSize: 12,
+      color: p.text,
+    );
+    return DecoratedBox(
+      key: const ValueKey('detail-panel'),
+      decoration: BoxDecoration(
+        color: p.panel,
+        border: Border(left: BorderSide(color: p.border)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    style: mono,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Close detail',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => setState(() => _detail = false),
+                  icon: const Text('×'),
+                ),
+              ],
+            ),
+          ),
+          Divider(height: 1, thickness: 1, color: p.border),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.all(12),
+              children: [
+                for (var c = 0; c < result.columns.length; c++)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: _detailField(view, d, c, isNew, label, mono, p),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _detailField(
+    SqlTableView view,
+    int d,
+    int c,
+    bool isNew,
+    TextStyle label,
+    TextStyle mono,
+    TermulPalette p,
+  ) {
+    final result = _result!;
+    final name = result.columns[c];
+    final type =
+        _info?.columns
+            .where((col) => col.name == name)
+            .map((col) => col.type)
+            .firstOrNull ??
+        (c < result.columnTypes.length ? result.columnTypes[c] : '');
+    final value = _shown(d, c);
+    final fk = _info == null ? null : foreignKeyOf(_info!, name);
+    final canJump = fk != null && value != null && !isNew;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '${name.toUpperCase()}${type.isEmpty ? '' : ' · ${type.toUpperCase()}'}'
+          '${fk == null ? '' : ' → ${fk.refTable.toUpperCase()}'}',
+          style: label,
+        ),
+        const SizedBox(height: 4),
+        if (canJump)
+          TuiButton(
+            key: ValueKey('fk-jump-$name'),
+            label: value!,
+            logName: 'Open referenced row',
+            variant: TuiButtonVariant.ghost,
+            onPressed: () => unawaited(
+              openTable(
+                fk.refSchema,
+                fk.refTable,
+                filter: (
+                  on: true,
+                  column: fk.refColumns.single,
+                  op: SqlOp.eq,
+                  value: value,
+                ),
+              ),
+            ),
+          )
+        else
+          InkWell(
+            onTap: _changes == null ? null : () => unawaited(_editCell(d, c)),
+            child: SelectableText(
+              value ?? 'NULL',
+              key: ValueKey('detail-value-$name'),
+              style: value == null
+                  ? mono.copyWith(color: p.dim, fontStyle: FontStyle.italic)
+                  : mono,
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _structure(SqlTableView view, TermulPalette p) {
+    final info = _info;
+    if (info == null) {
+      return Center(
+        child: Text(
+          'Structure is not available for this table',
+          style: TextStyle(fontFamily: TermulFonts.mono, color: p.dim),
+        ),
+      );
+    }
+    Widget section(String title, List<String> heads, List<List<String>> rows) {
+      final widths = [
+        for (var c = 0; c < heads.length; c++)
+          ((rows
+                          .map((r) => r[c].length)
+                          .fold(heads[c].length, (a, b) => a > b ? a : b)) *
+                      8.0 +
+                  24)
+              .clamp(80.0, 360.0),
+      ];
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+            child: Text(
+              title,
+              style: TextStyle(
+                fontFamily: TermulFonts.mono,
+                fontSize: 11,
+                letterSpacing: 0.4,
+                color: p.accent,
+              ),
+            ),
+          ),
+          SizedBox(
+            height: 40.0 + 34 * (rows.isEmpty ? 1 : rows.length),
+            child: TuiDataGrid(
+              readOnly: true,
+              minColumnWidth: 80,
+              columns: [
+                for (var c = 0; c < heads.length; c++)
+                  TuiDataGridColumn(
+                    id: heads[c],
+                    label: heads[c],
+                    width: widths[c],
+                  ),
+              ],
+              rows: [
+                for (final (i, r) in rows.indexed)
+                  TuiDataGridRow(
+                    id: '$i',
+                    cells: [for (final v in r) TuiDataGridCell(value: v)],
+                  ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    return ContentText(
+      child: ListView(
+        key: const ValueKey('structure'),
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: TuiButton(
+                label: 'DDL',
+                logName: 'DDL',
+                variant: TuiButtonVariant.ghost,
+                onPressed: () => _showDdl(info),
+              ),
+            ),
+          ),
+          section(
+            'COLUMNS',
+            ['name', 'type', 'null', 'default', 'key'],
+            [
+              for (final c in info.columns)
+                [
+                  c.name,
+                  c.type,
+                  c.nullable ? 'yes' : 'no',
+                  c.defaultValue ?? '',
+                  c.primaryKey ? 'PK' : '',
+                ],
+            ],
+          ),
+          section(
+            'INDEXES',
+            ['name', 'columns', 'unique', 'method'],
+            [
+              for (final i in info.indexes)
+                [
+                  i.name,
+                  i.columns.join(', '),
+                  i.primary
+                      ? 'primary'
+                      : i.unique
+                      ? 'yes'
+                      : 'no',
+                  i.method,
+                ],
+            ],
+          ),
+          section(
+            'FOREIGN KEYS',
+            ['name', 'columns', 'references', 'on delete'],
+            [
+              for (final f in info.foreignKeys)
+                [
+                  f.name,
+                  f.columns.join(', '),
+                  '${f.refTable}(${f.refColumns.join(', ')})',
+                  f.onDelete,
+                ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showDdl(SqlTableInfo info) async {
+    final ddl = sqlDdl(_d, info);
+    await showDialog<void>(
+      context: context,
+      builder: (context) => TuiDialog(
+        title: 'DDL',
+        maxWidth: 640,
+        actions: [
+          TuiButton(
+            label: 'Copy',
+            logName: 'Copy',
+            variant: TuiButtonVariant.ghost,
+            onPressed: () {
+              unawaited(Clipboard.setData(ClipboardData(text: ddl)));
+              showToast(context, 'Copied');
+            },
+          ),
+          TuiButton(
+            label: 'Close',
+            logName: 'Close',
+            onPressed: () => Navigator.of(context).pop(),
+          ),
+        ],
+        child: SingleChildScrollView(
+          child: SelectableText(
+            ddl,
+            key: const ValueKey('ddl'),
+            style: TextStyle(fontFamily: TermulFonts.mono, fontSize: 12),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _body(SqlTableView view, TermulPalette p) {
     final error = _error;
     final result = _result;
@@ -730,7 +1144,10 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
         ((result.rows
                         .take(100)
                         .map((r) => (r[c] ?? 'NULL').split('\n').first.length)
-                        .fold(result.columns[c].length + 2, (a, b) => a > b ? a : b)) *
+                        .fold(
+                          result.columns[c].length + 2,
+                          (a, b) => a > b ? a : b,
+                        )) *
                     8.0 +
                 24)
             .clamp(64.0, 320.0),
@@ -741,13 +1158,13 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
       if (changes == null) {
         return TuiDataGridRow(
           id: '$d',
-          cells: [
-            for (final v in result.rows[r]) TuiDataGridCell(value: v),
-          ],
+          cells: [for (final v in result.rows[r]) TuiDataGridCell(value: v)],
         );
       }
       final isNew = r < 0;
-      final cells = isNew ? added[d] : changes.edits[r] ?? const <int, String?>{};
+      final cells = isNew
+          ? added[d]
+          : changes.edits[r] ?? const <int, String?>{};
       return TuiDataGridRow(
         id: '$d',
         isNew: isNew,
@@ -780,8 +1197,12 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
         sortColumn: sort == null ? null : result.columns.indexOf(sort.column),
         sortDesc: sort?.desc ?? false,
         onSort: (c) => unawaited(_sort(result.columns[c])),
-        onCellTap: (d, c) => unawaited(_editCell(d, c)),
-        onRowMenu: changes == null ? null : (d, at) => unawaited(_rowMenu(d, at)),
+        selectedRow: _detail ? _sel : null,
+        onCellTap: (d, c) {
+          if (_detail) setState(() => _sel = d);
+          unawaited(_editCell(d, c));
+        },
+        onRowMenu: (d, at) => unawaited(_rowMenu(d, at)),
       ),
     );
   }
@@ -803,7 +1224,9 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
               '${_total.rows == null ? '?' : '${_total.exact ? '' : '≈ '}${_total.rows}'}'
               ' rows · $_ms ms';
     return DecoratedBox(
-      decoration: BoxDecoration(border: Border(top: BorderSide(color: p.border))),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: p.border)),
+      ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         child: Wrap(

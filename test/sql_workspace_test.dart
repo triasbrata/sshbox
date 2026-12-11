@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/db/db_session.dart' show DbConnection, DbKind;
 import 'package:sshbox/src/db/safety/risk.dart' as risk show SqlDialect;
@@ -12,7 +13,9 @@ import 'package:sshbox/src/ui/tui.dart';
 /// A PostgreSQL stand-in with [total] rows `id, name`, keeping every
 /// statement it is asked to run and every transaction it is handed.
 class _Engine implements SqlEngine {
-  _Engine({this.total = 250, this.primaryKey = true});
+  _Engine({this.total = 250, this.primaryKey = true, this.fk = false});
+
+  final bool fk;
 
   final int total;
   final bool primaryKey;
@@ -26,9 +29,8 @@ class _Engine implements SqlEngine {
   Future<List<SqlResultSet>> run(String sql, {int maxRows = 1000}) async {
     runs.add(sql);
     final limit = int.parse(RegExp(r'LIMIT (\d+)').firstMatch(sql)!.group(1)!);
-    final offset = int.tryParse(
-          RegExp(r'OFFSET (\d+)').firstMatch(sql)?.group(1) ?? '',
-        ) ??
+    final offset =
+        int.tryParse(RegExp(r'OFFSET (\d+)').firstMatch(sql)?.group(1) ?? '') ??
         0;
     final desc = sql.contains('DESC');
     final ids = [for (var i = 1; i <= total; i++) i];
@@ -51,6 +53,26 @@ class _Engine implements SqlEngine {
         columns: [
           SqlColumnInfo(name: 'id', type: 'bigint', primaryKey: primaryKey),
           const SqlColumnInfo(name: 'name', type: 'text'),
+        ],
+        indexes: const [
+          SqlIndexInfo(
+            name: 'people_pkey',
+            columns: ['id'],
+            unique: true,
+            primary: true,
+            method: 'btree',
+          ),
+        ],
+        foreignKeys: [
+          if (fk)
+            const SqlForeignKey(
+              name: 'people_tag_fk',
+              columns: ['name'],
+              refSchema: 'public',
+              refTable: 'tags',
+              refColumns: ['id'],
+              onDelete: 'CASCADE',
+            ),
         ],
       );
 
@@ -108,15 +130,17 @@ Future<void> _open(
   await tester.pumpAndSettle();
 }
 
-Finder _btn(String label) => find.byWidgetPredicate(
-  (w) => w is TuiButton && w.label == label,
-);
+Finder _btn(String label) =>
+    find.byWidgetPredicate((w) => w is TuiButton && w.label == label);
 
 Future<void> _type(WidgetTester tester, Finder cell, String text) async {
   await tester.tap(cell);
   await tester.pumpAndSettle();
   await tester.enterText(
-    find.descendant(of: find.byType(TuiDialog), matching: find.byType(TextField)),
+    find.descendant(
+      of: find.byType(TuiDialog),
+      matching: find.byType(TextField),
+    ),
     text,
   );
   await tester.tap(find.bySemanticsLabel('OK'));
@@ -142,10 +166,7 @@ void main() {
     );
     await tester.tap(find.byTooltip('Next page'));
     await tester.pumpAndSettle();
-    expect(
-      e.runs.last,
-      'SELECT * FROM "public"."people" LIMIT 101 OFFSET 100',
-    );
+    expect(e.runs.last, 'SELECT * FROM "public"."people" LIMIT 101 OFFSET 100');
     expect(find.text('n101'), findsOneWidget);
     expect(find.text('n1'), findsNothing);
   });
@@ -157,10 +178,7 @@ void main() {
     await _open(tester, e);
     expect(_label(tester), startsWith('1–30 of 30 rows'));
     final next = tester.widget<IconButton>(
-      find.ancestor(
-        of: find.text('›'),
-        matching: find.byType(IconButton),
-      ),
+      find.ancestor(of: find.text('›'), matching: find.byType(IconButton)),
     );
     expect(next.onPressed, isNull);
   });
@@ -201,10 +219,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('name').last);
     await tester.pumpAndSettle();
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Value 1'),
-      "o'k",
-    );
+    await tester.enterText(find.widgetWithText(TextField, 'Value 1'), "o'k");
     await tester.tap(_btn('Apply'));
     await tester.pumpAndSettle();
     expect(e.runs.last, contains('''WHERE "name" = E'o''k' LIMIT'''));
@@ -248,9 +263,9 @@ void main() {
 
       await tester.tap(_btn('Preview SQL'));
       await tester.pumpAndSettle();
-      final sql = (tester.widget(find.byKey(const ValueKey('sql-preview')))
-              as SelectableText)
-          .data;
+      final sql = (tester.widget(
+        find.byKey(const ValueKey('sql-preview')),
+      ) as SelectableText).data;
       expect(
         sql,
         '''UPDATE "public"."people" SET "name" = E'o''k' WHERE "id" = E'2';''',
@@ -319,9 +334,9 @@ void main() {
 
       await tester.tap(_btn('Preview SQL'));
       await tester.pumpAndSettle();
-      final sql = (tester.widget(find.byKey(const ValueKey('sql-preview')))
-              as SelectableText)
-          .data;
+      final sql = (tester.widget(
+        find.byKey(const ValueKey('sql-preview')),
+      ) as SelectableText).data;
       expect(sql, '''DELETE FROM "public"."people" WHERE "id" = E'3';
 INSERT INTO "public"."people" ("name") VALUES (E'n2');
 INSERT INTO "public"."people" DEFAULT VALUES;''');
@@ -338,8 +353,10 @@ INSERT INTO "public"."people" DEFAULT VALUES;''');
       await tester.tap(_btn('Save'));
       await tester.pumpAndSettle();
       final asked = gate.checked.single;
-      expect(asked.single.text,
-          '''UPDATE "public"."people" SET "name" = E'x' WHERE "id" = E'2';''');
+      expect(
+        asked.single.text,
+        '''UPDATE "public"."people" SET "name" = E'x' WHERE "id" = E'2';''',
+      );
       expect(asked.single.dialect, risk.SqlDialect.postgres);
       expect(e.transactions, [
         [asked.single.text],
@@ -391,5 +408,87 @@ INSERT INTO "public"."people" DEFAULT VALUES;''');
     expect(find.byType(TuiPendingBar), findsNothing);
     expect(find.byTooltip('Add row'), findsNothing);
     expect(find.byIcon(Icons.lock_outline), findsOneWidget);
+  });
+
+  group('detail panel', () {
+    testWidgets('closed by default, opens on demand, Esc closes it', (
+      tester,
+    ) async {
+      await _open(tester, _Engine(total: 5));
+      expect(find.byKey(const ValueKey('detail-panel')), findsNothing);
+      await tester.tap(_btn('Detail'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('detail-panel')), findsOneWidget);
+      // The first row, every column with its type.
+      expect(find.text('ID · BIGINT'), findsOneWidget);
+      expect(find.text('NAME · TEXT'), findsOneWidget);
+      expect(find.byKey(const ValueKey('detail-value-name')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('detail-panel')), findsNothing);
+    });
+
+    testWidgets('the row menu shows that row, whole', (tester) async {
+      await _open(tester, _Engine(total: 5));
+      await tester.longPress(find.text('n3'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Show details'));
+      await tester.pumpAndSettle();
+      final v = tester.widget<SelectableText>(
+        find.byKey(const ValueKey('detail-value-name')),
+      );
+      expect(v.data, 'n3');
+      await tester.tap(find.byTooltip('Close detail'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('detail-panel')), findsNothing);
+    });
+
+    testWidgets('a foreign key jumps to the referenced row, filtered', (
+      tester,
+    ) async {
+      final e = _Engine(total: 5, fk: true);
+      await _open(tester, e);
+      await tester.tap(_btn('Detail'));
+      await tester.pumpAndSettle();
+      expect(find.text('NAME · TEXT → TAGS'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('fk-jump-name')));
+      await tester.pumpAndSettle();
+      expect(
+        e.runs.last,
+        '''SELECT * FROM "public"."tags" WHERE "name" = E'n1' LIMIT 101'''
+            .replaceAll('"name"', '"id"'),
+      );
+      // The filter bar shows what was asked.
+      expect(find.widgetWithText(TextField, 'Value 1'), findsOneWidget);
+    });
+
+    testWidgets('no jump on a column that is no foreign key', (tester) async {
+      await _open(tester, _Engine(total: 5));
+      await tester.tap(_btn('Detail'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('fk-jump-name')), findsNothing);
+      expect(find.byKey(const ValueKey('fk-jump-id')), findsNothing);
+    });
+  });
+
+  group('structure', () {
+    testWidgets('columns, indexes, foreign keys, and the DDL', (tester) async {
+      await _open(tester, _Engine(total: 5, fk: true));
+      await tester.tap(find.text('Structure'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('structure')), findsOneWidget);
+      expect(find.text('bigint'), findsOneWidget);
+      expect(find.text('people_pkey'), findsOneWidget);
+      expect(find.text('people_tag_fk'), findsOneWidget);
+      await tester.tap(_btn('DDL'));
+      await tester.pumpAndSettle();
+      final ddl = (tester.widget(
+        find.byKey(const ValueKey('ddl')),
+      ) as SelectableText).data!;
+      expect(ddl, startsWith('CREATE TABLE "public"."people" ('));
+      expect(ddl, contains('PRIMARY KEY ("id")'));
+      // Read-only: nothing here sent a statement.
+      expect(find.byType(TuiPendingBar), findsNothing);
+    });
   });
 }

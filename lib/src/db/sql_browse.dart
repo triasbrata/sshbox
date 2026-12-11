@@ -223,9 +223,7 @@ List<String> sqlStatements(
     for (final r in changes.deleted.toList()..sort())
       'DELETE FROM $name WHERE ${where(r)};',
     for (final r in changes.updated.toList()..sort())
-      'UPDATE $name SET ${[
-        for (final MapEntry(key: c, :value) in changes.edits[r]!.entries) '${col(c)} = ${d.literal(value)}',
-      ].join(', ')} WHERE ${where(r)};',
+      'UPDATE $name SET ${[for (final MapEntry(key: c, :value) in changes.edits[r]!.entries) '${col(c)} = ${d.literal(value)}'].join(', ')} WHERE ${where(r)};',
     for (final cells in changes.added)
       cells.isEmpty
           ? (d.isMysqlFamily
@@ -247,3 +245,49 @@ Map<int, String?> duplicateOf(
   for (var c = 0; c < rows[r].length; c++)
     if (!key.contains(c)) c: rows[r][c],
 };
+
+/// The single-column foreign key that [column] of [info] is part of, if any:
+/// what a jump from a cell follows. A key over several columns has no one
+/// cell to jump from.
+SqlForeignKey? foreignKeyOf(SqlTableInfo info, String column) {
+  for (final fk in info.foreignKeys) {
+    if (fk.columns.length == 1 && fk.columns.single == column) return fk;
+  }
+  return null;
+}
+
+/// A `CREATE TABLE` (and its indexes) for [info], as text to read and copy:
+/// the columns with their types, nullability and defaults, the primary key,
+/// the foreign keys, then one `CREATE INDEX` for each index that is not the
+/// primary key's. It is rebuilt from the catalog, not the server's own DDL,
+/// so it says what the Structure view shows.
+String sqlDdl(SqlDialect d, SqlTableInfo info) {
+  final name = d.qualified(
+    d == SqlDialect.postgres ? info.schema : null,
+    info.name,
+  );
+  final lines = [
+    for (final c in info.columns)
+      '  ${d.quote(c.name)} ${c.type}${c.nullable ? '' : ' NOT NULL'}'
+          '${c.defaultValue == null ? '' : ' DEFAULT ${c.defaultValue}'}',
+    if (info.primaryKey.isNotEmpty)
+      '  PRIMARY KEY (${info.primaryKey.map(d.quote).join(', ')})',
+    for (final fk in info.foreignKeys)
+      '  CONSTRAINT ${d.quote(fk.name)} FOREIGN KEY '
+          '(${fk.columns.map(d.quote).join(', ')}) REFERENCES '
+          '${d.qualified(d == SqlDialect.postgres ? fk.refSchema : null, fk.refTable)} '
+          '(${fk.refColumns.map(d.quote).join(', ')})'
+          '${fk.onDelete.isEmpty ? '' : ' ON DELETE ${fk.onDelete}'}'
+          '${fk.onUpdate.isEmpty ? '' : ' ON UPDATE ${fk.onUpdate}'}',
+  ];
+  final indexes = [
+    for (final i in info.indexes)
+      if (!i.primary)
+        'CREATE ${i.unique ? 'UNIQUE ' : ''}INDEX ${d.quote(i.name)} ON $name '
+            '(${i.columns.map(d.quote).join(', ')});',
+  ];
+  return [
+    'CREATE TABLE $name (\n${lines.join(',\n')}\n);',
+    ...indexes,
+  ].join('\n');
+}

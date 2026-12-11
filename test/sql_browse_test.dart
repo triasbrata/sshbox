@@ -8,6 +8,7 @@ SqlTableView _view(SqlDialect d, {String schema = 'public'}) =>
     SqlTableView(dialect: d, schema: schema, table: 'orders');
 
 void main() {
+  ddlTests();
   final pg = _view(SqlDialect.postgres);
 
   test('a page reads one row more than it holds, from its offset', () {
@@ -120,7 +121,9 @@ void main() {
     expect(pg.countQuery, 'SELECT count(*) FROM "public"."orders"');
     expect(
       pg
-          .copyWith(filters: [(on: true, column: 'a', op: SqlOp.eq, value: '1')])
+          .copyWith(
+            filters: [(on: true, column: 'a', op: SqlOp.eq, value: '1')],
+          )
           .countQuery,
       '''SELECT count(*) FROM "public"."orders" WHERE "a" = E'1\'''',
     );
@@ -184,5 +187,69 @@ void main() {
     test('a duplicate copies every column but the key', () {
       expect(duplicateOf(rows, 0, [0]), {1: 'ann', 2: 'x'});
     });
+  });
+}
+
+void ddlTests() {
+  const info = SqlTableInfo(
+    schema: 'public',
+    name: 'orders',
+    columns: [
+      SqlColumnInfo(
+        name: 'id',
+        type: 'bigint',
+        nullable: false,
+        primaryKey: true,
+      ),
+      SqlColumnInfo(name: 'customer_id', type: 'bigint'),
+      SqlColumnInfo(
+        name: 'status',
+        type: 'text',
+        nullable: false,
+        defaultValue: "'new'",
+      ),
+    ],
+    indexes: [
+      SqlIndexInfo(
+        name: 'orders_pkey',
+        columns: ['id'],
+        unique: true,
+        primary: true,
+      ),
+      SqlIndexInfo(name: 'orders_status', columns: ['status']),
+    ],
+    foreignKeys: [
+      SqlForeignKey(
+        name: 'orders_customer_fk',
+        columns: ['customer_id'],
+        refSchema: 'public',
+        refTable: 'customers',
+        refColumns: ['id'],
+        onDelete: 'CASCADE',
+      ),
+    ],
+  );
+
+  test('the DDL reads the columns, keys and indexes back', () {
+    expect(
+      sqlDdl(SqlDialect.postgres, info),
+      '''CREATE TABLE "public"."orders" (
+  "id" bigint NOT NULL,
+  "customer_id" bigint,
+  "status" text NOT NULL DEFAULT 'new',
+  PRIMARY KEY ("id"),
+  CONSTRAINT "orders_customer_fk" FOREIGN KEY ("customer_id") REFERENCES "public"."customers" ("id") ON DELETE CASCADE
+);
+CREATE INDEX "orders_status" ON "public"."orders" ("status");''',
+    );
+    expect(
+      sqlDdl(SqlDialect.mysql, info),
+      startsWith('CREATE TABLE `orders` (\n  `id` bigint NOT NULL'),
+    );
+  });
+
+  test('a jump follows a one-column foreign key only', () {
+    expect(foreignKeyOf(info, 'customer_id')!.refTable, 'customers');
+    expect(foreignKeyOf(info, 'status'), isNull);
   });
 }
