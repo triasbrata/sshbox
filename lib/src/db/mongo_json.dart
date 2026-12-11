@@ -360,8 +360,9 @@ class _Parser {
         }
         return {r'$oid': a.toLowerCase()};
       case 'ISODate' || 'Date':
-        if (a == null)
+        if (a == null) {
           return {r'$date': DateTime.now().toUtc().toIso8601String()};
+        }
         if (a is int) return {r'$date': a};
         final d = a is String ? DateTime.tryParse(a) : null;
         if (d == null) {

@@ -582,8 +582,9 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
   }
 
   static String _short(int n) {
-    if (n >= 1000000)
+    if (n >= 1000000) {
       return '${(n / 1000000).toStringAsFixed(n >= 10000000 ? 0 : 1)}M';
+    }
     if (n >= 1000) return '${(n / 1000).toStringAsFixed(n >= 10000 ? 0 : 1)}k';
     return '$n';
   }
@@ -845,8 +846,9 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
 
   _Row _rowFor(Map<String, Object?> d) {
     final key = idKey(d['_id']);
-    if (_pending.deletes.containsKey(key))
+    if (_pending.deletes.containsKey(key)) {
       return _Row(d, DocState.deleted, original: d);
+    }
     final e = _pending.edits[key];
     if (e != null) {
       return _Row(e.now, DocState.edited, original: d, was: e.was);
@@ -957,54 +959,15 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
     );
   }
 
-  Widget _pendingBar(TermulPalette p) => DecoratedBox(
+  Widget _pendingBar(TermulPalette p) => KeyedSubtree(
     key: const ValueKey('mongo-pending-bar'),
-    decoration: BoxDecoration(
-      color: p.surface,
-      border: Border(top: BorderSide(color: p.yellow, width: 2)),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        runSpacing: 6,
-        spacing: 8,
-        children: [
-          Text(
-            '● ${_pendingText()}',
-            style: TextStyle(
-              fontFamily: TermulFonts.mono,
-              fontSize: 12,
-              color: p.yellow,
-            ),
-          ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 8,
-            children: [
-              TuiButton(
-                label: 'Preview',
-                logName: 'Mongo preview',
-                variant: TuiButtonVariant.ghost,
-                onPressed: _saving ? null : _preview,
-              ),
-              TuiButton(
-                label: 'Discard',
-                logName: 'Mongo discard',
-                variant: TuiButtonVariant.ghost,
-                onPressed: _saving ? null : _discard,
-              ),
-              TuiButton(
-                label: 'Save',
-                logName: 'Mongo save',
-                prefix: '✓',
-                onPressed: _saving ? null : _save,
-              ),
-            ],
-          ),
-        ],
-      ),
+    child: TuiPendingBar(
+      message: _pendingText(),
+      previewLabel: 'Preview commands',
+      busy: _saving,
+      onPreview: _preview,
+      onDiscard: _discard,
+      onSave: _save,
     ),
   );
 

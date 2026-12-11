@@ -4,7 +4,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/db/mongo_engine.dart';
 import 'package:sshbox/src/db/safety/safety_gate.dart';
-import 'package:sshbox/src/security/app_lock.dart';
 import 'package:sshbox/src/ui/mongo/mongo_doc_views.dart';
 import 'package:sshbox/src/ui/mongo/mongo_workspace.dart';
 import 'package:sshbox/src/ui/termul/components.dart';
@@ -39,10 +38,10 @@ Finder get range => find.byKey(const ValueKey('mongo-range'));
 String rangeText(WidgetTester t) => (t.widget<Text>(range)).data!;
 
 class Rig {
-  Rig(this.t, this.fake, {DbSafetyGate? gate}) : _gate = gate;
+  Rig(this.t, this.fake, {this.gate});
   final WidgetTester t;
   final FakeMongo fake;
-  final DbSafetyGate? _gate;
+  final DbSafetyGate? gate;
 
   Future<void> open({
     Size size = const Size(1200, 1100),
@@ -55,7 +54,7 @@ class Rig {
         home: Scaffold(
           body: MongoWorkspace(
             engine: MongoEngine(fake.run, authSource: 'admin'),
-            gate: _gate,
+            gate: gate,
             prefsKey: 'c1',
           ),
         ),
@@ -352,7 +351,7 @@ void main() {
           fake.log.skip(before).where((l) => l.$2.containsKey('update')),
           isEmpty,
         );
-        await t.tap(btn('Preview'));
+        await t.tap(btn('Preview commands'));
         await t.pumpAndSettle();
         final preview = t
             .widget<SelectableText>(find.byKey(const ValueKey('mongo-preview')))
