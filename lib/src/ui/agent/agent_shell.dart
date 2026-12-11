@@ -918,7 +918,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                   onSelect: _selectAgentTab,
                   onNew: _newAgent,
                   onRemove: (e) => _removeTab(_ws.selected!, e.tab),
-                  onMoveToTop: () => agentLayout.choose(AgentTabsPlace.top),
                   extra: [for (final f in _fileTabs) _fileChip(f, side: true)],
                 ),
               ),
@@ -1034,7 +1033,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             onSelect: _selectAgentTab,
             onNew: _newAgent,
             onRemove: (e) => _removeTab(ws, e.tab),
-            onMoveToSide: () => agentLayout.choose(AgentTabsPlace.side),
             modelOf: (e) => e.tab.model,
             extra: [for (final f in _fileTabs) _fileChip(f, side: false)],
           ),
@@ -1271,7 +1269,6 @@ class _TabStrip extends StatelessWidget {
     required this.onSelect,
     required this.onNew,
     required this.onRemove,
-    required this.onMoveToSide,
     required this.modelOf,
     this.extra = const [],
   });
@@ -1286,7 +1283,6 @@ class _TabStrip extends StatelessWidget {
   final ValueChanged<String> onSelect;
   final VoidCallback onNew;
   final void Function(AgentEntryRef) onRemove;
-  final VoidCallback onMoveToSide;
   final String? Function(AgentEntryRef) modelOf;
 
   @override
@@ -1298,42 +1294,35 @@ class _TabStrip extends StatelessWidget {
         color: p.sidebar,
         border: Border(bottom: BorderSide(color: p.border)),
       ),
-      child: TuiContextMenuRegion<String>(
-        entries: const [
-          TuiMenuItem(value: 'side', label: 'Move tabs to the side'),
+      child: Row(
+        children: [
+          Expanded(
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                for (final e in entries)
+                  _TabChip(
+                    key: ValueKey('agent-tab-${e.tab.id}'),
+                    label: showProject
+                        ? '${e.project.name} · ${e.tab.name}'
+                        : e.tab.name,
+                    model: modelOf(e),
+                    status: statusOf(e),
+                    selected: e.tab.id == selectedId,
+                    onTap: () => onSelect(e.tab.id),
+                    onRemove: () => onRemove(e),
+                  ),
+                ...extra,
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'New agent',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.add, size: 18),
+            onPressed: onNew,
+          ),
         ],
-        onSelected: (_) => onMoveToSide(),
-        child: Row(
-          children: [
-            Expanded(
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: [
-                  for (final e in entries)
-                    _TabChip(
-                      key: ValueKey('agent-tab-${e.tab.id}'),
-                      label: showProject
-                          ? '${e.project.name} · ${e.tab.name}'
-                          : e.tab.name,
-                      model: modelOf(e),
-                      status: statusOf(e),
-                      selected: e.tab.id == selectedId,
-                      onTap: () => onSelect(e.tab.id),
-                      onRemove: () => onRemove(e),
-                      onMoveToSide: onMoveToSide,
-                    ),
-                  ...extra,
-                ],
-              ),
-            ),
-            IconButton(
-              tooltip: 'New agent',
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.add, size: 18),
-              onPressed: onNew,
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -1348,7 +1337,6 @@ class _TabChip extends StatelessWidget {
     required this.selected,
     required this.onTap,
     required this.onRemove,
-    required this.onMoveToSide,
   });
 
   final String label;
@@ -1357,7 +1345,6 @@ class _TabChip extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
   final VoidCallback onRemove;
-  final VoidCallback onMoveToSide;
 
   @override
   Widget build(BuildContext context) {
@@ -1365,10 +1352,8 @@ class _TabChip extends StatelessWidget {
     return TuiContextMenuRegion<String>(
       entries: const [
         TuiMenuItem(value: 'remove', label: 'Remove agent…', destructive: true),
-        TuiMenuDivider(),
-        TuiMenuItem(value: 'side', label: 'Move tabs to the side'),
       ],
-      onSelected: (v) => v == 'remove' ? onRemove() : onMoveToSide(),
+      onSelected: (_) => onRemove(),
       child: Semantics(
         button: true,
         selected: selected,
@@ -1690,7 +1675,6 @@ class _AgentsSection extends StatelessWidget {
     required this.onSelect,
     required this.onNew,
     required this.onRemove,
-    required this.onMoveToTop,
     this.extra = const [],
   });
 
@@ -1704,110 +1688,99 @@ class _AgentsSection extends StatelessWidget {
   final ValueChanged<String> onSelect;
   final VoidCallback onNew;
   final void Function(AgentEntryRef) onRemove;
-  final VoidCallback onMoveToTop;
 
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    return TuiContextMenuRegion<String>(
-      entries: const [TuiMenuItem(value: 'top', label: 'Move tabs to the top')],
-      onSelected: (_) => onMoveToTop(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _SectionHeader(
-            'AGENTS',
-            trailing: IconButton(
-              tooltip: 'New agent',
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.add, size: 16),
-              onPressed: onNew,
-            ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _SectionHeader(
+          'AGENTS',
+          trailing: IconButton(
+            tooltip: 'New agent',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.add, size: 16),
+            onPressed: onNew,
           ),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              children: [
-                for (final e in entries)
-                  Builder(
-                    builder: (context) {
-                      final status = statusOf(e);
-                      final selected = e.tab.id == selectedId;
-                      final label = showProject
-                          ? '${e.project.name} · ${e.tab.name}'
-                          : e.tab.name;
-                      return TuiContextMenuRegion<String>(
-                        entries: const [
-                          TuiMenuItem(
-                            value: 'remove',
-                            label: 'Remove agent…',
-                            destructive: true,
-                          ),
-                          TuiMenuDivider(),
-                          TuiMenuItem(
-                            value: 'top',
-                            label: 'Move tabs to the top',
-                          ),
-                        ],
-                        onSelected: (v) =>
-                            v == 'remove' ? onRemove(e) : onMoveToTop(),
-                        child: Semantics(
-                          button: true,
-                          selected: selected,
-                          label: '$label, ${_word(status)}',
-                          child: InkWell(
-                            key: ValueKey('agent-tab-${e.tab.id}'),
-                            onTap: () => onSelect(e.tab.id),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 8,
-                              ),
-                              decoration: BoxDecoration(
-                                color: selected ? p.selection : null,
-                                border: Border(
-                                  left: BorderSide(
-                                    color: selected
-                                        ? p.green
-                                        : Colors.transparent,
-                                    width: 3,
-                                  ),
+        ),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            children: [
+              for (final e in entries)
+                Builder(
+                  builder: (context) {
+                    final status = statusOf(e);
+                    final selected = e.tab.id == selectedId;
+                    final label = showProject
+                        ? '${e.project.name} · ${e.tab.name}'
+                        : e.tab.name;
+                    return TuiContextMenuRegion<String>(
+                      entries: const [
+                        TuiMenuItem(
+                          value: 'remove',
+                          label: 'Remove agent…',
+                          destructive: true,
+                        ),
+                      ],
+                      onSelected: (_) => onRemove(e),
+                      child: Semantics(
+                        button: true,
+                        selected: selected,
+                        label: '$label, ${_word(status)}',
+                        child: InkWell(
+                          key: ValueKey('agent-tab-${e.tab.id}'),
+                          onTap: () => onSelect(e.tab.id),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: selected ? p.selection : null,
+                              border: Border(
+                                left: BorderSide(
+                                  color: selected
+                                      ? p.green
+                                      : Colors.transparent,
+                                  width: 3,
                                 ),
                               ),
-                              child: Row(
-                                children: [
+                            ),
+                            child: Row(
+                              children: [
+                                TuiText(
+                                  _glyph(status),
+                                  tone: _tone(status),
+                                  size: 12,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: TuiText(
+                                    label,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                if (status != AgentTabStatus.running)
                                   TuiText(
-                                    _glyph(status),
+                                    _word(status),
                                     tone: _tone(status),
-                                    size: 12,
+                                    size: 10,
                                   ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: TuiText(
-                                      label,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                  if (status != AgentTabStatus.running)
-                                    TuiText(
-                                      _word(status),
-                                      tone: _tone(status),
-                                      size: 10,
-                                    ),
-                                ],
-                              ),
+                              ],
                             ),
                           ),
                         ),
-                      );
-                    },
-                  ),
-                ...extra,
-              ],
-            ),
+                      ),
+                    );
+                  },
+                ),
+              ...extra,
+            ],
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

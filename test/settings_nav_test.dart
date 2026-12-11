@@ -4,9 +4,11 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/agent/agent_layout.dart';
 import 'package:sshbox/src/system_fonts.dart';
 import 'package:sshbox/src/ui/settings_index.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
+import 'package:sshbox/src/ui/tui.dart' show TuiSelect;
 import 'package:sshbox/src/ui/termul/tui_side_list.dart';
 
 /// The settings on screen, by anchor id.
@@ -71,6 +73,34 @@ void main() {
       // Nothing of the theme, nor of any other section, is scrolled past.
       expect(find.text('Colours'), findsNothing);
       expect(find.text('Telemetry'), findsNothing);
+    });
+
+    testWidgets('Tabs has the Agent tabs choice, the one place that moves an '
+        'Agent mode window\'s tabs to the side', (tester) async {
+      agentLayout.reset();
+      await _open(tester, section: 'tabs', size: const Size(1000, 1400));
+      expect(_anchors(tester), contains('tabs.agent'));
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Text && w.data?.toLowerCase() == 'agent tabs',
+        ),
+        findsOneWidget,
+      );
+      expect(agentLayout.place, AgentTabsPlace.top);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(TuiSelect<AgentTabsPlace>),
+          matching: find.byWidgetPredicate(
+            (w) => w is Text && w.data?.toLowerCase() == 'side',
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(agentLayout.place, AgentTabsPlace.side);
+      await tester.pumpAndSettle();
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('sshbox.agent.tabs.place'), 'side');
+      agentLayout.reset();
     });
 
     testWidgets('Home and End go to the ends of the list', (tester) async {
