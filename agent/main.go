@@ -44,6 +44,8 @@ func run(args []string) int {
 		return cmdSleep(rest)
 	case "import":
 		return cmdImport(rest)
+	case "search":
+		return cmdSearch(rest)
 	}
 	return usage()
 }
@@ -57,6 +59,7 @@ func usage() int {
   stop   --ws W --tab T
   sleep  --ws W --tab T | --all-idle
   import list [--cwd P] | adopt --session S --ws W --tab T [--name N] [--stop] [--force]
+  search [--ws W] [--limit N] [--] QUERY
   ws list | get ID | put ID [--if-updated TS] | delete ID`)
 	return 2
 }
