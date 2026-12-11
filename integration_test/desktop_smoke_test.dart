@@ -4440,7 +4440,7 @@ touch '${done.path}'
       'env -u TMUX_TMPDIR tmux kill-server 2>/dev/null; '
       'pkill -x jeansh-agent 2>/dev/null; pkill -x claude 2>/dev/null; '
       'rm -rf $adeHome/.local/share/jeansh $adeHome/.local/state/jeansh '
-      '$adeHome/.claude/projects $adeState; '
+      '$adeHome/.claude/projects $adeState $adeHome/work $adeHome/other; '
       'mkdir -p $adeState $adeHome/work/alpha $adeHome/other/beta; true',
     );
   }
@@ -5127,6 +5127,23 @@ touch '${done.path}'
         timeout: const Duration(seconds: 30),
       );
 
+      // Opened again, the agents are dormant: a stopped one then offers Start.
+      // (Ctrl+P with the stopped agent on show is its own test below.)
+      await adeRestart(tester);
+      await adeTapCard(tester, adeLabel);
+      await adeInstall(tester);
+      await _until(
+        tester,
+        () => adeTabs().evaluate().length == 2,
+        'both agents again',
+      );
+      await _until(
+        tester,
+        () => adeChip('zed, stopped').evaluate().isNotEmpty,
+        'zed stopped on the host',
+        timeout: const Duration(seconds: 30),
+      );
+
       Future<void> palette() async {
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
@@ -5405,9 +5422,9 @@ touch '${done.path}'
       expect(await adeSh('test -e $adeAlpha/blocked.txt && echo yes; true'), '');
       // The peek opens on Agent changes, and Full file reads the host.
       await tester.tap(row);
-      await adeWait(tester, find.text('Agent changes'), 'the peek');
+      await adeWait(tester, _label('Agent changes'), 'the peek');
       expect(inPanel('alpha'), findsWidgets, reason: 'the change shows');
-      await tester.tap(find.text('Full file'));
+      await tester.tap(_label('Full file'));
       await adeWait(
         tester,
         inPanel('gamma'),
@@ -5472,7 +5489,26 @@ touch '${done.path}'
         'the second project in the rail',
       );
       await tester.tap(adeKeyed('project-').last);
-      await tester.pump(const Duration(milliseconds: 800));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byTooltip('New agent').last);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.enterText(
+        find
+            .descendant(
+              of: find.byType(TuiDialog),
+              matching: find.byType(TextField),
+            )
+            .first,
+        'plain',
+      );
+      await tester.tap(_label('Add agent'));
+      await _until(
+        tester,
+        () => adeChip('plain, sleeping').evaluate().isNotEmpty ||
+            adeChip('plain, running').evaluate().isNotEmpty ||
+            adeChip('plain, not started').evaluate().isNotEmpty,
+        'the plain folder\'s agent',
+      );
       await adeWait(
         tester,
         find.byKey(const ValueKey('section-file')),
@@ -5493,8 +5529,8 @@ touch '${done.path}'
       final row = find.byKey(const ValueKey('changed-$adeAlpha/notes.txt'));
       await adeWait(tester, row, 'notes.txt as changed');
       await tester.tap(row);
-      await adeWait(tester, find.text('Full file'), 'the peek');
-      await tester.tap(find.text('Full file'));
+      await adeWait(tester, _label('Full file'), 'the peek');
+      await tester.tap(_label('Full file'));
       await adeWait(tester, inPanel('first-body'), 'the file read');
       expect(find.byKey(const ValueKey('peek-banner')), findsNothing);
       await adeSend(tester, 'EDIT notes.txt first-body second-body');
@@ -5506,7 +5542,7 @@ touch '${done.path}'
       );
       expect(inPanel('Changed by the agent · reload'), findsOneWidget);
       expect(inPanel('second-body'), findsNothing, reason: 'not yet shown');
-      await tester.tap(find.text('Reload'));
+      await tester.tap(_label('Reload'));
       await adeWait(tester, inPanel('second-body'), 'the new content');
       expect(find.byKey(const ValueKey('peek-banner')), findsNothing);
       expect(inPanel('first-body'), findsNothing);
@@ -5520,19 +5556,6 @@ touch '${done.path}'
     (tester) async {
       await adeStart(tester, prep: adeGitPrep);
       await adeSh("printf 'l1\\nl2\\nl3\\nl4\\n' > $adeAlpha/linkme.txt");
-      await adeSend(tester, 'SAY https://example.com/readme.txt');
-      await adeAnswer(tester, 'https://example.com/readme.txt');
-      await tester.tap(
-        find.textContaining('example.com/readme.txt', findRichText: true).last,
-      );
-      await tester.pump(const Duration(seconds: 1));
-      expect(
-        find.byWidgetPredicate(
-          (w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('peek-tab-'),
-        ),
-        findsNothing,
-        reason: 'a URL opened a peek',
-      );
       await adeSend(tester, 'SAY linkme.txt:3');
       await _until(
         tester,
@@ -5553,6 +5576,19 @@ touch '${done.path}'
         'the peek of the path',
       );
       await adeWait(tester, inPanel('l4'), 'the file read in the peek');
+      await adeSend(tester, 'SAY https://example.com/readme.txt');
+      await adeAnswer(tester, 'https://example.com/readme.txt');
+      await tester.tap(
+        find.textContaining('example.com/readme.txt', findRichText: true).last,
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(
+        find.byWidgetPredicate(
+          (w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('peek-tab-'),
+        ),
+        findsOneWidget,
+        reason: 'a URL opened a peek beside the path\'s',
+      );
     },
   );
 
@@ -5567,10 +5603,10 @@ touch '${done.path}'
       final row = find.byKey(const ValueKey('changed-$adeAlpha/notes.txt'));
       await adeWait(tester, row, 'notes.txt as changed');
       await tester.tap(row);
-      await adeWait(tester, find.text('Open full'), 'the peek');
+      await adeWait(tester, _label('Open full'), 'the peek');
       final tab = find.byKey(const ValueKey('file-tab-$adeAlpha/notes.txt'));
       expect(tab, findsNothing);
-      await tester.tap(find.text('Open full'));
+      await tester.tap(_label('Open full'));
       await adeWait(tester, tab, 'the file tab');
       await _until(
         tester,
@@ -5600,8 +5636,8 @@ touch '${done.path}'
       // The agent's tab again, the peek again, Open full again: one tab.
       await tester.tap(adeTabs().first);
       await tester.pump(const Duration(milliseconds: 600));
-      await adeWait(tester, find.text('Open full'), 'the peek again');
-      await tester.tap(find.text('Open full'));
+      await adeWait(tester, _label('Open full'), 'the peek again');
+      await tester.tap(_label('Open full'));
       await tester.pump(const Duration(milliseconds: 600));
       expect(
         find.byWidgetPredicate(
