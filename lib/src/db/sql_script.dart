@@ -202,3 +202,31 @@ List<SqlStatement> toRun(
   final at = statement.indexOf(token);
   return at < 0 ? null : (start: at, end: at + token.length);
 }
+
+/// The one table a plain `SELECT … FROM [schema.]table [WHERE|ORDER|GROUP|
+/// LIMIT…]` reads, as written with its quotes taken off (`public.users`);
+/// null for a join, a comma list, a subquery, a CTE or anything else whose
+/// rows are not one table's.
+String? singleTableOf(String statement) {
+  final m = RegExp(
+    r'^\s*select\s[\s\S]+?\sfrom\s+((?:[`"\[]?[\w$ ]+[`"\]]?\.)*[`"\[]?[\w$]+[`"\]]?)'
+    r'(?:\s+(?:as\s+)?\w+)?\s*(?:$|;|\s(?:where|order|group|limit|offset|having|fetch|for)\b)',
+    caseSensitive: false,
+  ).firstMatch(statement);
+  if (m == null) return null;
+  // Anything the match could not see past: a join or a comma in the FROM.
+  final rest = statement.substring(m.start, m.end).toLowerCase();
+  if (RegExp(r'\b(join|union|intersect|except)\b').hasMatch(rest) ||
+      RegExp(
+        r'^\s*select\s+[\s\S]*\(\s*select\b',
+        caseSensitive: false,
+      ).hasMatch(statement) ||
+      RegExp(
+        r'\sfrom\s+[^\s,]+\s*,',
+        caseSensitive: false,
+      ).hasMatch(statement) ||
+      statement.toLowerCase().contains(' union ')) {
+    return null;
+  }
+  return m.group(1)!.replaceAll(RegExp(r'[`"\[\]]'), '');
+}

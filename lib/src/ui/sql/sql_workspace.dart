@@ -13,6 +13,7 @@ import '../db_cell_editor.dart';
 import '../text_size.dart';
 import '../toast.dart';
 import '../tui.dart';
+import 'sql_export_dialog.dart';
 
 /// The SQL browser for one table at a time, on any relational [SqlEngine]:
 /// its rows a page at a time under a filter bar and a header sort, edited in
@@ -630,6 +631,26 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                 ? TuiButtonVariant.primary
                 : TuiButtonVariant.ghost,
             onPressed: () => setState(() => _filterOpen = !_filterOpen),
+          ),
+          TuiButton(
+            label: 'Export',
+            logName: 'Export',
+            variant: TuiButtonVariant.ghost,
+            onPressed: _result == null || _result!.rows.isEmpty
+                ? null
+                : () => unawaited(
+                    exportResult(
+                      context,
+                      _d,
+                      SqlResultSet(
+                        columns: _result!.columns,
+                        rows: _result!.rows,
+                      ),
+                      table: _view == null
+                          ? null
+                          : _d.qualified(_view!.schema, _view!.table),
+                    ),
+                  ),
           ),
           TuiButton(
             label: 'Detail',

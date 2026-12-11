@@ -16,6 +16,7 @@ class TuiPendingBar extends StatelessWidget {
     this.onDiscard,
     this.onSave,
     this.busy = false,
+    this.previewLabel = 'Preview SQL',
   });
 
   /// `1 unsaved change`.
@@ -23,6 +24,9 @@ class TuiPendingBar extends StatelessWidget {
   final VoidCallback? onPreview;
   final VoidCallback? onDiscard;
   final VoidCallback? onSave;
+
+  /// What the preview button says: `Preview commands` for Redis, for one.
+  final String previewLabel;
 
   /// A save is running: the buttons rest.
   final bool busy;
@@ -63,8 +67,8 @@ class TuiPendingBar extends StatelessWidget {
               spacing: 8,
               children: [
                 TuiButton(
-                  label: 'Preview SQL',
-                  logName: 'Preview SQL',
+                  label: previewLabel,
+                  logName: 'Preview',
                   variant: TuiButtonVariant.ghost,
                   onPressed: busy ? null : onPreview,
                 ),

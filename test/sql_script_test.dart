@@ -112,4 +112,28 @@ SELECT 'it''s; ok'
       expect(errorRange('connection refused', 'SELECT 1'), isNull);
     });
   });
+
+  group('the table a SELECT reads', () {
+    String? t(String s) => singleTableOf(s);
+    test('one table, with or without schema, quotes or an alias', () {
+      expect(t('SELECT * FROM users'), 'users');
+      expect(
+        t('select id, name from public.users u where id > 1'),
+        'public.users',
+      );
+      expect(
+        t('SELECT * FROM "public"."users" ORDER BY 1 LIMIT 5;'),
+        'public.users',
+      );
+      expect(t('SELECT * FROM `shop`.`orders` AS o'), 'shop.orders');
+    });
+    test('not a join, a list, a union or a subquery', () {
+      expect(t('SELECT * FROM a JOIN b ON a.id = b.id'), isNull);
+      expect(t('SELECT * FROM a, b'), isNull);
+      expect(t('SELECT * FROM a UNION SELECT * FROM b'), isNull);
+      expect(t('SELECT (SELECT 1) FROM a'), isNull);
+      expect(t('SELECT 1'), isNull);
+      expect(t('UPDATE a SET x = 1'), isNull);
+    });
+  });
 }
