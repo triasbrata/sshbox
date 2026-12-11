@@ -4617,7 +4617,7 @@ touch '${done.path}'
     debugPrint(
       'ADE after send "$text": field "${tester.widget<EditableText>(input).controller.text}", '
       'in view ${_textHas(text).evaluate().isNotEmpty}, '
-      'screen ${find.byType(Text).evaluate().map((e) => (e.widget as Text).data ?? (e.widget as Text).textSpan?.toPlainText()).whereType<String>().where((t) => t.length > 3).toList()}',
+      'chips ${[for (final w in find.byType(Semantics).evaluate().map((e) => e.widget as Semantics)) if ((w.properties.label ?? '').contains(', ')) w.properties.label]}',
     );
     if (tester.widget<EditableText>(input).controller.text == text) {
       debugPrint('ADE send: the tap did not send, submitting from the field');
