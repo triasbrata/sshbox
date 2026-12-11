@@ -4683,6 +4683,46 @@ touch '${done.path}'
 
   Finder adeStatus(String text) => find.textContaining(text);
 
+  // ---- #494: the File and Git panel ----------------------------------------
+  const adeAlpha = '$adeHome/work/alpha';
+  const adeGitPrep =
+      'cd $adeAlpha && git init -q -b main && '
+      "printf 'one\\ntwo\\nthree\\n' > base.txt && git add base.txt && "
+      'git -c user.name=e2e -c user.email=e2e@example.com commit -q -m init';
+
+  Finder adePanel() => find.byKey(const ValueKey('agent-panel'));
+
+  /// Text inside the right panel only: the conversation repeats what is sent.
+  Finder inPanel(String text) => find.descendant(
+    of: adePanel(),
+    matching: find.textContaining(text, findRichText: true),
+  );
+
+  Future<void> adeKeys(
+    WidgetTester tester,
+    LogicalKeyboardKey key, {
+    bool shift = false,
+  }) async {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(key);
+    if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump(const Duration(milliseconds: 500));
+  }
+
+  Future<void> adeWait(
+    WidgetTester tester,
+    Finder f,
+    String what, {
+    int seconds = 30,
+  }) => _until(
+    tester,
+    () => f.evaluate().isNotEmpty,
+    what,
+    timeout: Duration(seconds: seconds),
+  );
+
   /// An agent's chip by what its semantics say: "<name>, <state>".
   Finder adeChip(String endsWith) => find.byWidgetPredicate(
     (w) => w is Semantics && (w.properties.label ?? '').endsWith(endsWith),
@@ -4955,22 +4995,18 @@ touch '${done.path}'
   );
 
   _test(
-    'agent mode: the terminal runs on the host in tmux ade-<ws>-<tab>, and '
-    'closing the window leaves the session and the agents',
+    'agent mode: the terminal runs on the host in tmux ade_<ws>_<project>_<n>, '
+    'is one per project, and outlives the window',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
-      final bar = find.byKey(const ValueKey('agent-terminal-bar'));
-      if (find.byType(TerminalView).evaluate().isEmpty) {
-        await tester.tap(bar);
-        await tester.pump(const Duration(milliseconds: 500));
-      }
+      const tmux = 'env -u TMUX_TMPDIR tmux';
       await _until(
         tester,
         () => find.byType(TerminalView).evaluate().isNotEmpty,
         'the terminal',
       );
-      final view = tester.widget<TerminalView>(find.byType(TerminalView));
+      final view = tester.widget<TerminalView>(find.byType(TerminalView).first);
       await _until(
         tester,
         () => _text(view).join('\n').trim().isNotEmpty,
@@ -4978,39 +5014,162 @@ touch '${done.path}'
         timeout: const Duration(seconds: 40),
       );
       _run(view, 'echo hi-from-ade');
-      try {
-        await _until(
-          tester,
-          () => RegExp(
-            '^hi-from-ade',
-            multiLine: true,
-          ).hasMatch(_text(view).join('\n')),
-          'the command to run on the host',
-        );
-      } catch (_) {
-        debugPrint('ADE terminal text: ${_text(view)}');
-        const t = 'env -u TMUX_TMPDIR tmux';
-        debugPrint('ADE panes: ${await adeSh("$t list-panes -a -F '#{session_name} cmd=#{pane_current_command} dead=#{pane_dead} pid=#{pane_pid}'")}');
-        debugPrint('ADE capture: ${await adeSh("$t capture-pane -p -t ade-alpha-alpha-main:0.0")}');
-        debugPrint('ADE ps: ${await adeSh('ps -u e2e -o pid,args | cut -c1-150')}');
-        debugPrint('ADE env: ${await adeSh('echo HOME=\$HOME XDG=\$XDG_CONFIG_HOME SHELL=\$SHELL; grep e2e /etc/passwd')}');
-        rethrow;
+      await _until(
+        tester,
+        () => RegExp(
+          '^hi-from-ade',
+          multiLine: true,
+        ).hasMatch(_text(view).join('\n')),
+        'the command to run on the host',
+      );
+      expect(
+        await adeSh('$tmux ls'),
+        matches(RegExp(r'^ade_alpha_[a-z0-9-]+_1:', multiLine: true)),
+        reason: 'the session is the project\'s first terminal',
+      );
+      expect(find.byKey(const ValueKey('terminal-tab-1')), findsOneWidget);
+      // A second agent of the same project: the same terminal, its content
+      // still there, and no second tmux session.
+      await tester.tap(find.byTooltip('New agent').last);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.enterText(
+        find
+            .descendant(
+              of: find.byType(TuiDialog),
+              matching: find.byType(TextField),
+            )
+            .first,
+        'zed',
+      );
+      await tester.tap(_label('Add agent'));
+      await _until(
+        tester,
+        () => adeTabs().evaluate().length == 2,
+        'the second agent',
+      );
+      await tester.pump(const Duration(seconds: 2));
+      expect(
+        RegExp('^hi-from-ade', multiLine: true)
+            .hasMatch(_text(view).join('\n')),
+        isTrue,
+        reason: 'the project\'s terminal was replaced by the other agent',
+      );
+      expect(
+        await adeSh('$tmux ls | grep -c ^ade_'),
+        '1',
+        reason: 'a second agent of one project made a second terminal',
+      );
+      final dock = find.byWidgetPredicate(
+        (w) =>
+            w.key is ValueKey &&
+            '${(w.key as ValueKey).value}'.startsWith('terminal-dock-'),
+      );
+      final first = (tester.widget(dock).key as ValueKey).value;
+      // An agent of another project has a terminal of its own.
+      await tester.tap(adeKeyed('new-project-'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await adeFill(tester, 'beta', '$adeHome/other/beta');
+      await tester.tap(_label('Add project'));
+      await _until(
+        tester,
+        () => adeKeyed('project-').evaluate().length == 2,
+        'the second project',
+      );
+      await tester.tap(adeKeyed('project-').last);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byTooltip('New agent').last);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.enterText(
+        find
+            .descendant(
+              of: find.byType(TuiDialog),
+              matching: find.byType(TextField),
+            )
+            .first,
+        'bee',
+      );
+      await tester.tap(_label('Add agent'));
+      await _until(
+        tester,
+        () => find.byKey(ValueKey(first)).evaluate().isEmpty &&
+            dock.evaluate().isNotEmpty,
+        'the other project\'s terminal dock',
+      );
+      for (var i = 0; i < 40; i++) {
+        if (await adeSh('$tmux ls | grep -c ^ade_') == '2') break;
+        await tester.pump(const Duration(milliseconds: 500));
       }
-      const tmux = 'env -u TMUX_TMPDIR tmux';
-      final listed = await adeSh('$tmux ls');
-      expect(listed, matches(RegExp(r'^ade-[a-z0-9-]+-[a-z0-9-]+:', multiLine: true)));
+      expect(
+        await adeSh('$tmux ls | grep -c ^ade_'),
+        '2',
+        reason: 'the other project has its own tmux session',
+      );
       await tester.tap(find.byTooltip('Close'));
       await tester.pump(const Duration(seconds: 2));
       expect(adeWorkspaceView(), findsNothing);
       expect(
         await adeSh('$tmux ls'),
-        matches(RegExp(r'^ade-', multiLine: true)),
+        matches(RegExp(r'^ade_', multiLine: true)),
         reason: 'the tmux session outlives the window',
       );
       expect(
         await adeSh('pgrep -u e2e -x jeansh-agent | wc -l'),
         isNot('0'),
         reason: 'the agent keeps running',
+      );
+    },
+  );
+
+  _test(
+    'agent mode: the terminal folds with Ctrl+J, maximizes with Ctrl+Shift+J '
+    'leaving a bar to bring the conversation back, and a new tab makes a '
+    'second session',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      const tmux = 'env -u TMUX_TMPDIR tmux';
+      final fold = find.byKey(const ValueKey('terminal-fold'));
+      expect(
+        find.descendant(of: fold, matching: find.text('▾')),
+        findsOneWidget,
+      );
+      await adeKeys(tester, LogicalKeyboardKey.keyJ);
+      expect(
+        find.descendant(of: fold, matching: find.text('▸')),
+        findsOneWidget,
+        reason: 'Ctrl+J did not fold the terminal',
+      );
+      await adeKeys(tester, LogicalKeyboardKey.keyJ);
+      expect(
+        find.descendant(of: fold, matching: find.text('▾')),
+        findsOneWidget,
+        reason: 'Ctrl+J did not unfold it',
+      );
+      expect(find.byKey(const ValueKey('conversation-bar')), findsNothing);
+      await adeKeys(tester, LogicalKeyboardKey.keyJ, shift: true);
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('conversation-bar')),
+        'the bar over the maximized terminal',
+      );
+      await tester.tap(_label('Show conversation'));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byKey(const ValueKey('conversation-bar')), findsNothing);
+      // A new terminal is a new tab and a second session.
+      await tester.tap(find.byKey(const ValueKey('terminal-add')));
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('terminal-tab-2')),
+        'the second terminal tab',
+      );
+      for (var i = 0; i < 40; i++) {
+        if (await adeSh('$tmux ls | grep -c ^ade_') == '2') break;
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+      expect(await adeSh('$tmux ls | grep -c ^ade_'), '2');
+      expect(
+        await adeSh('$tmux ls'),
+        matches(RegExp(r'^ade_alpha_[a-z0-9-]+_2:', multiLine: true)),
       );
     },
   );
@@ -5358,46 +5517,6 @@ touch '${done.path}'
         reason: 'claude was started with the permission mode',
       );
     },
-  );
-
-  // ---- #494: the File and Git panel ----------------------------------------
-  const adeAlpha = '$adeHome/work/alpha';
-  const adeGitPrep =
-      'cd $adeAlpha && git init -q -b main && '
-      "printf 'one\\ntwo\\nthree\\n' > base.txt && git add base.txt && "
-      'git -c user.name=e2e -c user.email=e2e@example.com commit -q -m init';
-
-  Finder adePanel() => find.byKey(const ValueKey('agent-panel'));
-
-  /// Text inside the right panel only: the conversation repeats what is sent.
-  Finder inPanel(String text) => find.descendant(
-    of: adePanel(),
-    matching: find.textContaining(text, findRichText: true),
-  );
-
-  Future<void> adeKeys(
-    WidgetTester tester,
-    LogicalKeyboardKey key, {
-    bool shift = false,
-  }) async {
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-    if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-    await tester.sendKeyEvent(key);
-    if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-    await tester.pump(const Duration(milliseconds: 500));
-  }
-
-  Future<void> adeWait(
-    WidgetTester tester,
-    Finder f,
-    String what, {
-    int seconds = 30,
-  }) => _until(
-    tester,
-    () => f.evaluate().isNotEmpty,
-    what,
-    timeout: Duration(seconds: seconds),
   );
 
   _test(
