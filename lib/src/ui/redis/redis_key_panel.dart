@@ -403,7 +403,7 @@ class _StringEditorState extends State<StringEditor> {
     return value == null
         ? const []
         : [
-            ['SET', widget.keyName, value, 'KEEPTTL'],
+            ['SET', widget.keyName, value],
           ];
   }
 
