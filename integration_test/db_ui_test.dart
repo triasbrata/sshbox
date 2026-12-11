@@ -292,6 +292,17 @@ void main() {
     await _until(tester, () => _on(_has('user', exact: true)), 'the key tree');
     // Listed by SCAN, a step at a time, never one KEYS.
     expect(_on(_has('scanned')), isTrue);
+    final stats =
+        (await Process.run('docker', [
+              'exec',
+              'dbe2e-redis',
+              'redis-cli',
+              'INFO',
+              'commandstats',
+            ])).stdout
+            as String;
+    expect(stats, contains('cmdstat_scan'));
+    expect(stats, isNot(contains('cmdstat_keys')));
     // A folder with its count and share; keys are inside it, not at the top.
     expect(_on(_has('user:1', exact: true)), isFalse);
     await tester.tap(_has('user', exact: true).first);
