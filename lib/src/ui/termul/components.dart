@@ -26,6 +26,7 @@ export 'tui_input.dart';
 export 'tui_magic_key.dart';
 export 'tui_menu.dart';
 export 'tui_pane.dart';
+export 'tui_pending_bar.dart';
 export 'tui_progress.dart';
 export 'tui_select.dart';
 export 'tui_sheet.dart';
