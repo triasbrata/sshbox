@@ -13,11 +13,12 @@ import 'package:sshbox/src/ui/tui.dart';
 /// Answers each statement with one row naming it, refuses any holding FORM,
 /// and keeps what it was asked.
 class _Engine implements SqlEngine {
-  final runs = <String>[];
-  var cancels = 0;
+  _Engine({this.dialect = SqlDialect.postgres});
 
   @override
-  SqlDialect get dialect => SqlDialect.postgres;
+  final SqlDialect dialect;
+  final runs = <String>[];
+  var cancels = 0;
 
   @override
   Future<List<SqlResultSet>> run(String sql, {int maxRows = 1000}) async {
@@ -318,5 +319,94 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.byType(TuiDataGrid), findsOneWidget);
+  });
+
+  Future<String> tableAsked(WidgetTester tester, String sql) async {
+    await _open(tester, _Engine(), text: sql);
+    await tester.tap(_btn('Run'));
+    await tester.pumpAndSettle();
+    await tester.tap(_btn('Export'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('export-insert')));
+    await tester.pumpAndSettle();
+    return (tester.widget(
+      find.byKey(const ValueKey('export-table')),
+    ) as TextField).controller!.text;
+  }
+
+  testWidgets('INSERT export asks for the table, the real one when the '
+      'SELECT reads just one', (tester) async {
+    expect(
+      await tableAsked(tester, 'SELECT * FROM public.people'),
+      'public.people',
+    );
+  });
+
+  testWidgets('INSERT export defaults to table_name for a join', (
+    tester,
+  ) async {
+    expect(
+      await tableAsked(tester, 'SELECT * FROM a JOIN b ON a.id = b.id'),
+      'table_name',
+    );
+    await tester.tap(_btn('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('export-table')), findsNothing);
+  });
+
+  group('DDL on MySQL', () {
+    const ddl = 'ALTER TABLE t ADD c int';
+    final note = find.text("DDL can't be rolled back on MySQL/MariaDB");
+
+    testWidgets('says so, and runs only when told to', (tester) async {
+      final e = _Engine(dialect: SqlDialect.mysql);
+      await _open(tester, e, text: ddl);
+      await tester.tap(_btn('Run'));
+      await tester.pumpAndSettle();
+      expect(note, findsOneWidget);
+      expect(e.runs, isEmpty);
+      await tester.tap(_btn('Cancel'));
+      await tester.pumpAndSettle();
+      expect(e.runs, isEmpty);
+      await tester.tap(_btn('Run'));
+      await tester.pumpAndSettle();
+      await tester.tap(_btn('Run anyway'));
+      await tester.pumpAndSettle();
+      expect(e.runs, [ddl]);
+    });
+
+    testWidgets('not for a read', (tester) async {
+      final e = _Engine(dialect: SqlDialect.mysql);
+      await _open(tester, e, text: 'SELECT 1');
+      await tester.tap(_btn('Run'));
+      await tester.pumpAndSettle();
+      expect(note, findsNothing);
+      expect(e.runs, ['SELECT 1']);
+    });
+
+    testWidgets('not on PostgreSQL', (tester) async {
+      final e = _Engine();
+      await _open(tester, e, text: ddl);
+      await tester.tap(_btn('Run'));
+      await tester.pumpAndSettle();
+      expect(note, findsNothing);
+      expect(e.runs, [ddl]);
+    });
+
+    testWidgets('not where the gate asks about everything itself', (
+      tester,
+    ) async {
+      final e = _Engine(dialect: SqlDialect.mysql);
+      await _open(
+        tester,
+        e,
+        gate: FakeSafetyGate(connection: _conn, level: 2),
+        text: ddl,
+      );
+      await tester.tap(_btn('Run'));
+      await tester.pumpAndSettle();
+      expect(note, findsNothing);
+      expect(e.runs, [ddl]);
+    });
   });
 }

@@ -180,6 +180,27 @@ class SqlEditorState extends State<SqlEditor> {
     }
     appLog.add('action database run ${widget.engine.dialect.name}');
     final gate = widget.gate;
+    // MySQL and MariaDB commit each DDL statement by themselves. Where the
+    // gate is not going to ask anyway (level 1, 3 or 5, or a trust), say so.
+    if (!widget.engine.dialect.transactionalDdl &&
+        texts.any(
+          (t) =>
+              classifyCommand(
+                PlannedCommand.sql(t, dialect: _riskDialect),
+              ).risk.index >=
+              CommandRisk.ddl.index,
+        ) &&
+        (gate == null || gate.level.isOdd || gate.trusted.isNotEmpty)) {
+      final go = await showTuiConfirmDialog(
+        context,
+        title: 'Structure change',
+        message: "DDL can't be rolled back on MySQL/MariaDB",
+        detail: 'Each CREATE, ALTER or DROP is committed as soon as it runs.',
+        confirmLabel: 'Run anyway',
+        cancelLabel: 'Cancel',
+      );
+      if (!go || !mounted) return;
+    }
     if (gate != null) {
       final result = await gate.check([
         for (final t in texts) PlannedCommand.sql(t, dialect: _riskDialect),
