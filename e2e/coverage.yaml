@@ -1083,3 +1083,9 @@ installing-jeansh-agent-on-a-host-ensureagent-asks-once:
   by: integration_test/desktop_smoke_test.dart
   platforms: linux
   why: "six 'agent install:' tests on the job's own sshd with the real agent and a loopback release, green on Linux (run 48701495956): consent dialog then a 0700 agent reporting the release version, Not now writes nothing and does not ask again, a tampered binary is refused on the host's download and over SFTP, the SFTP path installs, an older agent updates with a toast and a newer one is left alone; red with the hash checks removed (48702056992). macOS, Windows, arm64 and Remove from server are not covered"
+
+agent-mode-488-490-a-host-saved-with-agent:
+  guard: e2e-desktop
+  by: integration_test/desktop_smoke_test.dart
+  platforms: linux
+  why: "ten 'agent mode:' tests on the job's own sshd with the real jeansh-agent and the fake claude, green on Linux (run 48724741950): consent and install, workspaces and projects on the host, echo, permission card on two instances, restart, sleep and wake, tmux terminal, side tabs and split, Ctrl+P search, permission mode; red with the card never closing (48725536995) and with workspaces not read from the host (48725553805). The Agent window is a page here, the real second window is only asked for; macOS, Windows and Android are not covered"
