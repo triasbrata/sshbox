@@ -560,11 +560,11 @@ abstract class DbSession {
   /// and Redis.
   SqlEngine? get sql => null;
 
-  /// The Redis commands behind the key browser, for a Redis session.
-  RedisOps? get redis => null;
-
   /// MongoDB's engine behind the document browser; null for the others.
   MongoEngine? get mongo => null;
+
+  /// The Redis commands behind the key browser, for a Redis session.
+  RedisOps? get redis => null;
 
   /// The query box's hint.
   String get hint;

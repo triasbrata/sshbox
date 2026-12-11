@@ -11,6 +11,7 @@ import '../platform.dart';
 import 'connect_sheet.dart';
 import 'db_cell_editor.dart';
 import 'mongo/mongo_workspace.dart';
+import '../db/history/last_used.dart';
 import '../db/history/query_history.dart';
 import 'redis/redis_workspace.dart';
 import 'sql/sql_editor.dart';
@@ -375,6 +376,7 @@ class DbBrowserPageState extends State<DbBrowserPage> {
         return;
       }
       setState(() => _session = session);
+      unawaited(const DbLastUsed().stamp(widget.db.id));
       _syncReadOnly();
       await _loadObjects();
     } catch (error) {
@@ -698,8 +700,8 @@ class DbBrowserPageState extends State<DbBrowserPage> {
               if (session != null &&
                   !wide &&
                   !flow &&
-                  !_redisUi &&
-                  session.mongo == null)
+                  session.mongo == null &&
+                  !_redisUi)
                 IconButton(
                   tooltip: objectsLabel,
                   onPressed: () => _scaffold.currentState?.openEndDrawer(),
@@ -716,18 +718,16 @@ class DbBrowserPageState extends State<DbBrowserPage> {
               session != null &&
                   !wide &&
                   !flow &&
-                  !_redisUi &&
-                  session.mongo == null
+                  session.mongo == null &&
+                  !_redisUi
               ? Drawer(child: SafeArea(child: _objectsPane(objectsLabel)))
               : null,
           body: session == null
               ? _connecting()
-              : _redisUi
-              ? RedisWorkspace(
-                  key: ValueKey(session),
-                  ops: session.redis!,
-                  gate: _gate,
-                  history: _history,
+              : flow
+              ? IndexedStack(
+                  index: _phoneList ? 0 : 1,
+                  children: [_phoneTables(objectsLabel), _workspace(session)],
                 )
               : session.mongo != null
               // MongoDB's browser has its own tree, views and editor.
@@ -737,10 +737,12 @@ class DbBrowserPageState extends State<DbBrowserPage> {
                   gate: _gate,
                   prefsKey: widget.db.id,
                 )
-              : flow
-              ? IndexedStack(
-                  index: _phoneList ? 0 : 1,
-                  children: [_phoneTables(objectsLabel), _workspace(session)],
+              : _redisUi
+              ? RedisWorkspace(
+                  key: ValueKey(session),
+                  ops: session.redis!,
+                  gate: _gate,
+                  history: _history,
                 )
               : wide
               ? Row(

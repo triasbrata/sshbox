@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/db/db_session.dart';
+import 'package:sshbox/src/db/history/last_used.dart';
 import 'package:sshbox/src/db/safety/safety_settings.dart';
 import 'package:sshbox/src/ui/db_browser_page.dart';
 import 'package:sshbox/src/ui/toast.dart';
@@ -49,6 +51,8 @@ Future<_Session> _open(WidgetTester tester, DbSafety safety) async {
 }
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
   testWidgets('a writable tab tells the session so, and re-locking too', (
     tester,
   ) async {
@@ -62,5 +66,26 @@ void main() {
   testWidgets('a read-only tab opens the session read-only', (tester) async {
     final s = await _open(tester, const DbSafety(readOnly: true));
     expect(s.told, [true]);
+  });
+
+  testWidgets('opening a database stamps it as last used', (tester) async {
+    expect(await const DbLastUsed().all(), isEmpty);
+    await _open(tester, const DbSafety());
+    final all = await const DbLastUsed().all();
+    expect(all.keys, ['db']);
+    expect(DateTime.now().difference(all['db']!).inSeconds, lessThan(30));
+  });
+
+  test('last used is kept per connection and forgotten on delete', () async {
+    const store = DbLastUsed();
+    await store.stamp('a', DateTime.utc(2026, 1, 1));
+    await store.stamp('b', DateTime.utc(2026, 1, 2));
+    await store.stamp('a', DateTime.utc(2026, 1, 3));
+    expect(await store.all(), {
+      'a': DateTime.utc(2026, 1, 3),
+      'b': DateTime.utc(2026, 1, 2),
+    });
+    await store.forget('a');
+    expect((await store.all()).keys, ['b']);
   });
 }

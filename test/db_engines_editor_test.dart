@@ -56,10 +56,14 @@ void main() {
     expect(_label('File on the host'), findsNothing);
 
     // The picker offers the three new engines.
-    for (final label in ['PostgreSQL', 'MySQL', 'MariaDB', 'SQLite']) {
-      expect(findTuiButton(label), findsOneWidget, reason: label);
+    for (final kind in ['postgres', 'mysql', 'mariadb', 'sqlite']) {
+      expect(
+        find.byKey(ValueKey('engine-$kind')),
+        findsOneWidget,
+        reason: kind,
+      );
     }
-    await tester.tap(findTuiButton('SQLite'));
+    await tester.tap(find.byKey(const ValueKey('engine-sqlite')));
     await tester.pumpAndSettle();
     expect(_label('File on the host'), findsOneWidget);
     expect(_label('Address'), findsNothing);
@@ -99,7 +103,7 @@ void main() {
     ]) {
       SharedPreferences.setMockInitialValues({});
       await open(tester, InMemorySecretStore());
-      await tester.tap(findTuiButton('SQLite'));
+      await tester.tap(find.byKey(const ValueKey('engine-sqlite')));
       await tester.pumpAndSettle();
       await tester.ensureVisible(findTuiButton(label));
       await tester.tap(findTuiButton(label));
@@ -114,8 +118,11 @@ void main() {
       await tester.tap(find.text('SAVE'));
       await tester.pumpAndSettle();
       final saved = (await loadDatabases()).single;
-      expect((saved.safety.readOnly, saved.safety.level), (readOnly, level),
-          reason: label);
+      expect(
+        (saved.safety.readOnly, saved.safety.level),
+        (readOnly, level),
+        reason: label,
+      );
     }
   });
 
@@ -124,7 +131,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await open(tester, InMemorySecretStore());
-    await tester.tap(findTuiButton('MySQL'));
+    await tester.tap(find.byKey(const ValueKey('engine-mysql')));
     await tester.pumpAndSettle();
     expect(_label('Address'), findsOneWidget);
     expect(_label('File on the host'), findsNothing);
@@ -177,7 +184,7 @@ void main() {
     );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    await tester.tap(findTuiButton('SQLite'));
+    await tester.tap(find.byKey(const ValueKey('engine-sqlite')));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Browse the host'));
     await tester.pumpAndSettle();
@@ -187,7 +194,9 @@ void main() {
     expect(find.text('app.sqlite'), findsOneWidget);
     expect(find.text('notes.txt'), findsNothing);
     // All files shows the rest.
-    await tester.tap(findTuiSwitchTrack('All files (now *.db *.sqlite *.sqlite3 *.db3)'));
+    await tester.tap(
+      findTuiSwitchTrack('All files (now *.db *.sqlite *.sqlite3 *.db3)'),
+    );
     await tester.pumpAndSettle();
     expect(find.text('notes.txt'), findsOneWidget);
     // A tap on a file closes the picker with its path in the field.
