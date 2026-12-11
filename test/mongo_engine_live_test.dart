@@ -41,7 +41,10 @@ void main() {
     }
     up = true;
     client = await MongoClient.connect(tunnel);
-    engine = MongoEngine(client.command, authSource: 'admin');
+    engine = MongoEngine(
+      (db, c) => client.command(db, c, typedLongs: true),
+      authSource: 'admin',
+    );
     await client.command(_db, {'dropDatabase': 1});
     // 60 orders, ids in the order made.
     await engine.write(_db, {
@@ -355,4 +358,87 @@ void main() {
       );
     },
   );
+
+  test('an edit never changes a number\'s BSON type (checked with \$type)', () async {
+    if (!up) return;
+    await engine.write(_db, {
+      'insert': 'nums',
+      'documents': [
+        {
+          'k': 'n',
+          'small64': {r'$numberLong': '7'},
+          'big64': {r'$numberLong': '9007199254740993'},
+          'int32': 7,
+          'dbl': 7.0,
+          'other': 'x',
+        },
+      ],
+    });
+    Future<Map<String, Object?>> read() async => (await engine.find(
+      const MongoQuery(db: _db, collection: 'nums', filter: {'k': 'n'}),
+    )).documents.single;
+    Future<bool> isType(String field, String type) async =>
+        (await engine.find(
+          MongoQuery(
+            db: _db,
+            collection: 'nums',
+            filter: {
+              'k': 'n',
+              field: {r'$type': type},
+            },
+          ),
+          count: false,
+        )).documents.length ==
+        1;
+
+    for (final (f, t) in [
+      ('small64', 'long'),
+      ('big64', 'long'),
+      ('int32', 'int'),
+      ('dbl', 'double'),
+    ]) {
+      expect(await isType(f, t), isTrue, reason: 'before: $f is $t');
+    }
+    final d = await read();
+    expect(mongoTypeName(d['small64']), 'Int64');
+    expect(mongoTypeName(d['big64']), 'Int64');
+    expect(mongoTypeName(d['int32']), 'Int32');
+    expect(mongoTypeName(d['dbl']), 'Double');
+
+    // Edit every one of them, to a small number, through the editor's parsing.
+    final edited = {
+      ...d,
+      'small64': parseFieldText(d['small64'], '9'),
+      'big64': parseFieldText(d['big64'], '3'),
+      'int32': parseFieldText(d['int32'], '8'),
+      'dbl': parseFieldText(d['dbl'], '8'),
+    };
+    final p = MongoPending()..edit(d, edited);
+    // the old-value guard carries the typed Int64s and still matches
+    expect(
+      (await engine.write(_db, p.commands(_db, 'nums').single.command)).n,
+      1,
+    );
+    for (final (f, t) in [
+      ('small64', 'long'),
+      ('big64', 'long'),
+      ('int32', 'int'),
+      ('dbl', 'double'),
+    ]) {
+      expect(await isType(f, t), isTrue, reason: 'after: $f is still $t');
+    }
+    final back = await read();
+    expect(back['small64'], {r'$numberLong': '9'});
+    expect(back['big64'], {r'$numberLong': '3'});
+    expect(back['int32'], 8);
+    expect(back['dbl'], 8.0);
+    // and a second edit, guarded on the values just written, lands too
+    final p2 = MongoPending()
+      ..edit(back, {...back, 'small64': parseFieldText(back['small64'], '10')});
+    expect(
+      (await engine.write(_db, p2.commands(_db, 'nums').single.command)).n,
+      1,
+    );
+    expect(await isType('small64', 'long'), isTrue);
+  });
 }

@@ -373,6 +373,14 @@ void main() {
       expect(parseFieldText('a', '{"x":1}'), '{"x":1}');
     });
 
+    test('an Int64 stays an Int64, small or big, when edited', () {
+      expect(parseFieldText({r'$numberLong': '7'}, '9'), {r'$numberLong': '9'});
+      expect(parseFieldText(9007199254740993, '5'), {r'$numberLong': '5'});
+      expect(parseFieldText(9007199254740993, '9007199254740995'), 9007199254740995);
+      expect(parseFieldText(7, '9'), 9); // an Int32 stays one
+      expect(() => parseFieldText({r'$numberLong': '7'}, 'x'), throwsFormatException);
+    });
+
     test('numbers stay numbers, and refuse text', () {
       expect(parseFieldText(5, '7'), 7);
       expect(parseFieldText(1.5, '2'), 2.0);
