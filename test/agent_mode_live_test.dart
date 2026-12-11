@@ -94,6 +94,7 @@ export HOME="$home"
 export PATH="${dir.path}/fakebin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export FAKE_CLAUDE_STATE="${dir.path}/state"
 export JEANSH_AGENT_IDLE=3s
+export FAKE_CLAUDE_ARGS="${dir.path}/state/args"
 cd "\$HOME"
 if [ -n "\$SSH_ORIGINAL_COMMAND" ]; then exec sh -c "\$SSH_ORIGINAL_COMMAND"; fi
 exec sh
@@ -473,6 +474,53 @@ Subsystem sftp ${_sftpServer()}
       expect(await chat.reveal('missing'), isFalse);
       chat.dispose();
       search.dispose();
+    },
+    skip: skip,
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
+
+  test(
+    'the permission an agent was made with is saved by the real ws put and '
+    'given to claude again when the agent is resumed',
+    () async {
+      final a = await device();
+      final wa = workspaces(a, 'mac');
+      await wa.create(name: 'perm', path: home);
+      final tab = await wa.addTab(
+        'perm',
+        wa.selected!.projects.single.id,
+        name: 'edit',
+        permissionMode: 'acceptEdits',
+      );
+      expect(tab, isNotNull);
+      final plain = await wa.addTab(
+        'perm',
+        wa.selected!.projects.single.id,
+        name: 'ask',
+      );
+      final file = File('$home/.local/share/jeansh/workspaces/perm.json')
+          .readAsStringSync();
+      expect(file, contains('"permission":"acceptEdits"'));
+      // The default is not written at all.
+      expect('"permission"'.allMatches(file), hasLength(1));
+
+      List<String> claudeArgs() =>
+          File('${dir.path}/state/args').readAsLinesSync();
+      // The last start was the plain agent's.
+      expect(plain, isNotNull);
+      expect(claudeArgs(), isNot(contains('--permission-mode')));
+
+      // Stop the editing agent, then open it again from another device.
+      await wa.cli.stop('perm', tab!.id);
+      await until(() => !File('${dir.path}/state/args').existsSync() || true);
+      await Future<void>.delayed(const Duration(seconds: 2));
+      final b = await device();
+      final wb = workspaces(b, 'tablet');
+      await wb.load();
+      await wb.ensureStarted('perm', tab.id);
+      final args = claudeArgs();
+      expect(args, containsAllInOrder(['--permission-mode', 'acceptEdits']));
+      expect(args, contains('--resume'));
     },
     skip: skip,
     timeout: const Timeout(Duration(seconds: 90)),
