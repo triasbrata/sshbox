@@ -272,7 +272,7 @@ class DbBrowserPageState extends State<DbBrowserPage> {
 
   /// Whether PostgreSQL is browsed by the SQL workspace: any engine behind
   /// [DbSession.sql]. A session without one keeps the older Filters tab.
-  bool get _sqlUi => _pg && _session?.sql != null;
+  bool get _sqlUi => widget.db.kind.isSql && _session?.sql != null;
 
   final _sqlKey = GlobalKey<SqlWorkspaceState>();
 
