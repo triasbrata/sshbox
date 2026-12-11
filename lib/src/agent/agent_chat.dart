@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../chat/claude_chat.dart';
+import '../telemetry/app_log.dart';
 import '../session/terminal_session.dart' show CommandChannel;
 import 'agent_cli.dart';
 
@@ -177,6 +178,9 @@ class AgentChat extends ChangeNotifier {
         return;
       }
       _channel = channel;
+      appLog.add(
+        'agent chat $tab: attached from ${_lastSeq == 0 ? 0 : _lastSeq + 1}',
+      );
       _lines = utf8.decoder
           .bind(channel.output)
           .transform(const LineSplitter())
@@ -188,6 +192,7 @@ class AgentChat extends ChangeNotifier {
   }
 
   void _onDone() {
+    appLog.add('agent chat $tab: attach ended');
     _channel = null;
     unawaited(_lines?.cancel());
     _lines = null;
@@ -230,7 +235,11 @@ class AgentChat extends ChangeNotifier {
 
   bool _write(Map<String, Object?> line) {
     final channel = _channel;
-    if (channel == null || _link != AgentLink.live) return false;
+    if (channel == null || _link != AgentLink.live) {
+      appLog.add('agent chat $tab: write refused, link ${_link.name}');
+      return false;
+    }
+    appLog.add('agent chat $tab: wrote ${line['type']}');
     channel.write(Uint8List.fromList(utf8.encode('${jsonEncode(line)}\n')));
     return true;
   }
@@ -357,6 +366,8 @@ class AgentChat extends ChangeNotifier {
   }
 
   void _relay(String kind, Map<String, dynamic> ev) {
+    // Only the kind: what a device said is never logged.
+    appLog.add('agent chat $tab: relay $kind');
     switch (kind) {
       case 'attached':
         _link = AgentLink.live;

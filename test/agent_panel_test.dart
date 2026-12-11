@@ -64,9 +64,13 @@ class _Files implements FileBrowser {
 
 class _Wire {
   final out = StreamController<Uint8List>();
+  final written = <String>[];
   int seq = 0;
-  CommandChannel get channel =>
-      (output: out.stream, write: (_) {}, close: () {});
+  CommandChannel get channel => (
+    output: out.stream,
+    write: (d) => written.add(utf8.decode(d)),
+    close: () {},
+  );
   void ev(Map<String, dynamic> ev) =>
       out.add(utf8.encode('${jsonEncode({'seq': ++seq, 'ev': ev})}\n'));
   void relay(String kind) => out.add(
@@ -142,6 +146,8 @@ class _Harness {
         '# branch.ab +1 -0\n$status\n$_numstat\n'
         '2\t1\tsrc/a.go\nGITEND\n';
   }
+
+  bool realView = false;
 
   Widget app() => MaterialApp(
     theme: jeanshTheme(TermulPalette.paper),
@@ -462,6 +468,29 @@ void main() {
         prefs.getStringList('sshbox.agent.files.recent.box.blur.svc-main'),
         ['/srv/svc/b.go', '/srv/svc/a.go'],
       );
+      await _end(tester);
+    });
+  });
+
+  group('sending with a peek open', () {
+    testWidgets('a message typed while a file is peeked reaches the agent, '
+        'asleep or not, from the very chat the view shows', (tester) async {
+      final h = _Harness();
+      h.files.files['/srv/svc/a.go'] = 'a';
+      await _pump(tester, h);
+      h.wire.relay('sleeping');
+      h.wire.edit('t1', 'a.go', 'x', 'y');
+      await _frames(tester);
+      await tester.tap(_k('changed-/srv/svc/a.go'));
+      await tester.pumpAndSettle();
+      expect(_k('peek-changes'), findsOneWidget);
+      expect(find.text('Sleeping. A message wakes it.'), findsOneWidget);
+
+      await tester.enterText(find.byType(EditableText).last, 'after the peek');
+      await tester.tap(find.bySemanticsLabel('Send'));
+      await _frames(tester);
+      final sent = h.wire.written.where((l) => l.contains('after the peek'));
+      expect(sent, hasLength(1), reason: '${h.wire.written}');
       await _end(tester);
     });
   });

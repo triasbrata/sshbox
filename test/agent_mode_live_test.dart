@@ -584,6 +584,42 @@ Subsystem sftp ${_sftpServer()}
     skip: skip == false && _which('tmux') == null ? 'no tmux here' : skip,
     timeout: const Timeout(Duration(seconds: 90)),
   );
+
+  test(
+    'a sleeping agent still wakes for a message after the same '
+    'connection read a file over SFTP and ran commands',
+    () async {
+      final a = await device();
+      final wa = workspaces(a, 'mac');
+      final made = await wa.create(name: 'peek', path: home);
+      final tab = made!.projects.single.tabs.single;
+      await wa.ensureStarted('peek', tab.id);
+      final chat = attach(a, 'mac', 'peek', tab.id);
+      await chat.connect();
+      await until(() => chat.link == AgentLink.live);
+      chat.send('hi');
+      await until(() => texts(chat, mine: false).contains('echo: hi'));
+      File('$home/notes.txt').writeAsStringSync('hello\n');
+
+      // What a peek does, while the agent is awake: a file over SFTP and a
+      // command; then the agent goes to sleep and a message is sent.
+      final text = await a.fileBrowser.readText('$home/notes.txt');
+      expect(text.text, contains('hello'));
+      await LiveAgentRemote(a).exec('echo probe');
+      await until(() => chat.sleep == 'sleeping', seconds: 25, what: 'sleep');
+      await Future<void>.delayed(const Duration(seconds: 1));
+
+      expect(chat.link, AgentLink.live);
+      expect(chat.send('after the peek'), isTrue);
+      await until(
+        () => texts(chat, mine: false).contains('echo: after the peek'),
+        what: 'the answer after the peek',
+      );
+      chat.dispose();
+    },
+    skip: skip,
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 }
 
 String _sftpServer() {
