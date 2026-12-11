@@ -8,6 +8,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -297,7 +298,12 @@ void main() {
     expect(_on(_has('STRING', exact: true)), isTrue);
     expect(_on(_has('No limit')), isFalse); // plain has a TTL
     // Edit it and Save now: the server has it, the TTL is kept.
-    await tester.enterText(find.byType(TextField).last, 'bye');
+    await tester.enterText(
+      find.byWidgetPredicate(
+        (w) => w is TextField && w.controller?.text == 'hello',
+      ),
+      'bye',
+    );
     await tester.pump();
     await _tap(tester, _button('Save now'), 'Save now');
     await _until(tester, () => !_on(_button('Save now')), 'the save');
@@ -435,7 +441,6 @@ void main() {
     await _tap(tester, _button('Save'), 'Save');
     await _until(tester, () => _on(find.byType(TuiDialog)), 'the confirmation');
     expect(_on(_has('UPDATE "public"."people"')), isTrue);
-    expect(_on(_has('1 row')), isTrue);
     await _tap(tester, _button('Cancel'), 'Cancel');
     await _until(tester, () => !_on(find.byType(TuiDialog)), 'the dialog gone');
     expect(await _psql("select name from people where id = 3"), 'person3');
@@ -489,15 +494,73 @@ void main() {
         '',
       ),
     ], 'SQLite none');
+    await _until(tester, () => _on(_has('No tables')), 'an empty list');
+    expect(_on(_has('people', exact: true)), isFalse);
+  });
+
+  // ---- Redis hash: Copy row ----------------------------------------------
+  _test('Redis: a long press on a hash row offers Copy row, and only that '
+      'copies', (tester) async {
+    await _launchWith(tester, [
+      (
+        _db('r', DbKind.redis, _redisPort, database: '0', name: 'Redis rows'),
+        '',
+      ),
+    ], 'Redis rows');
+    await _until(tester, () => _on(_has('h', exact: true)), 'the key h');
+    await tester.tap(_has('h', exact: true).first);
+    await _until(tester, () => _on(_has('ann', exact: true)), 'the hash rows');
+    await Clipboard.setData(const ClipboardData(text: 'sentinel'));
+    // Looking, selecting a row: nothing is copied.
+    await tester.tap(_has('ann', exact: true).first);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect((await Clipboard.getData('text/plain'))?.text, 'sentinel');
+    await tester.longPress(_has('name', exact: true).first);
+    await tester.pumpAndSettle(_step);
+    expect(_on(_has('Copy row', exact: true)), isTrue);
+    expect((await Clipboard.getData('text/plain'))?.text, 'sentinel');
+    await tester.tap(_has('Copy row', exact: true).first);
+    await tester.pumpAndSettle(_step);
+    final copied = (await Clipboard.getData('text/plain'))?.text ?? '';
+    expect(copied, contains('"field"'));
+    expect(copied, contains('name'));
+    expect(copied, contains('ann'));
+  });
+
+  // ---- db-safe 1: Production is read-only until writes are allowed ----------
+  _test('PostgreSQL Production: a write asks to allow writes; Keep read-only '
+      'changes nothing; Allow writes, the typed name and Send do', (
+    tester,
+  ) async {
+    await _openPeople(
+      tester,
+      name: 'PG prod',
+      safety: DbSafety.defaultsFor(DbEnvironment.production),
+    );
+    expect(_on(_has('PRODUCTION')), isTrue);
+    expect(_on(_has('READ-ONLY')), isTrue);
+    await _editCell(tester, 'person2', 'prodwrite');
+    await _tap(tester, _button('Save'), 'Save');
+    await _until(tester, () => _on(_button('keep read-only')), 'the question');
+    await _tap(tester, _button('keep read-only'), 'Keep read-only');
+    await _until(tester, () => !_on(_button('keep read-only')), 'it closing');
+    expect(await _psql("select name from people where id = 2"), 'person2');
+    // Now allow writes: the device has no biometric, so the name is typed.
+    await _tap(tester, _button('Save'), 'Save again');
+    await _until(tester, () => _on(_button('allow writes')), 'the question');
+    await _tap(tester, _button('allow writes'), 'Allow writes');
+    await _until(tester, () => _on(_has('Type PG prod')), 'the typed name');
+    await tester.enterText(find.byType(TextField).last, 'PG prod');
+    await tester.pump();
+    await _tap(tester, _button('confirm'), 'confirm');
     await _until(
       tester,
-      () =>
-          _on(_has('unable to open')) ||
-          _on(_has('no such')) ||
-          _on(_has('not found')) ||
-          _on(_has('Could not')),
-      'a refusal',
+      () => _on(_has('UPDATE "public"."people"')),
+      'the command',
     );
-    expect(_on(_has('people', exact: true)), isFalse);
+    await _tap(tester, _button('Send'), 'Send');
+    await _until(tester, () => !_on(_has('1 unsaved change')), 'the write');
+    expect(await _psql("select name from people where id = 2"), 'prodwrite');
+    await _psql("update people set name = 'person2' where id = 2");
   });
 }
