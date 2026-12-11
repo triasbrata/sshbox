@@ -10,6 +10,7 @@ import '../../agent/agent_chat.dart';
 import '../../agent/agent_cli.dart';
 import '../../agent/agent_ensure.dart' show LiveAgentRemote;
 import '../../agent/agent_layout.dart';
+import '../../agent/agent_search.dart';
 import '../../agent/agent_workspaces.dart';
 import '../../agent/workspace.dart';
 import '../../session/session_manager.dart';
@@ -17,6 +18,10 @@ import '../chat_page.dart' show FolderPicker;
 import '../toast.dart';
 import '../tui.dart';
 import 'agent_dialogs.dart';
+import 'agent_palette.dart';
+
+import 'package:flutter/services.dart';
+
 import 'agent_tab_view.dart';
 import 'agent_terminal.dart';
 
@@ -48,6 +53,8 @@ class AgentWorkspaceView extends StatefulWidget {
     @visibleForTesting this.pickFolder,
     @visibleForTesting this.tabView,
     @visibleForTesting this.chatFor,
+    @visibleForTesting this.searchOpen,
+    @visibleForTesting this.recent,
     this.pollEvery = const Duration(seconds: 5),
   });
 
@@ -67,6 +74,10 @@ class AgentWorkspaceView extends StatefulWidget {
   final AgentChat Function(String wsId, AgentTab tab, String? session)? chatFor;
   final Duration pollEvery;
 
+  /// Opens a search channel; the host's by default.
+  final AgentSearchOpen? searchOpen;
+  final AgentRecent? recent;
+
   @override
   State<AgentWorkspaceView> createState() => _AgentWorkspaceViewState();
 }
@@ -83,6 +94,14 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
   final Map<String, AgentChat> _chats = {};
   final Set<String> _expanded = {};
   final Map<String, Future<void>> _starting = {};
+  late final AgentRecent _recent =
+      widget.recent ?? AgentRecent(widget.session.host.id);
+  String? _touched;
+
+  /// Agents opened from a search: not started if they were not running.
+  final Set<String> _noWake = {};
+  String? _revealKey;
+  String? _revealUuid;
   Timer? _poll;
 
   @override
@@ -130,7 +149,15 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
     final ws = _ws.selected;
     if (sel == null || ws == null) return;
     final key = '${ws.id}/${sel.tab.id}';
+    if (_touched != key) {
+      _touched = key;
+      unawaited(_recent.touch(ws.id, sel.tab.id));
+    }
     if (_chats.containsKey(key) || _starting.containsKey(key)) return;
+    if (_noWake.contains(key)) {
+      final state = _ws.stateOf(ws.id, sel.tab.id);
+      if (state != 'running' && state != 'sleeping') return;
+    }
     _starting[key] = _attach(
       ws.id,
       sel.tab.id,
@@ -333,6 +360,67 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
     }
   }
 
+  Future<void> _palette() async {
+    final search = AgentSearch(widget.searchOpen ?? widget.session.openChannel);
+    final recents = <PaletteRecent>[];
+    for (final r in await _recent.load()) {
+      final ws = _ws.workspaces.where((w) => w.id == r.ws).firstOrNull;
+      final project = ws?.projectOfTab(r.tab);
+      final tab = project?.tabs.where((t) => t.id == r.tab).firstOrNull;
+      if (ws == null || project == null || tab == null) continue;
+      recents.add(
+        PaletteRecent(
+          ws: ws.id,
+          tab: tab.id,
+          where: '${ws.name} › ${project.name} › ${tab.name}',
+          status: _word(statusOf(ws.id, tab.id)),
+        ),
+      );
+    }
+    if (!mounted) {
+      search.dispose();
+      return;
+    }
+    final choice = await showAgentPalette(
+      context,
+      search: search,
+      recent: recents,
+    );
+    search.dispose();
+    if (choice != null && mounted) {
+      openAgent(choice.ws, choice.tab, choice.uuid);
+    }
+  }
+
+  /// Shows an agent found by search or from the recent list: its workspace
+  /// and project picked and unfolded, its tab on show, and the message
+  /// scrolled to. An agent that is not running stays so.
+  @visibleForTesting
+  void openAgent(String wsId, String tabId, String? uuid) {
+    final ws = _ws.workspaces.where((w) => w.id == wsId).firstOrNull;
+    final project = ws?.projectOfTab(tabId);
+    if (ws == null || project == null) {
+      showToast(context, 'That agent is gone.', type: TuiToastType.warning);
+      return;
+    }
+    final key = '$wsId/$tabId';
+    _noWake.add(key);
+    _revealKey = uuid == null ? null : key;
+    _revealUuid = uuid;
+    _expanded.add(wsId);
+    _ws.selectProject(wsId, project.id);
+    _ws.selectTab(tabId);
+  }
+
+  @visibleForTesting
+  void startDormantForTest(String wsId, String tabId) =>
+      _startDormant(wsId, tabId);
+
+  void _startDormant(String wsId, String tabId) {
+    _noWake.remove('$wsId/$tabId');
+    unawaited(_attach(wsId, tabId));
+  }
+
   // ---- drawing --------------------------------------------------------------
 
   @override
@@ -341,32 +429,49 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
     final wide =
         MediaQuery.sizeOf(context).width >= AgentLayoutSetting.narrowBelow;
     final side = wide && agentLayout.place == AgentTabsPlace.side;
-    return Scaffold(
-      backgroundColor: p.bg,
-      drawer: wide
-          ? null
-          : Drawer(
-              backgroundColor: p.sidebar,
-              child: SafeArea(child: _rail(showAgents: false)),
+    final mac = defaultTargetPlatform == TargetPlatform.macOS;
+    return CallbackShortcuts(
+      bindings: {
+        SingleActivator(
+          LogicalKeyboardKey.keyP,
+          meta: mac,
+          control: !mac,
+        ): () =>
+            unawaited(_palette()),
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          backgroundColor: p.bg,
+          drawer: wide
+              ? null
+              : Drawer(
+                  backgroundColor: p.sidebar,
+                  child: SafeArea(child: _rail(showAgents: false)),
+                ),
+          body: SafeArea(
+            child: Column(
+              children: [
+                _header(wide),
+                if (widget.onReconnect != null && !widget.session.isConnected)
+                  _reconnectBar(),
+                Expanded(
+                  child: wide
+                      ? Row(
+                          children: [
+                            SizedBox(
+                              width: 248,
+                              child: _rail(showAgents: side),
+                            ),
+                            VerticalDivider(width: 1, color: p.border),
+                            Expanded(child: _main(strip: !side)),
+                          ],
+                        )
+                      : _main(strip: true),
+                ),
+              ],
             ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            _header(wide),
-            if (widget.onReconnect != null && !widget.session.isConnected)
-              _reconnectBar(),
-            Expanded(
-              child: wide
-                  ? Row(
-                      children: [
-                        SizedBox(width: 248, child: _rail(showAgents: side)),
-                        VerticalDivider(width: 1, color: p.border),
-                        Expanded(child: _main(strip: !side)),
-                      ],
-                    )
-                  : _main(strip: true),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -442,6 +547,12 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
           const SizedBox(width: 10),
           const TuiBadge(label: 'AGENT MODE', tone: TuiTextTone.green),
           const Spacer(),
+          IconButton(
+            tooltip: 'Search',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.search, size: 18),
+            onPressed: () => unawaited(_palette()),
+          ),
           if (wide)
             TuiText(
               '1 SSH connection · $agents agents',
@@ -574,6 +685,21 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView> {
                       project: sel.project,
                       tab: sel.tab,
                       chat: _chats['${ws.id}/${sel.tab.id}'],
+                      dormant:
+                          _noWake.contains('${ws.id}/${sel.tab.id}') &&
+                          const {
+                                'running',
+                                'sleeping',
+                              }.contains(_ws.stateOf(ws.id, sel.tab.id)) ==
+                              false,
+                      onStart: () => _startDormant(ws.id, sel.tab.id),
+                      revealUuid: _revealKey == '${ws.id}/${sel.tab.id}'
+                          ? _revealUuid
+                          : null,
+                      onRevealed: () {
+                        _revealKey = null;
+                        _revealUuid = null;
+                      },
                     ),
                   ),
                 ),

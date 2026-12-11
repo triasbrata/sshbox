@@ -1,11 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_layout.dart';
+import 'package:sshbox/src/agent/agent_search.dart';
 import 'package:sshbox/src/agent/agent_workspaces.dart';
 import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/models/host_profile.dart';
@@ -45,6 +49,7 @@ Map<String, dynamic> _ws() => {
       'tabs': [
         {'id': 'media-ui', 'name': 'ui', 'session': 'sb'},
         {'id': 'media-tests', 'name': 'tests', 'session': 'sc'},
+        {'id': 'media-old', 'name': 'old', 'session': 'sd'},
       ],
     },
   ],
@@ -70,12 +75,64 @@ class _Harness {
   /// Counts the Reconnect presses when given.
   Future<bool> Function()? reconnect;
 
+  /// What the search palette's runs are asked, when a test wants them.
+  final searches = <String>[];
+  final recent = AgentRecent('box-test');
+  final reveals = <String?>[];
+
   Widget app({PickFolder? pick}) => MaterialApp(
     theme: jeanshTheme(TermulPalette.paper),
     home: AgentWorkspaceView(
       session: session,
       onClose: () => closed.add(1),
       onReconnect: reconnect,
+      recent: recent,
+      searchOpen: (command) async {
+        searches.add(command);
+        final out = StreamController<Uint8List>();
+        scheduleMicrotask(() {
+          out.add(
+            utf8.encode(
+              '${jsonEncode({
+                'ws': 'blur',
+                'ws_name': 'blurface',
+                'project': 'media',
+                'project_name': 'media',
+                'tab': 'media-ui',
+                'tab_name': 'ui',
+                'uuid': 'u-77',
+                'role': 'assistant',
+                'snippet': 'the export plan',
+                'match': [
+                  [4, 10],
+                ],
+                'time': DateTime.now().toUtc().toIso8601String(),
+              })}\n',
+            ),
+          );
+          out.add(
+            utf8.encode(
+              '${jsonEncode({
+                'ws': 'blur',
+                'ws_name': 'blurface',
+                'project': 'media',
+                'project_name': 'media',
+                'tab': 'media-old',
+                'tab_name': 'old',
+                'uuid': 'u-88',
+                'role': 'user',
+                'snippet': 'old export question',
+                'match': [
+                  [4, 10],
+                ],
+                'time': DateTime.now().toUtc().toIso8601String(),
+              })}\n',
+            ),
+          );
+          out.add(utf8.encode('{"done":true,"scanned":2,"truncated":false}\n'));
+        });
+        return (output: out.stream, write: (_) {}, close: () {});
+      },
       workspaces: ws,
       pickFolder: pick ?? (start) async => '/picked/folder',
       pollEvery: const Duration(days: 1),
@@ -87,7 +144,13 @@ class _Harness {
         sessionId: sid,
         reconnectDelay: const Duration(days: 1),
       ),
-      tabView: (context, t) => Text('VIEW ${t.project.name}/${t.tab.name}'),
+      tabView: (context, t) {
+        if (t.revealUuid != null) reveals.add(t.revealUuid);
+        return Text(
+          'VIEW ${t.project.name}/${t.tab.name}'
+          '${t.dormant ? ' (not running)' : ''}',
+        );
+      },
     ),
   );
 }
@@ -123,10 +186,10 @@ void main() {
     final h = _Harness();
     await _pump(tester, h);
     expect(find.text('blurface'), findsOneWidget);
-    expect(find.text('2 projects · 3 agents'), findsOneWidget);
+    expect(find.text('2 projects · 4 agents'), findsOneWidget);
     expect(find.text('/srv/svc-auth · 1 agents'), findsOneWidget);
     expect(
-      find.text('/home/me/dev/media · 2 agents · 1 sleeping'),
+      find.text('/home/me/dev/media · 3 agents · 1 sleeping'),
       findsOneWidget,
     );
 
@@ -337,7 +400,7 @@ void main() {
     }
     expect(find.textContaining('changed from another device'), findsOneWidget);
     // The other device's version is what is shown; ours was not written.
-    expect(find.text('/home/me/dev/media · 2 agents'), findsNothing);
+    expect(find.text('/home/me/dev/media · 3 agents'), findsNothing);
     expect(find.text('/x/new · 0 agents'), findsNothing);
     await tester.pump(const Duration(seconds: 10));
     await _end(tester);
@@ -363,5 +426,130 @@ void main() {
     await tester.pumpAndSettle();
     expect(presses, 1);
     await _end(tester);
+  });
+
+  group('Ctrl+P', () {
+    Future<void> palette(WidgetTester tester) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('opens the palette on recent agents, newest first, and a row '
+        'selects its workspace, project and tab', (tester) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      await tester.tap(find.byKey(const ValueKey('project-blur-media')));
+      await tester.pumpAndSettle();
+      await tester.tap(_tab('media-tests'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('project-blur-svc-auth')));
+      await tester.pumpAndSettle();
+      await palette(tester);
+      expect(find.byKey(const ValueKey('palette-field')), findsOneWidget);
+      expect(find.text('RECENT'), findsOneWidget);
+      // Newest first: svc-auth's agent, then the tests agent.
+      final first = tester.getTopLeft(
+        find.text('blurface › svc-auth › backend'),
+      );
+      final second = tester.getTopLeft(find.text('blurface › media › tests'));
+      expect(first.dy, lessThan(second.dy));
+      expect(h.searches, isEmpty);
+      await tester.tap(find.text('blurface › media › tests'));
+      await tester.pumpAndSettle();
+      expect(h.ws.selectedProjectId, 'media');
+      expect(h.ws.selectedTabId, 'media-tests');
+      expect(find.text('VIEW media/tests'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('a hit opens a sleeping agent without waking it, and tells '
+        'the tab which message to go to', (tester) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      await palette(tester);
+      await tester.enterText(
+        find.byKey(const ValueKey('palette-field')),
+        'export',
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(h.searches.single, contains("-- 'export'"));
+      await tester.tap(find.byKey(const ValueKey('palette-row-0')));
+      await tester.pumpAndSettle();
+      expect(h.ws.selectedProjectId, 'media');
+      expect(h.ws.selectedTabId, 'media-ui');
+      expect(h.reveals, ['u-77']);
+      // Still asleep on the host, and nothing was sent to it.
+      expect(h.host.states['blur/media-ui'], 'sleeping');
+      expect(h.chats['blur/media-ui']!.sleep, isNull);
+      await _end(tester);
+    });
+
+    testWidgets('a hit in an agent that is not running does not start it; '
+        'Start does', (tester) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      bool started() => h.host.commands.any(
+        (c) => c.contains(' start ') && c.contains("--tab 'media-old'"),
+      );
+      await palette(tester);
+      await tester.enterText(
+        find.byKey(const ValueKey('palette-field')),
+        'export',
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(find.byKey(const ValueKey('palette-row-1')));
+      await tester.pumpAndSettle();
+      expect(h.ws.selectedTabId, 'media-old');
+      expect(find.text('VIEW media/old (not running)'), findsOneWidget);
+      expect(started(), isFalse);
+      expect(h.chats.containsKey('blur/media-old'), isFalse);
+      // Reading it from the transcript is what is left; Start resumes it.
+      h.ws.selectTab('media-old');
+      await tester.pumpAndSettle();
+      expect(started(), isFalse);
+      final state = tester.state(find.byType(AgentWorkspaceView));
+      (state as dynamic).startDormantForTest('blur', 'media-old');
+      await tester.pumpAndSettle();
+      expect(started(), isTrue);
+      final start = h.host.commands.lastWhere(
+        (c) => c.contains(' start ') && c.contains("--tab 'media-old'"),
+      );
+      expect(start, contains("--resume 'sd'"));
+      await _end(tester);
+    });
+
+    testWidgets('Escape closes it with nothing chosen and no search runs', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      final before = h.ws.selectedTabId;
+      await palette(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('palette-field')), findsNothing);
+      expect(h.searches, isEmpty);
+      expect(h.ws.selectedTabId, before);
+      await _end(tester);
+    });
+
+    testWidgets('the search button opens it too, which is how a phone does', (
+      tester,
+    ) async {
+      final h = _Harness();
+      _size(tester, const Size(400, 800));
+      await tester.pumpWidget(h.app());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Search'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('palette-field')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await _end(tester);
+    });
   });
 }

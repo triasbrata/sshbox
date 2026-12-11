@@ -23,6 +23,10 @@ class AgentTabContext {
     required this.project,
     required this.tab,
     required this.chat,
+    this.dormant = false,
+    this.onStart,
+    this.revealUuid,
+    this.onRevealed,
   });
 
   final LiveSession session;
@@ -32,6 +36,16 @@ class AgentTabContext {
 
   /// Null until the agent is started and attached.
   final AgentChat? chat;
+
+  /// The agent is not running and opening it did not start it (a search hit
+  /// opened it): [onStart] resumes it when the user asks.
+  final bool dormant;
+  final VoidCallback? onStart;
+
+  /// A message to scroll to and flash, by transcript uuid; [onRevealed] says
+  /// it was dealt with.
+  final String? revealUuid;
+  final VoidCallback? onRevealed;
 }
 
 /// The conversation of one agent, its composer and, below, its terminal.
@@ -53,6 +67,12 @@ class _AgentTabViewState extends State<AgentTabView> {
   final _focus = FocusNode();
   bool _follow = true;
   int _seen = 0;
+  ChatEntry? _target;
+  final _targetKey = GlobalKey();
+  ChatEntry? _flash;
+  Timer? _flashTimer;
+  int _minBuilt = 1 << 30;
+  int _maxBuilt = -1;
 
   AgentChat? get _chat => widget.tabContext.chat;
 
@@ -60,6 +80,7 @@ class _AgentTabViewState extends State<AgentTabView> {
   void initState() {
     super.initState();
     _chat?.addListener(_onChat);
+    _maybeReveal();
     _scroll.addListener(() {
       if (!_scroll.hasClients) return;
       final p = _scroll.position;
@@ -75,11 +96,80 @@ class _AgentTabViewState extends State<AgentTabView> {
       _chat?.addListener(_onChat);
       _seen = 0;
     }
+    if (old.tabContext.revealUuid != widget.tabContext.revealUuid ||
+        old.tabContext.chat != widget.tabContext.chat) {
+      _maybeReveal();
+    }
+  }
+
+  String? _revealing;
+
+  void _maybeReveal() {
+    final uuid = widget.tabContext.revealUuid;
+    final chat = _chat;
+    if (uuid == null || chat == null || _revealing == uuid) return;
+    _revealing = uuid;
+    unawaited(() async {
+      final found = await chat.reveal(uuid);
+      if (!mounted) return;
+      final entry = chat.entryOfUuid(uuid);
+      if (found && entry != null) {
+        _follow = false;
+        setState(() => _target = entry);
+        _seek(entry, 0);
+      }
+      widget.tabContext.onRevealed?.call();
+    }());
+  }
+
+  /// Brings [entry] on screen: a list built as it is scrolled does not know
+  /// where a row is, so it jumps to where the row should be and walks the way
+  /// it was missed until the row is built, then scrolls it into view.
+  void _seek(ChatEntry entry, int tries) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients || _target != entry) return;
+      final ctx = _targetKey.currentContext;
+      if (ctx != null) {
+        unawaited(
+          Scrollable.ensureVisible(
+            ctx,
+            alignment: 0.15,
+            duration: const Duration(milliseconds: 150),
+          ),
+        );
+        setState(() => _flash = entry);
+        _flashTimer?.cancel();
+        _flashTimer = Timer(const Duration(milliseconds: 1600), () {
+          if (mounted) setState(() => _flash = null);
+        });
+        return;
+      }
+      if (tries > 60) return;
+      final entries = _chat?.entries ?? const <ChatEntry>[];
+      final at = entries.indexOf(entry);
+      final p = _scroll.position;
+      double to;
+      if (tries == 0 || _maxBuilt < 0) {
+        to = entries.length <= 1
+            ? 0
+            : p.maxScrollExtent * at / (entries.length - 1);
+      } else if (at < _minBuilt) {
+        to = p.pixels - p.viewportDimension * 0.8;
+      } else {
+        to = p.pixels + p.viewportDimension * 0.8;
+      }
+      _minBuilt = 1 << 30;
+      _maxBuilt = -1;
+      _scroll.jumpTo(to.clamp(0.0, p.maxScrollExtent));
+      setState(() {});
+      _seek(entry, tries + 1);
+    });
   }
 
   @override
   void dispose() {
     _chat?.removeListener(_onChat);
+    _flashTimer?.cancel();
     _scroll.dispose();
     _text.dispose();
     _focus.dispose();
@@ -129,6 +219,31 @@ class _AgentTabViewState extends State<AgentTabView> {
   Widget build(BuildContext context) {
     final t = widget.tabContext;
     final chat = _chat;
+    if (chat == null && t.dormant) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const TuiText(
+              'This agent is not running.',
+              tone: TuiTextTone.muted,
+            ),
+            const SizedBox(height: 4),
+            const TuiText(
+              'Opening it from a search does not start it.',
+              tone: TuiTextTone.muted,
+              size: 11,
+            ),
+            const SizedBox(height: 12),
+            TuiButton(
+              label: 'Start ${t.tab.name}',
+              logName: 'Agent start',
+              onPressed: t.onStart,
+            ),
+          ],
+        ),
+      );
+    }
     if (chat == null) {
       return Center(
         child: TuiText('Starting ${t.tab.name}…', tone: TuiTextTone.muted),
@@ -143,32 +258,39 @@ class _AgentTabViewState extends State<AgentTabView> {
             controller: _scroll,
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
             itemCount: entries.length,
-            itemBuilder: (context, i) => Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Align(
-                alignment: Alignment.topLeft,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 820),
-                  child: drawAgentEntry(
-                    entries[i],
-                    onTapLink: _link,
-                    question: (q) => ChatAskCard(
-                      key: ObjectKey(q.ask),
-                      ask: q.ask,
-                      hint: chat.askHint(q.ask),
-                      onAnswer: (ask, answers) => chat.answerAsk(ask, answers),
-                      onDecline: chat.declineAsk,
-                    ),
-                    permission: (r) => PermissionCard(
-                      key: ObjectKey(r),
-                      request: r,
-                      onAllow: () => chat.allow(r),
-                      onDeny: () => chat.deny(r),
+            itemBuilder: (context, i) {
+              if (i < _minBuilt) _minBuilt = i;
+              if (i > _maxBuilt) _maxBuilt = i;
+              return Container(
+                key: identical(entries[i], _target) ? _targetKey : null,
+                color: identical(entries[i], _flash) ? p.selection : null,
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 820),
+                    child: drawAgentEntry(
+                      entries[i],
+                      onTapLink: _link,
+                      question: (q) => ChatAskCard(
+                        key: ObjectKey(q.ask),
+                        ask: q.ask,
+                        hint: chat.askHint(q.ask),
+                        onAnswer: (ask, answers) =>
+                            chat.answerAsk(ask, answers),
+                        onDecline: chat.declineAsk,
+                      ),
+                      permission: (r) => PermissionCard(
+                        key: ObjectKey(r),
+                        request: r,
+                        onAllow: () => chat.allow(r),
+                        onDeny: () => chat.deny(r),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
         ),
         _StatusLine(chat: chat),

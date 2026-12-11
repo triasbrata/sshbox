@@ -63,7 +63,7 @@ Future<(AgentChat, _Wire)> _chat() async {
   return (chat, wire);
 }
 
-Widget _view(AgentChat chat) {
+Widget _view(AgentChat chat, {String? reveal, VoidCallback? onRevealed}) {
   final session = SessionManager().create(_host);
   const project = AgentProject(id: 'p', name: 'svc', path: '/srv/svc');
   const tab = AgentTab(id: 'p-main', name: 'main');
@@ -83,6 +83,8 @@ Widget _view(AgentChat chat) {
           project: project,
           tab: tab,
           chat: chat,
+          revealUuid: reveal,
+          onRevealed: onRevealed,
         ),
       ),
     ),
@@ -261,4 +263,147 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  group('scrolling to a message found by search', () {
+    Map<String, dynamic> msg(int i) => {
+      'type': 'assistant',
+      'uuid': 'm$i',
+      'message': {
+        'content': [
+          {'type': 'text', 'text': 'message number $i\n\nwith a second line'},
+        ],
+      },
+    };
+
+    testWidgets('a message far down a long conversation is scrolled to and '
+        'flashed', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      for (var i = 0; i < 300; i++) {
+        wire.ev(msg(i));
+      }
+      await tester.pump(const Duration(milliseconds: 50));
+      var revealed = 0;
+      await tester.pumpWidget(
+        _view(chat, reveal: 'm40', onRevealed: () => revealed++),
+      );
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      expect(revealed, 1);
+      expect(find.text('message number 40'), findsOneWidget);
+      final box = tester.getRect(find.text('message number 40'));
+      expect(box.top, greaterThan(0));
+      expect(box.bottom, lessThan(900));
+      // Flashed, then back to plain.
+      final flash = find.byWidgetPredicate(
+        (w) => w is Container && w.color != null && w.key is GlobalKey,
+      );
+      expect(flash, findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Container && w.key is GlobalKey && w.color != null,
+        ),
+        findsNothing,
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a message the relay no longer has is read from the transcript '
+        'and scrolled to, a card still waiting kept', (tester) async {
+      _big(tester);
+      final wire = _Wire();
+      final chat = AgentChat(
+        open: (_) async => wire.channel,
+        ws: 'w',
+        tab: 'p-main',
+        device: 'mac',
+        sessionId: 'sess',
+        reconnectDelay: const Duration(days: 1),
+        history: (_) async => [
+          for (var i = 0; i < 60; i++)
+            jsonEncode({
+              'type': 'assistant',
+              'uuid': 'old$i',
+              'message': {
+                'content': [
+                  {'type': 'text', 'text': 'old message $i'},
+                ],
+              },
+            }),
+        ],
+      );
+      await chat.connect();
+      wire.relay('attached');
+      wire.relay('live');
+      wire.ev(msg(1));
+      wire.ev(_ask('still-open'));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(chat.entryOfUuid('old7'), isNull);
+      await tester.pumpWidget(_view(chat, reveal: 'old7'));
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      expect(find.text('old message 7'), findsOneWidget);
+      final cards = chat.entries.whereType<ChatPermissionRequest>().toList();
+      expect(cards.single.pending, isTrue);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a message that is nowhere is not an error: nothing moves', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      wire.ev(msg(1));
+      await tester.pump(const Duration(milliseconds: 50));
+      var revealed = 0;
+      await tester.pumpWidget(
+        _view(chat, reveal: 'nope', onRevealed: () => revealed++),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(revealed, 1);
+      expect(find.text('message number 1'), findsOneWidget);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  testWidgets('an agent opened without starting it offers Start, not a '
+      'conversation', (tester) async {
+    _big(tester);
+    var started = 0;
+    final session = SessionManager().create(_host);
+    const tab = AgentTab(id: 'p-main', name: 'main');
+    const project = AgentProject(id: 'p', name: 'svc', path: '/srv/svc');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: jeanshTheme(TermulPalette.paper),
+        home: Scaffold(
+          body: AgentTabView(
+            tabContext: AgentTabContext(
+              session: session,
+              workspace: const Workspace(
+                id: 'w',
+                name: 'w',
+                projects: [project],
+              ),
+              project: project,
+              tab: tab,
+              chat: null,
+              dormant: true,
+              onStart: () => started++,
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('This agent is not running.'), findsOneWidget);
+    expect(find.byType(EditableText), findsNothing);
+    await tester.tap(find.bySemanticsLabel('Start main'));
+    expect(started, 1);
+  });
 }

@@ -94,6 +94,56 @@ class AgentChat extends ChangeNotifier {
   final Map<String, ChatAsk> _asks = {};
   final Map<ChatAsk, String> _askHints = {};
 
+  /// The transcript uuid of the message an entry was made from, where the
+  /// event or line carried one.
+  final Map<ChatEntry, String> _uuids = {};
+
+  /// The entry made from the message [uuid], if it is on show.
+  ChatEntry? entryOfUuid(String uuid) {
+    for (final e in _entries) {
+      if (_uuids[e] == uuid) return e;
+    }
+    return null;
+  }
+
+  /// Makes the message [uuid] available to scroll to: where it is not on
+  /// show (the relay's log began after it) the conversation is read again from
+  /// the Claude transcript, keeping what still waits for an answer. False
+  /// when no history can be read or the message is not in it.
+  Future<bool> reveal(String uuid) async {
+    if (entryOfUuid(uuid) != null) return true;
+    final read = history;
+    final sid = sessionId;
+    if (read == null || sid == null) return false;
+    final List<String> lines;
+    try {
+      lines = await read(sid);
+    } catch (_) {
+      return false;
+    }
+    if (_disposed) return false;
+    final parsed = _parse(lines);
+    if (!parsed.any((e) => _uuids[e] == uuid)) return false;
+    final waiting = [
+      for (final e in _entries)
+        if ((e is ChatPermissionRequest && e.pending) ||
+            (e is ChatQuestion && e.ask.open))
+          e,
+    ];
+    _entries
+      ..clear()
+      ..addAll(parsed)
+      ..add(ChatNotice('Earlier output is read from the Claude transcript.'))
+      ..addAll(waiting);
+    _tools
+      ..clear()
+      ..addEntries([
+        for (final e in parsed.whereType<ChatToolRun>()) MapEntry(e.id, e),
+      ]);
+    notifyListeners();
+    return true;
+  }
+
   /// The hint for an ask this tab cannot answer any more, or null.
   String? askHint(ChatAsk ask) => _askHints[ask];
 
@@ -510,6 +560,21 @@ class AgentChat extends ChangeNotifier {
         return;
       }
     }
+    final before = _entries.length;
+    _dispatch(ev, fromRelay: fromRelay, transcript: transcript);
+    final uuid = ev['uuid'];
+    if (uuid is String && uuid.isNotEmpty) {
+      for (var i = before; i < _entries.length; i++) {
+        _uuids[_entries[i]] = uuid;
+      }
+    }
+  }
+
+  void _dispatch(
+    Map<String, dynamic> ev, {
+    required bool fromRelay,
+    required bool transcript,
+  }) {
     switch (ev['type']) {
       case 'assistant':
         _assistant(ev);

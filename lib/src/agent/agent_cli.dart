@@ -75,6 +75,11 @@ class AgentCommands {
       '${permissionMode == null || permissionMode.isEmpty ? '' : ' --permission-mode ${agentQuote(permissionMode)}'}'
       '${resume == null ? '' : ' --resume ${agentQuote(resume)}'}';
 
+  /// Search of the conversations of this host's agents; [query] after `--`
+  /// so a query that starts with a dash is a query.
+  static String search(String query, {int limit = 50}) =>
+      '$program search --limit $limit -- ${agentQuote(query)}';
+
   static String attach(String ws, String tab, {int from = 0, String? label}) =>
       '$program attach --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}'
       ' --from $from${label == null ? '' : ' --label ${agentQuote(label)}'}';
