@@ -4617,8 +4617,15 @@ touch '${done.path}'
       of: row,
       matching: find.byType(EditableText),
     );
+    // Focus the box first: with a peek open something else may hold it, and
+    // enterText types into whichever field holds the keyboard.
+    await tester.tap(input);
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.enterText(input, text);
     await tester.pump();
+    debugPrint(
+      'ADE box holds "${tester.widget<EditableText>(input).controller.text}"',
+    );
     debugPrint('ADE send button at ${tester.getCenter(send)} of '
         '${tester.view.physicalSize / tester.view.devicePixelRatio}');
     await tester.tap(send, warnIfMissed: false);
