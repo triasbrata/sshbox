@@ -114,7 +114,7 @@ class AgentWorkspaces extends ChangeNotifier {
   Future<void> load() async {
     try {
       final list = await cli.workspaces();
-      _workspaces = list;
+      _workspaces = _workspaces;
       error = null;
       await refreshStates(notify: false);
     } on AgentCliException catch (e) {
