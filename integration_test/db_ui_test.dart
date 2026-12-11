@@ -301,13 +301,16 @@ void main() {
     expect(_on(_has('STRING', exact: true)), isTrue);
     expect(_on(_has('No limit')), isFalse); // plain has a TTL
     // Edit it and Save now: the server has it, the TTL is kept.
-    await tester.enterText(
-      find.descendant(
-        of: find.byType(StringEditor),
-        matching: find.byType(TextField),
-      ),
-      'bye',
+    final field = find.byType(TextField);
+    await _until(tester, () => _on(field), 'the value field');
+    debugPrint(
+      'redis fields: ${field.evaluate().length}, editors: '
+      '${find.byType(StringEditor).evaluate().length}, editable: '
+      '${find.byType(EditableText).evaluate().length}',
     );
+    await tester.tap(field.last);
+    await tester.pump(const Duration(milliseconds: 300));
+    tester.testTextInput.enterText('bye');
     await tester.pump();
     await _tap(tester, _button('Save now'), 'Save now');
     await _until(tester, () => !_on(_button('Save now')), 'the save');
@@ -567,5 +570,94 @@ void main() {
     await _until(tester, () => _on(_has('UPDATE 1')), 'the write to finish');
     expect(await _psql("select name from people where id = 2"), 'prodwrite');
     await _psql("update people set name = 'person2' where id = 2");
+  });
+
+  // ---- Mongo ---------------------------------------------------------------
+  Future<void> openOrders(WidgetTester tester, {DbSafety? safety}) async {
+    await Process.run('docker', [
+      'exec',
+      'dbe2e-mongo',
+      'mongosh',
+      '--quiet',
+      '--eval',
+      "const s=db.getSiblingDB('shop'); s.orders.deleteMany({}); "
+          "const d=[]; for (let i=1;i<=60;i++) d.push({n:i,status:i%2?'done':'pending',total:NumberInt(i*10)}); s.orders.insertMany(d)",
+    ]);
+    await _launchWith(tester, [
+      (
+        _db(
+          'mg',
+          DbKind.mongo,
+          57017,
+          database: 'admin',
+          name: 'Mongo e2e',
+          safety: safety ?? const DbSafety(),
+        ),
+        '',
+      ),
+    ], 'Mongo e2e');
+    await _until(
+      tester,
+      () => _on(find.byKey(const ValueKey('mongo-db-shop'))),
+      'the databases',
+    );
+    await tester.tap(find.byKey(const ValueKey('mongo-db-shop')));
+    await tester.pump(const Duration(milliseconds: 500));
+    await _tap(
+      tester,
+      find.byKey(const ValueKey('mongo-coll-shop.orders')),
+      'the orders collection',
+    );
+    await _until(
+      tester,
+      () => _on(find.byKey(const ValueKey('mongo-range'))),
+      'the first page',
+    );
+  }
+
+  String rangeText() =>
+      (find.byKey(const ValueKey('mongo-range')).evaluate().first.widget
+              as Text)
+          .data!;
+
+  _test('Mongo: 60 documents page 25 at a time, Previous is off on page 1, '
+      'Next on the last', (tester) async {
+    await openOrders(tester);
+    expect(rangeText(), startsWith('1–25'));
+    final prev = find.byKey(const ValueKey('mongo-prev'));
+    final next = find.byKey(const ValueKey('mongo-next'));
+    expect(tester.widget<TuiButton>(prev).onPressed, isNull);
+    await tester.tap(next);
+    await _until(tester, () => rangeText().startsWith('26–50'), 'page 2');
+    await tester.tap(next);
+    await _until(tester, () => rangeText().startsWith('51–60'), 'page 3');
+    expect(tester.widget<TuiButton>(next).onPressed, isNull);
+    expect(tester.widget<TuiButton>(prev).onPressed, isNotNull);
+  });
+
+  _test('Mongo: a filter that is not JSON says where and sends nothing; a '
+      'good one narrows', (tester) async {
+    await openOrders(tester);
+    final filter = find.descendant(
+      of: find.byWidgetPredicate(
+        (w) => w is TuiField && w.label.toLowerCase() == 'filter',
+      ),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(filter, '{status: pending}');
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(_on(_has('line 1, column 10')), isTrue);
+    expect(
+      tester
+          .widget<TuiButton>(find.byKey(const ValueKey('mongo-find')))
+          .onPressed,
+      isNull,
+    );
+    await tester.enterText(filter, '{status: "pending"}');
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(_on(_has('line 1, column 10')), isFalse);
+    await tester.tap(find.byKey(const ValueKey('mongo-find')));
+    await _until(tester, () => rangeText().contains('30'), 'the 30 pending');
+    expect(rangeText(), startsWith('1–25'));
   });
 }

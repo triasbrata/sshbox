@@ -81,6 +81,15 @@ SADD tags x y
 ZADD board 1.5 p1 2 p2
 REDIS
 
+# MongoDB: shop.orders with 60 documents.
+docker exec -i dbe2e-mongo mongosh --quiet <<'JS'
+const shop = db.getSiblingDB('shop');
+shop.orders.drop();
+const docs = [];
+for (let i = 1; i <= 60; i++) docs.push({n: i, status: i % 2 ? 'done' : 'pending', total: NumberInt(i * 10), customer: 'c' + (i % 5)});
+shop.orders.insertMany(docs);
+JS
+
 # SQLite: a file in the e2e user's home, made by that user.
 sudo -u e2e mkdir -p /home/e2e/db
 sudo -u e2e sqlite3 /home/e2e/db/shop.sqlite <<'SQL'
