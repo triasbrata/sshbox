@@ -8,6 +8,7 @@ class AgentTab {
     required this.name,
     this.session,
     this.model,
+    this.permission,
   });
 
   /// `[a-z0-9-]{1,64}`: what `--tab` is given.
@@ -18,11 +19,16 @@ class AgentTab {
   final String? session;
   final String? model;
 
+  /// The `--permission-mode` the agent was made with, passed again when it
+  /// is resumed; null asks for each tool.
+  final String? permission;
+
   AgentTab copyWith({String? name, String? session, String? model}) => AgentTab(
     id: id,
     name: name ?? this.name,
     session: session ?? this.session,
     model: model ?? this.model,
+    permission: permission,
   );
 
   Map<String, dynamic> toJson() => {
@@ -30,6 +36,7 @@ class AgentTab {
     'name': name,
     'session': session,
     'model': ?model,
+    'permission': ?permission,
   };
 
   static AgentTab? fromJson(Object? json) {
@@ -41,6 +48,9 @@ class AgentTab {
       name: json['name'] is String ? json['name'] as String : id,
       session: json['session'] is String ? json['session'] as String : null,
       model: json['model'] is String ? json['model'] as String : null,
+      permission: json['permission'] is String
+          ? json['permission'] as String
+          : null,
     );
   }
 }

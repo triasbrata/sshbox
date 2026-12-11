@@ -135,4 +135,36 @@ void main() {
     expect(other.stateOf('w', 'svc-main'), 'running');
     expect(other.stateOf('w', 'nope'), isNull);
   });
+
+  test('the permission an agent was made with is stored and passed again on '
+      'resume; the default is neither stored nor passed', () async {
+    await ws.create(name: 'w', path: '/a/svc');
+    await ws.addTab('w', 'svc', name: 'edit', permissionMode: 'acceptEdits');
+    await ws.addTab('w', 'svc', name: 'ask', permissionMode: 'default');
+    String startOf(String tab) => host.commands.lastWhere(
+      (c) => c.contains(' start ') && c.contains("--tab '$tab'"),
+    );
+    expect(startOf('svc-edit'), contains("--permission-mode 'acceptEdits'"));
+    expect(startOf('svc-ask'), isNot(contains('--permission-mode')));
+    final tabs = (host.files['w']!['projects'] as List).single['tabs'] as List;
+    final edit = tabs.firstWhere((t) => t['id'] == 'svc-edit') as Map;
+    final ask = tabs.firstWhere((t) => t['id'] == 'svc-ask') as Map;
+    expect(edit['permission'], 'acceptEdits');
+    expect(ask.containsKey('permission'), isFalse);
+
+    // Another device, later: resuming keeps the mode.
+    host.states.clear();
+    final other = AgentWorkspaces(AgentCli(host.run));
+    await other.load();
+    await other.ensureStarted('w', 'svc-edit');
+    expect(
+      startOf('svc-edit'),
+      allOf(
+        contains("--resume 'sess-"),
+        contains("--permission-mode 'acceptEdits'"),
+      ),
+    );
+    await other.ensureStarted('w', 'svc-ask');
+    expect(startOf('svc-ask'), isNot(contains('--permission-mode')));
+  });
 }

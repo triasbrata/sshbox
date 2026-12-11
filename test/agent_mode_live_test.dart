@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_ensure.dart';
+import 'package:sshbox/src/agent/agent_search.dart';
 import 'package:sshbox/src/agent/agent_workspaces.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/data/known_host_store.dart';
@@ -376,6 +378,101 @@ Subsystem sftp ${_sftpServer()}
       );
       expect(chat.sleep, isNull);
       chat.dispose();
+    },
+    skip: skip,
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
+
+  test(
+    'search finds a message in a transcript on the host, with its uuid, '
+    'and the chat can scroll to it by reading the transcript',
+    () async {
+      final a = await device();
+      final wa = workspaces(a, 'mac');
+      final made = await wa.create(name: 'find', path: home);
+      final tab = made!.projects.single.tabs.single;
+      final session = (await wa.ensureStarted('find', tab.id))!;
+      // What Claude Code would have written for this session.
+      final folder = Directory('$home/.claude/projects/-live')
+        ..createSync(recursive: true);
+      String line(String uuid, String role, String text, int minute) =>
+          jsonEncode({
+            'type': role,
+            'uuid': uuid,
+            'timestamp': '2026-12-10T10:0$minute:00.000Z',
+            'message': {
+              'role': role,
+              'content': role == 'user'
+                  ? text
+                  : [
+                      {'type': 'text', 'text': text},
+                    ],
+            },
+          });
+      File('${folder.path}/$session.jsonl').writeAsStringSync(
+        [
+              line('u-1', 'user', 'please plan the zebra export', 1),
+              line(
+                'u-2',
+                'assistant',
+                'The zebra export plan has three steps.',
+                2,
+              ),
+              line('u-3', 'user', 'unrelated chatter', 3),
+            ].join('\n') +
+            '\n',
+      );
+
+      final search = AgentSearch(a.openChannel);
+      search.query('zebra export');
+      await until(
+        () => !search.state.searching && search.state.hits.isNotEmpty,
+        what: 'hits',
+      );
+      final hits = search.state.hits;
+      expect(hits.map((h) => h.uuid), containsAll(['u-1', 'u-2']));
+      expect(hits.map((h) => h.uuid), isNot(contains('u-3')));
+      final plan = hits.firstWhere((h) => h.uuid == 'u-2');
+      expect(plan.role, 'assistant');
+      expect(plan.ws, 'find');
+      expect(plan.tab, tab.id);
+      expect(plan.where, contains('find'));
+      expect(plan.match, isNotEmpty);
+      expect(
+        plan.snippet
+            .substring(plan.match.first.$1, plan.match.first.$2)
+            .toLowerCase(),
+        'zebra',
+      );
+      // Nothing woke or started the agent: search only reads.
+      search.query('');
+      search.query('no such words anywhere');
+      await until(
+        () => !search.state.searching && search.state.query.isNotEmpty,
+      );
+      expect(search.state.hits, isEmpty);
+
+      // The message the relay never had is read from the transcript.
+      final chat = AgentChat(
+        open: a.openChannel,
+        ws: 'find',
+        tab: tab.id,
+        device: 'mac',
+        sessionId: session,
+        history: (id) async {
+          final out = await LiveAgentRemote(a)
+              .exec(ClaudeChat.historyCommand(id));
+          return const LineSplitter().convert(out).skip(1).toList();
+        },
+      );
+      expect(await chat.reveal('u-2'), isTrue);
+      expect(
+        (chat.entryOfUuid('u-2') as ChatSaid).text,
+        'The zebra export plan has three steps.',
+      );
+      expect(await chat.reveal('missing'), isFalse);
+      chat.dispose();
+      search.dispose();
     },
     skip: skip,
     timeout: const Timeout(Duration(seconds: 90)),
