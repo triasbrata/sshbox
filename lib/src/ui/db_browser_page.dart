@@ -10,6 +10,7 @@ import '../db/db_session.dart';
 import '../platform.dart';
 import 'connect_sheet.dart';
 import 'db_cell_editor.dart';
+import 'mongo/mongo_workspace.dart';
 import '../db/history/query_history.dart';
 import 'sql/sql_editor.dart';
 import 'sql/sql_workspace.dart';
@@ -267,6 +268,7 @@ class DbBrowserPageState extends State<DbBrowserPage> {
   bool get _sqlUi => widget.db.kind.isSql && _session?.sql != null;
 
   final _sqlKey = GlobalKey<SqlWorkspaceState>();
+  final _mongoKey = GlobalKey<MongoWorkspaceState>();
 
   /// On a phone, a SQL connection is a flow of one panel at a time: the
   /// tables, then a table, then a row's detail over it. Whether the tables
@@ -510,6 +512,9 @@ class DbBrowserPageState extends State<DbBrowserPage> {
     if (!await (_sqlKey.currentState?.mayDrop() ?? Future.value(true))) {
       return false;
     }
+    if (!await (_mongoKey.currentState?.mayDrop() ?? Future.value(true))) {
+      return false;
+    }
     return _legacyMayDrop();
   }
 
@@ -685,7 +690,7 @@ class DbBrowserPageState extends State<DbBrowserPage> {
               ],
             ),
             actions: [
-              if (session != null && !wide && !flow)
+              if (session != null && !wide && !flow && session.mongo == null)
                 IconButton(
                   tooltip: objectsLabel,
                   onPressed: () => _scaffold.currentState?.openEndDrawer(),
@@ -698,7 +703,7 @@ class DbBrowserPageState extends State<DbBrowserPage> {
               ),
             ],
           ),
-          endDrawer: session != null && !wide && !flow
+          endDrawer: session != null && !wide && !flow && session.mongo == null
               ? Drawer(child: SafeArea(child: _objectsPane(objectsLabel)))
               : null,
           body: session == null
@@ -707,6 +712,14 @@ class DbBrowserPageState extends State<DbBrowserPage> {
               ? IndexedStack(
                   index: _phoneList ? 0 : 1,
                   children: [_phoneTables(objectsLabel), _workspace(session)],
+                )
+              : session.mongo != null
+              // MongoDB's browser has its own tree, views and editor.
+              ? MongoWorkspace(
+                  key: _mongoKey,
+                  engine: session.mongo!,
+                  gate: _gate,
+                  prefsKey: widget.db.id,
                 )
               : wide
               ? Row(
