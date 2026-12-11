@@ -324,10 +324,15 @@ void main() {
     expect(shown(), ['svc-auth-backend', 'media-ui', 'media-tests']);
     expect(find.text('AGENTS'), findsNothing);
 
-    // From the tab strip's own menu.
+    // The strip's own menu has no way to move the tabs: that is Settings'.
     await tester.longPress(_tab('media-ui'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Move tabs to the side'));
+    expect(find.text('Remove agent…'), findsOneWidget);
+    expect(find.textContaining('Move tabs'), findsNothing);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    // Settings' "Agent tabs" choice is what moves them.
+    unawaited(agentLayout.choose(AgentTabsPlace.side));
     await tester.pumpAndSettle();
     expect(agentLayout.place, AgentTabsPlace.side);
     expect(find.text('AGENTS'), findsOneWidget);
@@ -357,10 +362,17 @@ void main() {
     expect(agentLayout.place, AgentTabsPlace.side);
     expect(agentLayout.split, kept);
 
-    // Back to the top from the side list's menu.
+    // The side list's menus have no way back either.
     await tester.longPress(_tab('media-ui'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Move tabs to the top'));
+    expect(find.text('Remove agent…'), findsOneWidget);
+    expect(find.textContaining('Move tabs'), findsNothing);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('AGENTS'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Move tabs'), findsNothing);
+    unawaited(agentLayout.choose(AgentTabsPlace.top));
     await tester.pumpAndSettle();
     expect(find.text('AGENTS'), findsNothing);
     expect(shown(), ['svc-auth-backend', 'media-ui', 'media-tests']);

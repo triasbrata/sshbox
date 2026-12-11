@@ -598,6 +598,21 @@ void main() {
       await tester.pumpAndSettle();
       expect(_k('agent-panel-rail'), findsOneWidget);
       expect(tester.getSize(_k('agent-panel-rail')).width, 36);
+      // Only the section icons: no expand button of its own.
+      expect(
+        find.descendant(
+          of: _k('agent-panel-rail'),
+          matching: find.byType(IconButton),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: _k('agent-panel-rail'),
+          matching: find.byType(InkWell),
+        ),
+        findsNWidgets(2),
+      );
       expect(_k('agent-panel'), findsNothing);
       expect(
         find.descendant(of: _k('rail-file'), matching: find.text('1')),
@@ -623,6 +638,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(_k('rail-file'), findsOneWidget);
       expect(_k('rail-git'), findsNothing);
+      expect(
+        find.descendant(
+          of: _k('agent-panel-rail'),
+          matching: find.byType(InkWell),
+        ),
+        findsOneWidget,
+      );
       await _end(tester);
     });
 
