@@ -13,6 +13,13 @@
 //	REFUSE f      a Write tool call for f that was refused: nothing is written
 //	SAY text      answer with text as it is
 //
+// Control requests on stdin are answered as Claude Code 2.1.346 does:
+// set_permission_mode (bypassPermissions only when started with it, else an
+// error bypass_not_launched; a success is followed by a system/status event),
+// set_model, apply_flag_settings and get_settings. Each is recorded, one JSON
+// per line, in $FAKE_CLAUDE_STATE/controls.log, and init carries the
+// permissionMode the process runs in.
+//
 // FAKE_CLAUDE_STATE (a folder) holds <session>.txt (memory) and
 // responses.log (every control_response received, one JSON per line).
 package main
@@ -79,6 +86,67 @@ func main() {
 		}
 	}
 
+	mode, effort := "default", "medium"
+	launchedBypass := false
+	for i, a := range args {
+		if a == "--permission-mode" && i+1 < len(args) {
+			mode = args[i+1]
+			launchedBypass = mode == "bypassPermissions"
+		}
+		if a == "--effort" && i+1 < len(args) {
+			effort = args[i+1]
+		}
+	}
+	var cmu sync.Mutex
+	control := func(line []byte) {
+		var c struct {
+			RequestID string `json:"request_id"`
+			Request   struct {
+				Subtype  string         `json:"subtype"`
+				Mode     string         `json:"mode"`
+				Model    string         `json:"model"`
+				Settings map[string]any `json:"settings"`
+			} `json:"request"`
+		}
+		if json.Unmarshal(line, &c) != nil {
+			return
+		}
+		cmu.Lock()
+		defer cmu.Unlock()
+		if state != "" {
+			f, _ := os.OpenFile(state+"/controls.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+			f.Write(line)
+			f.Close()
+		}
+		ok := func(resp any) {
+			emit(map[string]any{"type": "control_response", "response": map[string]any{
+				"subtype": "success", "request_id": c.RequestID, "response": resp}})
+		}
+		switch c.Request.Subtype {
+		case "set_permission_mode":
+			if c.Request.Mode == "bypassPermissions" && !launchedBypass {
+				emit(map[string]any{"type": "control_response", "response": map[string]any{
+					"subtype": "error", "request_id": c.RequestID, "error_code": "bypass_not_launched",
+					"error": "Cannot set permission mode to bypassPermissions because the session was not launched with --dangerously-skip-permissions"}})
+				return
+			}
+			mode = c.Request.Mode
+			ok(map[string]any{"mode": mode})
+			emit(map[string]any{"type": "system", "subtype": "status", "status": nil, "permissionMode": mode})
+		case "set_model":
+			ok(map[string]any{"model": "claude-" + c.Request.Model + "-fake"})
+		case "apply_flag_settings":
+			if v, isStr := c.Request.Settings["effortLevel"].(string); isStr {
+				effort = v
+			}
+			ok(nil)
+		case "get_settings":
+			ok(map[string]any{"applied": map[string]any{"model": "fake", "effort": effort}})
+		default:
+			ok(nil)
+		}
+	}
+
 	responses := make(map[string]chan string)
 	var rmu sync.Mutex
 	nreq := 0
@@ -114,6 +182,8 @@ func main() {
 			}
 			if json.Unmarshal(line, &m) == nil {
 				switch m.Type {
+				case "control_request":
+					control(line)
 				case "control_response":
 					if state != "" {
 						f, _ := os.OpenFile(state+"/responses.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
@@ -131,7 +201,9 @@ func main() {
 					text, _ := m.Message.Content.(string)
 					if !started {
 						started = true
-						emit(map[string]any{"type": "system", "subtype": "init", "session_id": initSID, "model": "fake"})
+						cmu.Lock()
+						emit(map[string]any{"type": "system", "subtype": "init", "session_id": initSID, "model": "fake", "permissionMode": mode})
+						cmu.Unlock()
 					}
 					remember(text)
 					go handle(text, memory, ask, result)

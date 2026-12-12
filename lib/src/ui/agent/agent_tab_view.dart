@@ -328,24 +328,44 @@ class _AgentTabViewState extends State<AgentTabView> {
               ),
               const SizedBox(width: 8),
               if (chat.permission != null) ...[
-                // Claude's mode, as it reports it. The relay gives this tab
-                // no way to change it, so the chip only says it.
+                // Claude's mode, changed for every device: live, or for Bypass
+                // by the relay starting Claude again with --resume.
                 ModeChip(
                   mode: chat.permission!,
-                  enabled: false,
-                  disabledHint: 'Change the mode in the agent\'s terminal '
-                      'with Shift+Tab.',
-                  onPick: (_) {},
+                  enabled: chat.canChange,
+                  disabledHint: 'Not attached to the agent.',
+                  onPick: (mode) async {
+                    if (mode == chat.permission) return;
+                    if (mode == ChatPermission.bypass &&
+                        !await confirmBypass(context, restarts: true)) {
+                      return;
+                    }
+                    if (!chat.setPermission(mode) && context.mounted) {
+                      showToast(
+                        context,
+                        'Not changed: not attached to the agent yet.',
+                        type: TuiToastType.warning,
+                      );
+                    }
+                  },
                 ),
                 const SizedBox(width: 8),
               ],
               InfoChip(
                 listenable: chat,
+                onPickModel: (alias) => chat.setModel(alias),
+                onPickEffort: (level) {
+                  if (level != null) chat.setEffort(level);
+                },
                 info: () {
                   final id = chat.modelId ?? t.tab.model;
                   return ComposerInfo(
                     modelId: id,
-                    modelName: ChatModel.shortName(id),
+                    modelName:
+                        ChatModel.shortName(id) ??
+                        ChatModel.shortName(chat.modelAlias),
+                    modelAlias: chat.modelAlias,
+                    effort: chat.effort,
                     contextTokens: chat.context?.recounting ?? false
                         ? null
                         : chat.context?.tokens,
@@ -355,6 +375,8 @@ class _AgentTabViewState extends State<AgentTabView> {
                     costUsd: chat.costUsd,
                     limits: chat.quota?.windows ?? const [],
                     title: t.tab.name,
+                    canPickModel: chat.canChange,
+                    canPickEffort: chat.canChange,
                   );
                 },
               ),

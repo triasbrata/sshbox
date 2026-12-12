@@ -246,6 +246,64 @@ class AgentChat extends ChangeNotifier {
 
   /// Sends [text] as the user's message. It shows once the relay echoes it,
   /// on every device alike. False when there is no live attach.
+  /// The model alias and the effort a device last changed, as the relay
+  /// announced them (`settings_changed`), for every device. The mode is
+  /// [permission]; Claude's own `system`/`status` carries it too.
+  String? get modelAlias => _modelAlias;
+  String? _modelAlias;
+  String? get effort => _effort;
+  String? _effort;
+
+  /// Changes a device asked for, by request id: said when Claude refuses.
+  final _changeAsks = <String, String>{};
+  int _changeCount = 0;
+
+  /// Whether the mode, model and effort can be changed now: the attach is up.
+  bool get canChange => _link == AgentLink.live;
+
+  bool _change(String what, Map<String, Object?> request) {
+    final id = 'jeansh-$device-${++_changeCount}';
+    _changeAsks[id] = what;
+    final sent = _write({
+      'type': 'control_request',
+      'request_id': id,
+      'request': request,
+    });
+    if (!sent) _changeAsks.remove(id);
+    return sent;
+  }
+
+  /// Switches Claude's mode for every device: live through
+  /// `set_permission_mode`, or, for Bypass, which Claude only takes in a
+  /// process started with it, through the relay's own restart with --resume.
+  bool setPermission(ChatPermission mode) {
+    if (mode == ChatPermission.bypass) {
+      return _write({
+        'type': 'jeansh_restart',
+        'permission_mode': ChatPermission.bypass.flag,
+      });
+    }
+    return _change('mode', {
+      'subtype': 'set_permission_mode',
+      'mode': mode.flag,
+    });
+  }
+
+  bool setModel(String alias) {
+    final known = ChatModel.known(alias);
+    if (known == null || known == ChatModel.defaultAlias) return false;
+    return _change('model', {'subtype': 'set_model', 'model': known});
+  }
+
+  bool setEffort(String level) {
+    final known = ChatEffort.known(level);
+    if (known == null) return false;
+    return _change('effort', {
+      'subtype': 'apply_flag_settings',
+      'settings': {'effortLevel': known},
+    });
+  }
+
   bool send(String text) {
     final clean = text.trim();
     if (clean.isEmpty) return false;
@@ -436,6 +494,15 @@ class AgentChat extends ChangeNotifier {
       case 'session_changed':
         final actual = ev['actual'];
         if (actual is String) sessionId = actual;
+      case 'settings_changed':
+        _permission =
+            ChatPermission.reported(ev['permission_mode']) ?? _permission;
+        final model = ev['model'];
+        if (model is String) _modelAlias = model;
+        final level = ev['effort'];
+        if (level is String) _effort = level;
+      case 'restarted':
+        break;
     }
   }
 
@@ -603,8 +670,8 @@ class AgentChat extends ChangeNotifier {
       case 'system' when ev['subtype'] == 'init' || ev['subtype'] == 'status':
         final model = ev['model'];
         if (model is String && model.isNotEmpty) _modelId = model;
-        _permission = ChatPermission.reported(ev['permissionMode']) ??
-            _permission;
+        _permission =
+            ChatPermission.reported(ev['permissionMode']) ?? _permission;
       case 'assistant':
         final message = ev['message'];
         _context = ChatContext.from(message) ?? _context;
@@ -612,6 +679,23 @@ class AgentChat extends ChangeNotifier {
         if (model is String && !model.startsWith('<')) _modelId = model;
       case 'rate_limit_event':
         _quota = ChatQuota.fromRateLimitEvent(ev, asOf: chatNow()) ?? _quota;
+      case 'control_response':
+        // Claude refusing a change a device asked for; a success is told by
+        // the relay's settings_changed.
+        final response = ev['response'];
+        final asked = response is Map
+            ? _changeAsks.remove(response['request_id'])
+            : null;
+        if (asked != null &&
+            response is Map &&
+            response['subtype'] != 'success') {
+          _entries.add(
+            ChatNotice(
+              'The $asked was not changed: ${_clean('${response['error'] ?? 'refused'}')}',
+              failed: true,
+            ),
+          );
+        }
       case 'result':
         final cost = ev['total_cost_usd'];
         if (cost is num && cost.isFinite && cost >= 0) {
@@ -624,7 +708,8 @@ class AgentChat extends ChangeNotifier {
             return value is int && value > 0 ? value : 0;
           }
 
-          final input = count('input_tokens') +
+          final input =
+              count('input_tokens') +
               count('cache_creation_input_tokens') +
               count('cache_read_input_tokens');
           final output = count('output_tokens');
