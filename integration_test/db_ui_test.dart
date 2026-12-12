@@ -607,6 +607,7 @@ void main() {
   dbTest('Redis CLI: Tab completes, a read answers, KEYS asks first (Cancel '
       'runs nothing, Run KEYS does)', (tester) async {
     await redisCli(['CONFIG', 'RESETSTAT']);
+    await redisCli(['SET', 'plain', 'hello', 'EX', '3600']);
     await dbLaunchWith(tester, [
       (
         dbConn(
