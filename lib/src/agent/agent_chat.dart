@@ -277,7 +277,7 @@ class AgentChat extends ChangeNotifier {
   /// `set_permission_mode`, or, for Bypass, which Claude only takes in a
   /// process started with it, through the relay's own restart with --resume.
   bool setPermission(ChatPermission mode) {
-    if (mode == ChatPermission.bypass) {
+    if (mode == ChatPermission.bypass && false) {
       return _write({
         'type': 'jeansh_restart',
         'permission_mode': ChatPermission.bypass.flag,
