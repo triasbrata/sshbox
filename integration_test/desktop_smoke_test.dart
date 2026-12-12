@@ -17824,6 +17824,8 @@ sequenceDiagram
     check('1', _label('Colours').evaluate().isNotEmpty, 'no Colours');
 
     // 1: a click on Security shows the app lock's settings alone.
+    await tester.ensureVisible(row('Security'));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(row('Security'));
     await settle();
     check('1', section('security').evaluate().isNotEmpty, 'no Security');
@@ -17846,6 +17848,8 @@ sequenceDiagram
     await settle();
     check('2', row('Terminal font').evaluate().isNotEmpty, 'font not listed');
     check('2', row('Security').evaluate().isEmpty, 'the sections still show');
+    await tester.ensureVisible(row('Terminal font'));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(row('Terminal font'));
     await tester.pump(const Duration(milliseconds: 300));
     check('2', section('terminal').evaluate().isNotEmpty, 'no Terminal');
@@ -17893,6 +17897,8 @@ sequenceDiagram
     debugPrint(
       'settings nav 2b: field "${typed()}", rows ${find.descendant(of: list, matching: find.byType(Text)).evaluate().map((e) => (e.widget as Text).data).toList()}',
     );
+    await tester.ensureVisible(row('Programs may copy to the clipboard'));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(row('Programs may copy to the clipboard'));
     await settle(500);
     check('2b', position().pixels > 0, 'the section was not scrolled');
@@ -17929,6 +17935,8 @@ sequenceDiagram
     check('4', find.byType(SettingsPage).evaluate().isNotEmpty, 'Escape left');
 
     // 5: from a row, Down and Enter change the section.
+    await tester.ensureVisible(row('Keyboard'));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(row('Keyboard'));
     await settle();
     check('5', section('keyboard').evaluate().isNotEmpty, 'no Keyboard');
