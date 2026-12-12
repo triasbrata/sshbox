@@ -469,7 +469,7 @@ func (s *server) onClaudeLine(line []byte) {
 				ev := map[string]any{"relay": "settings_changed", "by": req.by}
 				switch req.kind {
 				case "permission_mode":
-					s.meta.PermMode = req.value
+					// MUTATION: the mode is not kept
 					ev["permission_mode"] = req.value
 				case "model":
 					s.meta.Model = req.value
