@@ -495,4 +495,105 @@ void main() {
     expect(chat.quota!.windows.single.percent.round(), 90);
     chat.dispose();
   });
+
+  test('a change of mode, model or effort goes to the relay as a control '
+      'request with this device\'s id, and what the relay announces is '
+      'kept for every device', () async {
+    final (chat, a, _) = await _open();
+    expect(chat.canChange, isTrue);
+    expect(chat.setPermission(ChatPermission.plan), isTrue);
+    expect(chat.setModel('haiku'), isTrue);
+    expect(chat.setEffort('xhigh'), isTrue);
+    // Not a model this app offers, not a level it knows: nothing is sent.
+    expect(chat.setModel('x; touch pwned'), isFalse);
+    expect(chat.setModel('default'), isFalse);
+    expect(chat.setEffort('turbo'), isFalse);
+    expect(a.written.map((l) => l['request']), [
+      {'subtype': 'set_permission_mode', 'mode': 'plan'},
+      {'subtype': 'set_model', 'model': 'haiku'},
+      {
+        'subtype': 'apply_flag_settings',
+        'settings': {'effortLevel': 'xhigh'},
+      },
+    ]);
+    final ids = a.written.map((l) => l['request_id'] as String).toList();
+    expect(ids.toSet(), hasLength(3));
+    expect(ids.every((id) => id.startsWith('jeansh-mac-')), isTrue);
+
+    // Another device's change reaches this one through the log.
+    a.logged('settings_changed', {'by': 'tablet', 'model': 'sonnet'});
+    a.logged('settings_changed', {
+      'by': 'tablet',
+      'permission_mode': 'auto',
+      'effort': 'low',
+    });
+    await a.flush();
+    expect(chat.modelAlias, 'sonnet');
+    expect(chat.effort, 'low');
+    expect(chat.permission, ChatPermission.auto);
+    chat.dispose();
+  });
+
+  test(
+    'Bypass is the relay\'s own restart line, never a live request',
+    () async {
+      final (chat, a, _) = await _open();
+      expect(chat.setPermission(ChatPermission.bypass), isTrue);
+      expect(a.written.single, {
+        'type': 'jeansh_restart',
+        'permission_mode': 'bypassPermissions',
+      });
+      chat.dispose();
+    },
+  );
+
+  test('a change Claude refuses is said, and one it takes is not', () async {
+    final (chat, a, _) = await _open();
+    chat.setPermission(ChatPermission.auto);
+    chat.setEffort('high');
+    final ids = a.written.map((l) => l['request_id'] as String).toList();
+    a.ev({
+      'type': 'control_response',
+      'response': {
+        'subtype': 'error',
+        'request_id': ids[0],
+        'error': 'Cannot set permission mode to auto',
+      },
+    });
+    a.ev({
+      'type': 'control_response',
+      'response': {'subtype': 'success', 'request_id': ids[1]},
+    });
+    await a.flush();
+    final notices = chat.entries.whereType<ChatNotice>().toList();
+    expect(notices, hasLength(1));
+    expect(
+      notices.single.text,
+      'The mode was not changed: Cannot set permission mode to auto',
+    );
+    expect(notices.single.failed, isTrue);
+    expect(chat.permission, isNull);
+    chat.dispose();
+  });
+
+  test('a rejected change from the relay is a notice', () async {
+    final (chat, a, _) = await _open();
+    a.relay('rejected', {'reason': 'a turn is in progress'});
+    await a.flush();
+    expect(chat.entries.last, isA<ChatNotice>());
+    chat.dispose();
+  });
+
+  test('nothing can be changed while the attach is down', () async {
+    final attach = _Attach();
+    final chat = AgentChat(
+      open: (_) async => attach.channel,
+      ws: 'blur',
+      tab: 'svc-main',
+      device: 'mac',
+      reconnectDelay: const Duration(days: 1),
+    );
+    expect(chat.canChange, isFalse);
+    chat.dispose();
+  });
 }

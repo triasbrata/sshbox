@@ -100,6 +100,22 @@ Permissions: every control request from Claude goes to all clients; the first
 `answered`; later ones are dropped (that client gets `dropped_answer`). Nothing is
 ever auto-allowed.
 
+Changing Claude live. A device may send these control requests, and only these
+(anything else, or a value that is not plain, gets `rejected`): `set_permission_mode`
+(`mode` is `default`, `acceptEdits`, `plan`, `auto` or `bypassPermissions`), `set_model`
+(`model`, an alias or id), `apply_flag_settings` with exactly `{"effortLevel": …}`
+(`low` … `max`, or null) and `get_settings`. They go to Claude as written, its
+`control_response` and the `system`/`status` event it prints reach every device, and
+when it answers `success` the relay keeps the value in meta (the next start or wake
+passes `--permission-mode`, `--model`, `--effort`) and logs `{"relay":"settings_changed",
+"by":label,"permission_mode"|"model"|"effort":value}`. Claude takes `bypassPermissions`
+live only in a process started with it, so for that (or any mode) a device sends the
+relay's own line `{"type":"jeansh_restart","permission_mode":M}`: the relay stores the mode,
+logs `settings_changed`, closes Claude as a sleep does and starts it again with
+`--resume` (`restarted`, then `started` with `resumed:true`). It is refused, with
+`rejected` and the reason, while a turn runs or an ask is pending. A sleeping agent just
+takes the mode for its next start; a control request to a sleeping agent is rejected.
+
 Every client has a bounded queue (16384 lines / 16 MiB; a lone bigger line is still accepted). One that does not read is
 sent `dropped` and disconnected — it never delays Claude or the others — and
 reattaches with `--from <last seq + 1>`.

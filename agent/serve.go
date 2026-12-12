@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -81,7 +82,29 @@ type server struct {
 	sleepReq   bool      // the child is being closed to sleep, not to exit
 	queue      [][]byte  // user messages held while the child sleeps or wakes
 	idle       time.Duration
+
+	// Settings a device asked Claude to change live, by request_id: applied to
+	// meta (so a restart or a wake keeps them) once Claude says success.
+	reqs       map[string]settingReq
+	restartReq bool // the child is being closed to come back with new flags
+	restartBy  string
 }
+
+// settingReq is a control request a device sent to change Claude's mode,
+// model or effort: only these are forwarded.
+type settingReq struct {
+	kind  string // permission_mode, model or effort
+	value string
+	by    string
+}
+
+var (
+	permModes = map[string]bool{"default": true, "acceptEdits": true, "plan": true, "auto": true, "bypassPermissions": true}
+	// aliases and ids; no shell ever sees it, but a value that reaches a flag
+	// stays plain
+	modelRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,63}$`)
+	effortOK = map[string]bool{"low": true, "medium": true, "high": true, "xhigh": true, "max": true}
+)
 
 // sleepGrace is how long a sleeping relay with nobody attached stays before
 // the daemon itself exits (JEANSH_AGENT_SLEEP_LINGER, default 24 h); `start`
@@ -308,6 +331,9 @@ func (s *server) startChild(resume bool) error {
 	if m.PermMode != "" {
 		cargs = append(cargs, "--permission-mode", m.PermMode)
 	}
+	if m.Effort != "" {
+		cargs = append(cargs, "--effort", m.Effort)
+	}
 	cargs = append(cargs, s.extra...)
 
 	cmd := exec.Command(s.claude, cargs...)
@@ -335,6 +361,7 @@ func (s *server) startChild(resume bool) error {
 
 	s.mu.Lock()
 	s.pending = map[string]struct{}{}
+	s.reqs = map[string]settingReq{}
 	s.childAlive, s.turnActive, s.lastActive = true, false, time.Now()
 	m.Exited, m.ExitCode, m.ClaudePid = false, nil, cmd.Process.Pid
 	writeMeta(s.dir, m)
@@ -365,9 +392,14 @@ func (s *server) startChild(resume bool) error {
 			m.ClaudePid = 0
 			s.setStateLocked("sleeping")
 			s.emitRelayLocked(map[string]any{"relay": "sleeping"})
-			if len(s.queue) > 0 { // a message came while it was going down
+			if len(s.queue) > 0 || s.restartReq { // a message came, or new flags are due
 				s.setStateLocked("waking")
 				s.emitRelayLocked(map[string]any{"relay": "waking"})
+				if s.restartReq {
+					s.restartReq = false
+					s.emitRelayLocked(map[string]any{"relay": "restarted", "by": s.restartBy,
+						"permission_mode": m.PermMode})
+				}
 				go s.wake()
 			}
 		} else {
@@ -405,6 +437,10 @@ type evProbe struct {
 	Request   struct {
 		Subtype string `json:"subtype"`
 	} `json:"request"`
+	Response struct {
+		Subtype   string `json:"subtype"`
+		RequestID string `json:"request_id"`
+	} `json:"response"`
 }
 
 func (s *server) onClaudeLine(line []byte) {
@@ -423,6 +459,32 @@ func (s *server) onClaudeLine(line []byte) {
 		s.turnActive = false
 	}
 	switch p.Type {
+	case "control_response":
+		// Claude's answer to a change a device asked for: on success the
+		// relay keeps it, so a wake or a restart starts the same, and says so
+		// to every device.
+		if req, ok := s.reqs[p.Response.RequestID]; ok {
+			delete(s.reqs, p.Response.RequestID)
+			if p.Response.Subtype == "success" {
+				ev := map[string]any{"relay": "settings_changed", "by": req.by}
+				switch req.kind {
+				case "permission_mode":
+					s.meta.PermMode = req.value
+					ev["permission_mode"] = req.value
+				case "model":
+					s.meta.Model = req.value
+					ev["model"] = req.value
+				case "effort":
+					s.meta.Effort = req.value
+					ev["effort"] = req.value
+				}
+				writeMeta(s.dir, s.meta)
+				s.emitLocked(line)
+				s.emitRelayLocked(ev)
+				s.mu.Unlock()
+				return
+			}
+		}
 	case "control_request":
 		if p.RequestID != "" {
 			s.pending[p.RequestID] = struct{}{}
@@ -646,13 +708,17 @@ func (s *server) closeClients() {
 
 // sendTo queues a seq-0 relay event for one client only.
 func (s *server) sendTo(c *client, ev map[string]any) {
+	s.mu.Lock()
+	s.sendToLocked(c, ev)
+	s.mu.Unlock()
+}
+
+func (s *server) sendToLocked(c *client, ev map[string]any) {
 	ev["ts"] = now()
 	b, _ := json.Marshal(ev)
 	line := append([]byte(`{"seq":0,"ev":`), b...)
 	line = append(line, '}', '\n')
-	s.mu.Lock()
 	s.enqueueLocked(c, line)
-	s.mu.Unlock()
 }
 
 type hello struct {
@@ -815,7 +881,15 @@ func (s *server) handleInput(c *client, line []byte) {
 		return
 	}
 	var p struct {
-		Type     string `json:"type"`
+		Type           string `json:"type"`
+		PermissionMode string `json:"permission_mode"`
+		RequestID      string `json:"request_id"`
+		Request        struct {
+			Subtype  string         `json:"subtype"`
+			Mode     string         `json:"mode"`
+			Model    string         `json:"model"`
+			Settings map[string]any `json:"settings"`
+		} `json:"request"`
 		Response struct {
 			RequestID string `json:"request_id"`
 		} `json:"response"`
@@ -841,6 +915,12 @@ func (s *server) handleInput(c *client, line []byte) {
 	case "user":
 		s.userInput(c, line)
 		return
+	case "control_request":
+		s.settingInput(c, line, p.RequestID, p.Request.Subtype, p.Request.Mode, p.Request.Model, p.Request.Settings)
+		return
+	case "jeansh_restart":
+		s.restartWith(c, p.PermissionMode)
+		return
 	}
 	s.mu.Lock()
 	running := s.state == "running"
@@ -848,6 +928,100 @@ func (s *server) handleInput(c *client, line []byte) {
 	if running {
 		s.writeClaude(line)
 	}
+}
+
+// settingInput forwards the control requests a device may send: change the
+// permission mode, the model or the effort, or read the settings. Anything
+// else, and anything with a value that is not plain, is refused. The change
+// is kept in meta when Claude answers success (see onClaudeLine).
+func (s *server) settingInput(c *client, line []byte, rid, sub, mode, model string, settings map[string]any) {
+	reject := func(why string) {
+		s.sendTo(c, map[string]any{"relay": "rejected", "request_id": rid, "reason": why})
+	}
+	req := settingReq{by: c.label}
+	switch sub {
+	case "set_permission_mode":
+		if !permModes[mode] {
+			reject("unknown permission mode")
+			return
+		}
+		req.kind, req.value = "permission_mode", mode
+	case "set_model":
+		if !modelRe.MatchString(model) {
+			reject("unknown model")
+			return
+		}
+		req.kind, req.value = "model", model
+	case "apply_flag_settings":
+		if len(settings) != 1 {
+			reject("only effortLevel can be changed")
+			return
+		}
+		v, has := settings["effortLevel"]
+		if !has {
+			reject("only effortLevel can be changed")
+			return
+		}
+		lv, isStr := v.(string)
+		if v != nil && (!isStr || !effortOK[lv]) {
+			reject("unknown effort level")
+			return
+		}
+		req.kind, req.value = "effort", lv
+	case "get_settings":
+	default:
+		reject("this control request is not forwarded")
+		return
+	}
+	if rid == "" {
+		reject("a control request needs a request_id")
+		return
+	}
+	s.mu.Lock()
+	if s.state != "running" {
+		st := s.state
+		s.mu.Unlock()
+		reject("claude is " + st + ": change it once it is running")
+		return
+	}
+	if req.kind != "" {
+		s.reqs[rid] = req
+	}
+	s.mu.Unlock()
+	s.writeClaude(line)
+}
+
+// restartWith switches Claude to permission mode perm by starting it again
+// with --resume: what Bypass needs, since Claude only takes it live in a
+// process started with it. Refused while a turn runs or an ask is pending,
+// like a sleep. A sleeping agent just takes the mode for its next start.
+func (s *server) restartWith(c *client, perm string) {
+	if !permModes[perm] {
+		s.sendTo(c, map[string]any{"relay": "rejected", "reason": "unknown permission mode"})
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch s.state {
+	case "sleeping", "waking":
+		s.meta.PermMode = perm
+		writeMeta(s.dir, s.meta)
+		s.emitRelayLocked(map[string]any{"relay": "settings_changed", "by": c.label, "permission_mode": perm})
+		return
+	case "running":
+	default:
+		s.sendToLocked(c, map[string]any{"relay": "rejected", "reason": "claude is " + s.state})
+		return
+	}
+	if why := s.sleepable(); why != "" {
+		s.sendToLocked(c, map[string]any{"relay": "rejected", "reason": why})
+		return
+	}
+	s.meta.PermMode = perm
+	writeMeta(s.dir, s.meta)
+	s.restartReq, s.restartBy = true, c.label
+	s.emitRelayLocked(map[string]any{"relay": "settings_changed", "by": c.label, "permission_mode": perm})
+	s.beginSleepLocked()
 }
 
 // userInput logs a user message for every device and gets it to claude

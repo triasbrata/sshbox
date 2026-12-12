@@ -1209,3 +1209,215 @@ func TestStartWaitsForAgentStillSettingUp(t *testing.T) {
 		t.Errorf("never-ready: %d %s", c.ProcessState.ExitCode(), b)
 	}
 }
+
+// ---- live settings (#507): mode, model and effort from a device ------------
+
+func ctl(rid, sub string, more map[string]any) map[string]any {
+	req := map[string]any{"subtype": sub}
+	for k, v := range more {
+		req[k] = v
+	}
+	return map[string]any{"type": "control_request", "request_id": rid, "request": req}
+}
+
+func (r *rig) controls() []string {
+	b, _ := os.ReadFile(filepath.Join(r.state, "controls.log"))
+	t := strings.TrimSpace(string(b))
+	if t == "" {
+		return nil
+	}
+	return strings.Split(t, "\n")
+}
+
+func settingsChanged(key, val string) func(env) bool {
+	return func(e env) bool { return e.typ() == "relay:settings_changed" && e.Ev[key] == val }
+}
+
+func respondedTo(rid, subtype string) func(env) bool {
+	return func(e env) bool {
+		if e.typ() != "control_response" {
+			return false
+		}
+		resp, _ := e.Ev["response"].(map[string]any)
+		return resp["request_id"] == rid && resp["subtype"] == subtype
+	}
+}
+
+func lastArgs(t *testing.T, file string) string {
+	t.Helper()
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestLiveSettingsAreBroadcastAndKept(t *testing.T) {
+	argsFile := filepath.Join(os.TempDir(), "ja-live-"+strconv.Itoa(os.Getpid()))
+	defer os.Remove(argsFile)
+	r := newRig(t, "FAKE_CLAUDE_ARGS="+argsFile)
+	r.start("w", "t", "--permission-mode", "acceptEdits")
+	a, b := r.attach("A"), r.attach("B")
+	a.mustWait("live", isType("relay:live"))
+	b.mustWait("live", isType("relay:live"))
+
+	a.send(ctl("a-1", "set_permission_mode", map[string]any{"mode": "plan"}))
+	a.send(ctl("a-2", "set_model", map[string]any{"model": "haiku"}))
+	a.send(ctl("a-3", "apply_flag_settings", map[string]any{"settings": map[string]any{"effortLevel": "high"}}))
+	for _, dev := range []*attached{a, b} {
+		dev.mustWait("the mode answer", respondedTo("a-1", "success"))
+		dev.mustWait("the new mode", func(e env) bool {
+			return e.typ() == "system" && e.Ev["subtype"] == "status" && e.Ev["permissionMode"] == "plan"
+		})
+		got := dev.mustWait("mode kept", settingsChanged("permission_mode", "plan"))
+		if got.Ev["by"] != "A" {
+			t.Errorf("settings_changed by %v, want A", got.Ev["by"])
+		}
+		dev.mustWait("model kept", settingsChanged("model", "haiku"))
+		dev.mustWait("effort kept", settingsChanged("effort", "high"))
+	}
+	if n := len(r.controls()); n != 3 {
+		t.Errorf("claude was sent %d control requests, want 3", n)
+	}
+	m, err := readMetaFor(r, "w", "t")
+	if err != nil || m.PermMode != "plan" || m.Model != "haiku" || m.Effort != "high" {
+		t.Fatalf("meta %+v %v", m, err)
+	}
+
+	// A wake after a sleep starts Claude with what was changed.
+	a.user("hi")
+	a.mustWait("answer", resultText("echo: hi"))
+	waitFor(t, "sleep", 10*time.Second, func() bool {
+		out, code := r.run(nil, "sleep", "--ws", "w", "--tab", "t")
+		return code == 0 && strings.Contains(out, `"ok":true`)
+	})
+	a.mustWait("sleeping", isType("relay:sleeping"))
+	a.user("wake up")
+	a.mustWait("woken", resultText("echo: wake up"))
+	args := lastArgs(t, argsFile)
+	for _, want := range []string{"--permission-mode\nplan", "--model\nhaiku", "--effort\nhigh"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("the woken claude was started without %q:\n%s", want, args)
+		}
+	}
+}
+
+func TestSettingsClaudeRefusesAreNotKept(t *testing.T) {
+	r := newRig(t)
+	r.start("w", "t", "--permission-mode", "acceptEdits")
+	a := r.attach("A")
+	a.mustWait("live", isType("relay:live"))
+	// Claude takes Bypass live only in a process started with it.
+	a.send(ctl("a-1", "set_permission_mode", map[string]any{"mode": "bypassPermissions"}))
+	a.mustWait("the refusal", respondedTo("a-1", "error"))
+	time.Sleep(200 * time.Millisecond)
+	for _, e := range a.snapshot() {
+		if e.typ() == "relay:settings_changed" {
+			t.Fatalf("a refused change was announced: %v", e.Ev)
+		}
+	}
+	if m, _ := readMetaFor(r, "w", "t"); m.PermMode != "acceptEdits" {
+		t.Errorf("meta kept %q after a refusal", m.PermMode)
+	}
+}
+
+func TestOnlyPlainSettingsAreForwarded(t *testing.T) {
+	r := newRig(t)
+	r.start("w", "t")
+	a := r.attach("A")
+	a.mustWait("live", isType("relay:live"))
+	bad := []map[string]any{
+		ctl("x-1", "set_permission_mode", map[string]any{"mode": "dontAsk"}),
+		ctl("x-2", "set_model", map[string]any{"model": "opus; touch pwned"}),
+		ctl("x-3", "apply_flag_settings", map[string]any{"settings": map[string]any{"env": map[string]any{"X": "1"}}}),
+		ctl("x-4", "apply_flag_settings", map[string]any{"settings": map[string]any{"effortLevel": "turbo"}}),
+		ctl("x-5", "mcp_set_servers", map[string]any{}),
+		ctl("", "set_model", map[string]any{"model": "opus"}),
+	}
+	for _, m := range bad {
+		a.send(m)
+	}
+	waitFor(t, "six refusals", 10*time.Second, func() bool {
+		n := 0
+		for _, e := range a.snapshot() {
+			if e.typ() == "relay:rejected" {
+				n++
+			}
+		}
+		return n >= len(bad)
+	})
+	if n := len(r.controls()); n != 0 {
+		t.Errorf("claude was sent %d refused requests: %v", n, r.controls())
+	}
+}
+
+func TestSettingsWhileAsleepAreRefused(t *testing.T) {
+	r := newRig(t)
+	r.start("w", "t", "--permission-mode", "acceptEdits")
+	a := r.attach("A")
+	a.user("hi")
+	a.mustWait("answer", resultText("echo: hi"))
+	waitFor(t, "sleep", 10*time.Second, func() bool {
+		_, code := r.run(nil, "sleep", "--ws", "w", "--tab", "t")
+		return code == 0
+	})
+	a.mustWait("sleeping", isType("relay:sleeping"))
+	a.send(ctl("a-1", "set_permission_mode", map[string]any{"mode": "plan"}))
+	rej := a.mustWait("refusal", isType("relay:rejected"))
+	if !strings.Contains(fmt.Sprint(rej.Ev["reason"]), "sleeping") {
+		t.Errorf("reason %v", rej.Ev["reason"])
+	}
+	// Bypass needs no live process then: the next start takes it.
+	a.send(map[string]any{"type": "jeansh_restart", "permission_mode": "bypassPermissions"})
+	a.mustWait("kept", settingsChanged("permission_mode", "bypassPermissions"))
+	if m, _ := readMetaFor(r, "w", "t"); m.PermMode != "bypassPermissions" {
+		t.Errorf("meta %q", m.PermMode)
+	}
+}
+
+func TestBypassRestartsWithResumeAndTellsEveryDevice(t *testing.T) {
+	argsFile := filepath.Join(os.TempDir(), "ja-bypass-"+strconv.Itoa(os.Getpid()))
+	defer os.Remove(argsFile)
+	r := newRig(t, "FAKE_CLAUDE_ARGS="+argsFile)
+	sid := r.start("w", "t", "--permission-mode", "acceptEdits")
+	a, b := r.attach("A"), r.attach("B")
+	a.user("remember pineapple")
+	a.mustWait("answer", resultText("echo: remember pineapple"))
+
+	// Not in the middle of a turn: nothing changes and the device is told.
+	a.user("SLOW")
+	a.mustWait("the turn to begin", isType("relay:user"))
+	time.Sleep(100 * time.Millisecond)
+	b.send(map[string]any{"type": "jeansh_restart", "permission_mode": "bypassPermissions"})
+	rej := b.mustWait("refusal", isType("relay:rejected"))
+	if !strings.Contains(fmt.Sprint(rej.Ev["reason"]), "turn") {
+		t.Errorf("reason %v", rej.Ev["reason"])
+	}
+	if m, _ := readMetaFor(r, "w", "t"); m.PermMode != "acceptEdits" {
+		t.Fatalf("a refused restart changed meta to %q", m.PermMode)
+	}
+	a.mustWait("slow done", resultText("slow done"))
+
+	b.send(map[string]any{"type": "jeansh_restart", "permission_mode": "bypassPermissions"})
+	for _, dev := range []*attached{a, b} {
+		got := dev.mustWait("settings_changed", settingsChanged("permission_mode", "bypassPermissions"))
+		if got.Ev["by"] != "B" {
+			t.Errorf("by %v", got.Ev["by"])
+		}
+		dev.mustWait("restarted", isType("relay:restarted"))
+		dev.mustWait("started again", func(e env) bool { return e.typ() == "relay:started" && e.Ev["resumed"] == true })
+	}
+	// The same session, now in Bypass, and it remembers.
+	a.user("RECALL")
+	res := a.mustWait("memory", resultText("memory:"))
+	if !strings.Contains(res.Ev["result"].(string), "pineapple") || res.Ev["session_id"] != sid {
+		t.Errorf("not the same conversation: %v", res.Ev)
+	}
+	args := lastArgs(t, argsFile)
+	if !strings.Contains(args, "--permission-mode\nbypassPermissions") || !strings.Contains(args, "--resume\n"+sid) {
+		t.Errorf("restarted with:\n%s", args)
+	}
+	// And now Claude takes Bypass as a live change too.
+	a.send(ctl("a-9", "set_permission_mode", map[string]any{"mode": "plan"}))
+	a.mustWait("back to plan", respondedTo("a-9", "success"))
+}

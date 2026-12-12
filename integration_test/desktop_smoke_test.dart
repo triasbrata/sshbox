@@ -5679,6 +5679,103 @@ touch '${done.path}'
     },
   );
 
+  // #507: the composer's chips change what the agent runs with, through the
+  // relay: a live control request for the mode, the model and the effort,
+  // kept in the agent's meta; Bypass, which Claude takes only in a process
+  // started with it, asks first and restarts Claude with --resume.
+  _test(
+    'agent mode: the mode, model and effort chips change the agent through the '
+    'relay, and Bypass asks first and restarts Claude with --resume',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeSend(tester, 'remember pineapple');
+      await adeAnswer(tester, 'echo: remember pineapple');
+      final modeChip = find.byKey(const ValueKey('mode-chip'));
+      final infoChip = find.byKey(const ValueKey('info-chip'));
+      String mode() => tester
+          .widget<Text>(
+            find.descendant(of: modeChip, matching: find.byType(Text)),
+          )
+          .data!;
+      Future<String> meta() => adeSh(
+        'cat $adeHome/.local/state/jeansh/agents/*/*/meta.json',
+      );
+      Future<String> controls() =>
+          adeSh('cat $adeState/controls.log 2>/dev/null; true');
+      Future<void> choose(Finder chip, String id, {String? row}) async {
+        await tester.tap(chip);
+        await tester.pump(const Duration(milliseconds: 500));
+        if (row != null) {
+          await tester.tap(find.byKey(ValueKey('detail-$row')));
+          await tester.pump(const Duration(milliseconds: 500));
+        }
+        await tester.tap(find.byKey(ValueKey('choice-$id')));
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      await adeWait(tester, modeChip, "the mode chip, once Claude's init is in");
+      expect(mode(), 'Manual');
+
+      // A live change: Claude gets one request, says so, and the relay keeps it.
+      await choose(modeChip, 'plan');
+      await _until(tester, () => mode() == 'Plan', 'the chip to say Plan');
+      expect(await controls(), contains('"mode":"plan"'));
+      expect(await meta(), contains('"permission_mode":"plan"'));
+
+      // The model and the effort, from the info chip's details.
+      await choose(infoChip, 'haiku', row: 'Model');
+      await choose(infoChip, 'high', row: 'Effort');
+      await _until(
+        tester,
+        () => find.text('high').evaluate().isNotEmpty,
+        'the effort on the chip',
+      );
+      final kept = await meta();
+      expect(kept, contains('"model":"haiku"'));
+      expect(kept, contains('"effort":"high"'));
+      expect(await controls(), contains('"effortLevel":"high"'));
+
+      // Bypass: Cancel changes nothing and sends nothing.
+      final before = (await controls()).trim().split('\n').length;
+      await tester.tap(modeChip);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const ValueKey('choice-bypass')));
+      await tester.pump(const Duration(milliseconds: 500));
+      await adeWait(
+        tester,
+        find.text('TURN ON BYPASS?'),
+        'the Bypass confirm',
+      );
+      await tester.tap(find.text('CANCEL'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(mode(), 'Plan');
+      expect((await controls()).trim().split('\n').length, before);
+      expect(await meta(), contains('"permission_mode":"plan"'));
+
+      // And turning it on restarts Claude with the flag, on the same session.
+      await adeSh('rm -f $adeState/args.txt');
+      await tester.tap(modeChip);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const ValueKey('choice-bypass')));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.text('TURN ON BYPASS'));
+      await _until(tester, () => mode() == 'Bypass', 'the chip to say Bypass');
+      await _until(
+        tester,
+        () => true,
+        'a beat',
+        timeout: const Duration(seconds: 2),
+      );
+      await adeSend(tester, 'RECALL');
+      await adeAnswer(tester, 'memory: remember pineapple');
+      final args = await adeSh('cat $adeState/args.txt');
+      expect(args, matches(RegExp(r'--permission-mode\nbypassPermissions')));
+      expect(args, contains('--resume'));
+      expect(args, matches(RegExp(r'--effort\nhigh')));
+    },
+  );
+
   _test(
     'agent mode: a file the agent wrote is listed as changed with its lines, a '
     'refused write lists nothing, and the peek shows the change and the whole '

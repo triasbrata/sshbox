@@ -178,6 +178,7 @@ type meta struct {
 	Name          string `json:"name,omitempty"`
 	Model         string `json:"model,omitempty"`
 	PermMode      string `json:"permission_mode,omitempty"`
+	Effort        string `json:"effort,omitempty"`
 	Started       string `json:"started"`
 	ClaudeVersion string `json:"claude_version,omitempty"`
 	Pid           int    `json:"pid,omitempty"`

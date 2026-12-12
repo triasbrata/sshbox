@@ -403,4 +403,91 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Start main'));
     expect(started, 1);
   });
+
+  testWidgets('the mode chip changes the mode for the agent: a live request, '
+      'and Bypass asks first and sends the relay\'s restart', (tester) async {
+    _big(tester);
+    final (chat, wire) = await _chat();
+    await tester.pumpWidget(_view(chat));
+    wire.ev({
+      'type': 'system',
+      'subtype': 'init',
+      'model': 'claude-opus-5-5',
+      'permissionMode': 'acceptEdits',
+    });
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 50));
+    Future<void> choose(String id) async {
+      await tester.tap(find.byKey(const ValueKey('mode-chip')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.byKey(ValueKey('choice-$id')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    await choose('plan');
+    expect(wire.written.single['request'], {
+      'subtype': 'set_permission_mode',
+      'mode': 'plan',
+    });
+    // Said by Claude's status event, for every device.
+    wire.ev({'type': 'system', 'subtype': 'status', 'permissionMode': 'plan'});
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('Plan'), findsOneWidget);
+
+    // Bypass: Cancel sends nothing, Turn on sends the relay's restart.
+    await choose('bypass');
+    expect(find.text('TURN ON BYPASS?'), findsOneWidget);
+    await tester.tap(find.text('CANCEL'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(wire.written, hasLength(1));
+    await choose('bypass');
+    await tester.tap(find.text('TURN ON BYPASS'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(wire.written.last, {
+      'type': 'jeansh_restart',
+      'permission_mode': 'bypassPermissions',
+    });
+    chat.dispose();
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the info chip picks the model and the effort for the agent', (
+    tester,
+  ) async {
+    _big(tester);
+    final (chat, wire) = await _chat();
+    await tester.pumpWidget(_view(chat));
+    wire.ev({
+      'type': 'system',
+      'subtype': 'init',
+      'model': 'claude-opus-5-5',
+      'permissionMode': 'default',
+    });
+    await tester.pump(const Duration(milliseconds: 100));
+    Future<void> pick(String row, String id) async {
+      await tester.tap(find.byKey(const ValueKey('info-chip')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.byKey(ValueKey('detail-$row')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.byKey(ValueKey('choice-$id')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    await pick('Model', 'haiku');
+    await pick('Effort', 'high');
+    expect(wire.written.map((l) => (l['request'] as Map)['subtype']), [
+      'set_model',
+      'apply_flag_settings',
+    ]);
+    wire.relay('settings_changed', {'model': 'haiku', 'effort': 'high'});
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('high'), findsOneWidget);
+    chat.dispose();
+    await tester.pumpWidget(const SizedBox());
+  });
 }
