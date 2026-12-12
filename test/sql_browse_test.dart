@@ -33,7 +33,7 @@ void main() {
         schema: '',
         table: 'Or"ders',
       ).pageQuery((size: 10, index: 1)),
-      'SELECT * FROM "Or""ders" LIMIT 11 OFFSET 10',
+      'SELECT * FROM "Or""ders" ORDER BY rowid LIMIT 11 OFFSET 10',
     );
   });
 
@@ -251,5 +251,44 @@ CREATE INDEX "orders_status" ON "public"."orders" ("status");''',
   test('a jump follows a one-column foreign key only', () {
     expect(foreignKeyOf(info, 'customer_id')!.refTable, 'customers');
     expect(foreignKeyOf(info, 'status'), isNull);
+  });
+
+  group('the order a read has with no sort chosen', () {
+    SqlTableView view(SqlDialect d, {List<String> key = const []}) =>
+        SqlTableView(dialect: d, schema: 'public', table: 'people', key: key);
+    const page = (size: 50, index: 0);
+
+    test('is the primary key, every column of it, in order', () {
+      final sql = view(SqlDialect.postgres, key: ['a', 'b']).pageQuery(page);
+      expect(sql, contains('ORDER BY "a", "b"'));
+    });
+
+    test('a chosen sort wins over it', () {
+      final v = view(
+        SqlDialect.postgres,
+        key: ['id'],
+      ).copyWith(sort: () => (column: 'age', desc: true));
+      expect(v.pageQuery(page), contains('ORDER BY "age" DESC'));
+      expect(v.pageQuery(page), isNot(contains('"id"')));
+    });
+
+    test('SQLite with no key reads by rowid; others read unordered', () {
+      expect(
+        view(SqlDialect.sqlite).pageQuery(page),
+        contains('ORDER BY rowid'),
+      );
+      expect(view(SqlDialect.sqlite).unordered, isFalse);
+      final pg = view(SqlDialect.postgres);
+      expect(pg.pageQuery(page), isNot(contains('ORDER BY')));
+      expect(pg.unordered, isTrue);
+      expect(view(SqlDialect.postgres, key: ['id']).unordered, isFalse);
+    });
+
+    test('MySQL quotes the key its own way', () {
+      expect(
+        view(SqlDialect.mysql, key: ['id']).pageQuery(page),
+        contains('ORDER BY `id`'),
+      );
+    });
   });
 }

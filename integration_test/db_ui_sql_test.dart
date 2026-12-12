@@ -146,12 +146,8 @@ void main() {
   setUp(() async {
     if (dbSkip == null) await heal();
   });
-  // An UPDATE moves a row to the end of the heap, and a table read with no
-  // ORDER BY then lists it last: put the table back in key order.
-  Future<void> inOrder() => dbPsql('cluster people using people_pkey');
   tearDown(() async {
     if (dbSkip != null) return;
-    await inOrder();
     debugPrint(
       'people at the end: '
       '${await dbPsql("select count(*) || ' rows, min id ' || min(id) from people")}',
@@ -193,21 +189,42 @@ void main() {
     expect(dbOn(dbHas('person2', exact: true)), isTrue);
 
     // A condition with no value says which, and is not sent as `= ''`.
-    await tester.enterText(_field('Value 2'), '');
-    await tester.pump(const Duration(seconds: 1));
-    await dbUntil(
-      tester,
-      () =>
-          (tester.widget(dbButton('Apply').first) as dynamic).onPressed != null,
-      'Apply to be ready',
-    );
+    await dbTap(tester, dbButton('Condition'), 'Condition');
+    await _pick(tester, 'Column', 'city');
     await dbTap(tester, dbButton('Apply'), 'Apply');
     await dbUntil(
       tester,
-      () => dbOn(dbHas('Condition 2')) && dbOn(dbHas('has no value')),
+      () => dbOn(dbHas('Condition 3')) && dbOn(dbHas('has no value')),
       'the refusal of the empty condition',
     );
     expect(dbOn(dbHas('person2', exact: true)), isFalse);
+  });
+
+  // ---- default order ---------------------------------------------------------
+  dbTest('order: with no sort the rows come in key order, an updated row '
+      'stays in place, and two pages share no row', (tester) async {
+    // An UPDATE moves a row to the end of the heap: without ORDER BY the
+    // table would then list person1 last, and page 2 would repeat rows.
+    await dbPsql("update people set age = age where id <= 3");
+    await dbOpenPeople(tester);
+    final one = tester.getTopLeft(dbHas('person1', exact: true).first).dy;
+    final two = tester.getTopLeft(dbHas('person2', exact: true).first).dy;
+    final three = tester.getTopLeft(dbHas('person3', exact: true).first).dy;
+    expect(one, lessThan(two));
+    expect(two, lessThan(three));
+    expect(dbOn(_key('unordered')), isFalse);
+    // Page 1 ends at person100; page 2 starts right after, repeating none.
+    await dbTap(tester, dbIconButton('Next page'), 'Next page');
+    await dbUntil(
+      tester,
+      () => dbOn(dbHas('person101', exact: true)),
+      'page 2',
+    );
+    expect(dbOn(dbHas('person100', exact: true)), isFalse);
+    expect(dbOn(dbHas('person1', exact: true)), isFalse);
+    // A table with no key says its order is not fixed.
+    await tester.tap(dbHas('nokey', exact: true).first);
+    await dbUntil(tester, () => dbOn(_key('unordered')), 'the unordered mark');
   });
 
   // ---- rows: duplicate, delete, read-only without a key ---------------------

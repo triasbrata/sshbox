@@ -194,7 +194,9 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
       _readOnly = null;
     });
     final attempt = _attempt;
-    unawaited(_describe(schema, table, attempt));
+    // The key first: with no sort the rows are read in key order.
+    await _describe(schema, table, attempt);
+    if (!mounted || _view?.table != table) return;
     await _load();
   }
 
@@ -214,6 +216,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     if (!mounted || _view?.table != table || _view?.schema != schema) return;
     setState(() {
       _info = info;
+      _view = _view?.copyWith(key: info?.primaryKey ?? const []);
       _estimate = estimate;
       _settle();
       _targetFor();
@@ -641,6 +644,17 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
               color: p.text,
             ),
           ),
+          if (view.unordered)
+            TuiTooltip(
+              message:
+                  'No primary key: rows come in no fixed order, so a page '
+                  'may repeat or skip one.',
+              child: Text(
+                'unordered',
+                key: const ValueKey('unordered'),
+                style: TextStyle(fontSize: 11, color: p.dim),
+              ),
+            ),
           if (_readOnly case final why?)
             TuiTooltip(
               message: why,
