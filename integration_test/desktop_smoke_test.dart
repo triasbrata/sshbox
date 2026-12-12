@@ -10045,6 +10045,8 @@ touch '${done.path}'
       await click(_composer);
       await key('Tab');
       expect(count('set_permission_mode'), 0);
+      // A plain Tab moved the focus on, as it does anywhere: back to the box.
+      await click(_composer);
       await key('shift+Tab');
       await _until(
         tester,

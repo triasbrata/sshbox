@@ -912,7 +912,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     // Shift+Tab goes to the next mode, as in Claude Code's own terminal. Not
     // while the command list is open or an IME composes.
     if (event is KeyDownEvent &&
-        event.logicalKey == LogicalKeyboardKey.tab &&
+        // Some keyboards' Shift+Tab is a key of its own (ISO_Left_Tab), whose
+        // physical key is still Tab.
+        (event.logicalKey == LogicalKeyboardKey.tab ||
+            event.physicalKey == PhysicalKeyboardKey.tab) &&
         HardwareKeyboard.instance.isShiftPressed &&
         !HardwareKeyboard.instance.isControlPressed &&
         !HardwareKeyboard.instance.isMetaPressed &&
