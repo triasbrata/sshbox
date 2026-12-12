@@ -2527,7 +2527,11 @@ class _TabStripState extends State<TabStrip> {
         key: _keys.putIfAbsent(id, GlobalKey.new),
         split: widget.groups?.of(id) != null,
         icon: Icons.storage,
-        mark: DbBadge(tab.db.kind, size: _TabChip._iconSize),
+        mark: _envMarked(
+          tab.db.safety.env.color,
+          'tab-env-${tab.id}',
+          DbBadge(tab.db.kind, size: _TabChip._iconSize),
+        ),
         label: dbName,
         selected: id == active,
         expand: single,
@@ -2724,6 +2728,18 @@ class _StripAxis extends InheritedWidget {
       iconsOnly != old.iconsOnly ||
       right != old.right;
 }
+
+/// [badge] with a line of its connection's environment colour under it, so a
+/// production tab is told apart at a glance; null leaves it as it was.
+Widget _envMarked(Color? color, String key, Widget badge) => color == null
+    ? badge
+    : DecoratedBox(
+        key: ValueKey(key),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: color, width: 2)),
+        ),
+        child: badge,
+      );
 
 class _TabChip extends StatelessWidget {
   const _TabChip({

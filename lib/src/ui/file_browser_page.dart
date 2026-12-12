@@ -74,9 +74,16 @@ class FileBrowserPage extends StatefulWidget {
     this.onSaveRoot,
     this.onClose,
     this.ownsBrowser = true,
+    this.pickExtensions,
   });
 
   final FileBrowser browser;
+
+  /// Turns the page into a file picker: a tap on a file closes it with that
+  /// file's path, and only files ending in one of these (lower case, with the
+  /// dot) are listed until "All files" is switched on. Null is the ordinary
+  /// browser.
+  final Set<String>? pickExtensions;
 
   /// The host this is a filesystem for, shown so a user with several sessions
   /// open can tell which one they are looking at.
@@ -169,6 +176,16 @@ class _FileBrowserPageState extends State<FileBrowserPage> {
   /// App-wide and saved, so it outlives this tree: the drawer builds a new one
   /// every time it opens.
   bool get _showHidden => showDotfiles.value;
+
+  /// Picking: every file, not only the kinds asked for.
+  var _allFiles = false;
+
+  bool _hiddenByPick(RemoteEntry entry) {
+    final kinds = widget.pickExtensions;
+    if (kinds == null || _allFiles || entry.isTraversable) return false;
+    final name = entry.name.toLowerCase();
+    return !kinds.any(name.endsWith);
+  }
 
   /// The upload or download under way, which its bar follows, and what the
   /// bar says where the file's name is not enough.
@@ -360,6 +377,7 @@ class _FileBrowserPageState extends State<FileBrowserPage> {
     final rows = <_Row>[];
     for (final entry in _listings[folder] ?? const <RemoteEntry>[]) {
       if (entry.isHidden && !_showHidden) continue;
+      if (_hiddenByPick(entry)) continue;
       final below = _expanded.contains(entry.path)
           ? _rowsUnder(entry.path, depth + 1, needle)
           : const <_Row>[];
@@ -398,6 +416,10 @@ class _FileBrowserPageState extends State<FileBrowserPage> {
       // target could not be followed. Opening the editor on it would show
       // "it is no longer there", which is true but blames the wrong thing.
       _say('${entry.name} is a link that points nowhere.', TuiToastType.error);
+      return;
+    }
+    if (widget.pickExtensions != null) {
+      Navigator.of(context).pop(entry.path);
       return;
     }
     await _openEditor(entry.path);
@@ -965,6 +987,16 @@ class _FileBrowserPageState extends State<FileBrowserPage> {
         body: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (widget.pickExtensions case final kinds?)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                child: TuiSwitch(
+                  label: 'All files (now ${kinds.map((k) => '*$k').join(' ')})',
+                  logName: 'All files',
+                  value: _allFiles,
+                  onChanged: (on) => setState(() => _allFiles = on),
+                ),
+              ),
             if (_transfer case final transfer?)
               TransferBar(transfer, label: _transferLabel),
             Expanded(

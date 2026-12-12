@@ -1,27 +1,28 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sshbox/src/db/db_session.dart';
-import 'package:sshbox/src/ui/db_browser_page.dart';
-import 'package:sshbox/src/ui/termul/tui_data_grid.dart' show TuiJsonNode, TuiJsonTree;
+import 'package:sshbox/src/ui/termul/tui_data_grid.dart'
+    show TuiJsonCard, TuiJsonNode, TuiJsonTree;
 
-/// A MongoDB whose every command finds one nested document.
-class _Shops extends DbSession {
-  @override
-  String get hint => 'command';
+void main() {
+  testWidgets('a JSON card copies its row through Copy JSON', (tester) async {
+    var copied = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TuiJsonCard(
+            index: 0,
+            data: const {'name': 'ann'},
+            onCopy: () => copied++,
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byTooltip('Copy JSON'));
+    expect(copied, 1);
+  });
 
-  @override
-  Future<Map<String, List<DbObject>>> objects(
-    String filter, {
-    String? type,
-  }) async => {};
-
-  @override
-  Future<String> queryFor(String group, String name) async => '';
-
-  @override
-  Future<DbResult> run(String query) async {
+  testWidgets('a document\'s nested values open like a tree, a level at a '
+      'time', (tester) async {
     final document = {
       '_id': {r'$oid': '5f1d'},
       'name': 'shop',
@@ -31,52 +32,13 @@ class _Shops extends DbSession {
       },
       'many': [for (var i = 0; i < 150; i++) i],
     };
-    return DbResult(
-      columns: document.keys.toList(),
-      rows: [
-        [for (final value in document.values) jsonEncode(value)],
-      ],
-      note: '1 document',
-      details: [const JsonEncoder.withIndent('  ').convert(document)],
-    );
-  }
-}
-
-void main() {
-  testWidgets('a document\'s nested values open like a tree, a level at a '
-      'time', (tester) async {
-    tester.view.physicalSize = const Size(1200, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
-        home: DbBrowserPage(
-          db: const DbConnection(
-            id: 'shops',
-            kind: DbKind.mongo,
-            hostId: 'box',
-            port: 27017,
-          ),
-          title: 'MongoDB on box',
-          open: (db, {required confirmHostKey, required onSignIn}) async =>
-              _Shops(),
+        home: Scaffold(
+          body: SingleChildScrollView(child: TuiJsonTree(value: document)),
         ),
       ),
     );
-    await tester.pumpAndSettle();
-    // MongoDB opens on Find; a command of one's own is the Command tab.
-    await tester.tap(find.text('Command'));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byWidgetPredicate(
-        (widget) =>
-            widget is TextField && widget.decoration?.hintText == 'command',
-      ),
-      '{"find": "shops"}',
-    );
-    await tester.tap(find.bySemanticsLabel('Run'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('JSON'));
     await tester.pumpAndSettle();
 
     // The top level shows, each nested object or array as one closed line,
@@ -86,7 +48,6 @@ void main() {
     expect(find.text('owner: Object(2)'), findsOneWidget);
     expect(find.text('many: Array(150)'), findsOneWidget);
     expect(find.textContaining('name: "ann"'), findsNothing);
-    expect(find.byTooltip('Copy JSON'), findsOneWidget);
 
     await tester.tap(find.text('owner: Object(2)'));
     await tester.pumpAndSettle();
@@ -120,9 +81,6 @@ void main() {
       ),
     );
     expect(find.byType(TuiJsonNode, skipOffstage: false), findsNWidgets(100));
-    expect(
-      find.text('… 49900 more', skipOffstage: false),
-      findsOneWidget,
-    );
+    expect(find.text('… 49900 more', skipOffstage: false), findsOneWidget);
   });
 }

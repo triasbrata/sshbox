@@ -3,10 +3,20 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../data/secret_store.dart';
+import '../data/known_host_store.dart' show HostKeyCheck;
 import '../db/db_session.dart';
+import '../db/history/last_used.dart';
+import '../db/safety/safety_settings.dart';
+import '../session/isolate_transport.dart';
+import '../session/terminal_session.dart' show FileBrowseCapable;
+import 'connect_sheet.dart' show confirmHostKey;
+import 'file_browser_page.dart';
 import '../models/forward_setting.dart' show PortMapping;
 import '../models/host_profile.dart';
+import 'db_safety_ui.dart';
 import 'os_icon.dart';
+import 'toast.dart';
+import '../db/wire.dart' show DbException;
 import 'settings_page.dart' show nerdFontFamily;
 import 'tui.dart';
 
@@ -19,6 +29,9 @@ typedef DbBrand = ({int glyph, Color color});
 /// [kind]'s brand in termul.
 TuiBrand dbTuiBrand(DbKind kind) => switch (kind) {
   DbKind.postgres => TuiBrand.postgres,
+  DbKind.mysql => TuiBrand.mysql,
+  DbKind.mariadb => TuiBrand.mariadb,
+  DbKind.sqlite => TuiBrand.sqlite,
   DbKind.mongo => TuiBrand.mongo,
   DbKind.redis => TuiBrand.redis,
 };
@@ -50,6 +63,18 @@ class DbBadge extends StatelessWidget {
   );
 }
 
+/// What a SQLite file's picker looks for.
+const sqliteExtensions = {'.db', '.sqlite', '.sqlite3', '.db3'};
+
+/// Opens a connection to [host] for the editor's file picker.
+typedef HostConnector = Future<dynamic> Function({
+  required HostProfile host,
+  required SecretStore secrets,
+  required int columns,
+  required int rows,
+  required bool shell,
+});
+
 /// What the editor closes with: the database saved, or the one deleted.
 typedef _Edit = ({DbConnection db, bool deleted});
 
@@ -61,11 +86,16 @@ Future<bool> editDatabase(
   required List<HostProfile> hosts,
   required SecretStore secrets,
   DbConnection? existing,
+  HostConnector? connect,
 }) async {
   final edit = await Navigator.of(context).push<_Edit>(
     MaterialPageRoute(
-      builder: (_) =>
-          _DbEditor(hosts: hosts, secrets: secrets, existing: existing),
+      builder: (_) => _DbEditor(
+        hosts: hosts,
+        secrets: secrets,
+        existing: existing,
+        connect: connect,
+      ),
     ),
   );
   if (edit == null) return false;
@@ -101,6 +131,7 @@ Future<void> _forget(DbConnection db, SecretStore secrets) async {
       if (saved.id != db.id) saved,
   ]);
   await secrets.write(DbConnection.passwordKey(db.id), null);
+  await const DbLastUsed().forget(db.id);
 }
 
 Future<bool> _confirmDelete(BuildContext context) => showTuiConfirmDialog(
@@ -113,10 +144,18 @@ Future<bool> _confirmDelete(BuildContext context) => showTuiConfirmDialog(
 );
 
 class _DbEditor extends StatefulWidget {
-  const _DbEditor({required this.hosts, required this.secrets, this.existing});
+  const _DbEditor({
+    required this.hosts,
+    required this.secrets,
+    this.existing,
+    this.connect,
+  });
 
   final List<HostProfile> hosts;
   final SecretStore secrets;
+
+  /// A test's stand-in for the SSH connection the file picker opens.
+  final HostConnector? connect;
 
   /// Null when adding one.
   final DbConnection? existing;
@@ -147,6 +186,57 @@ class _DbEditorState extends State<_DbEditor> {
   final _password = TextEditingController();
   late final _database = TextEditingController(text: widget.existing?.database);
   var _showPassword = false;
+  late var _safety = widget.existing?.safety ?? const DbSafety();
+  late var _createIfMissing = widget.existing?.createIfMissing ?? false;
+  var _browsing = false;
+
+  /// Opens the picked host's files to choose the SQLite file in: one
+  /// connection for the picking, let go of when it closes. [pick] is a
+  /// test's way past the connection.
+  Future<void> _browse() async {
+    final host = widget.hosts.where((h) => h.id == _hostId).firstOrNull;
+    if (host == null) {
+      showToast(context, 'Pick the host first.', type: TuiToastType.warning);
+      return;
+    }
+    setState(() => _browsing = true);
+    dynamic ssh;
+    try {
+      ssh =
+          await (widget.connect ??
+              IsolateTransport(
+                confirmHostKey: (HostKeyCheck check) async =>
+                    mounted && await confirmHostKey(context, check),
+              ).connect)(
+            host: host,
+            secrets: widget.secrets,
+            columns: 80,
+            rows: 24,
+            shell: false,
+          );
+      if (ssh is! FileBrowseCapable) {
+        throw const DbException('This host cannot list files.');
+      }
+      if (!mounted) return;
+      final path = await Navigator.of(context).push<String>(
+        MaterialPageRoute(
+          builder: (_) => FileBrowserPage(
+            browser: (ssh as FileBrowseCapable).openFileBrowser(),
+            title: host.label,
+            pickExtensions: sqliteExtensions,
+          ),
+        ),
+      );
+      if (path != null) setState(() => _database.text = path);
+    } catch (error) {
+      if (mounted) showToast(context, '$error', type: TuiToastType.error);
+    } finally {
+      try {
+        await ssh?.dispose();
+      } catch (_) {}
+      if (mounted) setState(() => _browsing = false);
+    }
+  }
 
   @override
   void initState() {
@@ -190,10 +280,14 @@ class _DbEditorState extends State<_DbEditor> {
       kind: _kind,
       hostId: _hostId!,
       name: _name.text.trim(),
-      address: address.isEmpty ? 'localhost' : address,
-      port: int.parse(_port.text.trim()),
-      user: _user.text.trim(),
+      address: address.isEmpty || _kind == DbKind.sqlite
+          ? 'localhost'
+          : address,
+      port: _kind == DbKind.sqlite ? 0 : int.parse(_port.text.trim()),
+      user: _kind == DbKind.sqlite ? '' : _user.text.trim(),
       database: _database.text.trim(),
+      safety: _safety,
+      createIfMissing: _kind == DbKind.sqlite && _createIfMissing,
     );
     await widget.secrets.write(DbConnection.passwordKey(db.id), _password.text);
     if (mounted) Navigator.of(context).pop<_Edit>((db: db, deleted: false));
@@ -227,7 +321,8 @@ class _DbEditorState extends State<_DbEditor> {
             maxWidth: 420,
             actions: [
               TuiButton(
-                label: 'Cancel', logName: 'Cancel',
+                label: 'Cancel',
+                logName: 'Cancel',
                 variant: TuiButtonVariant.ghost,
                 onPressed: () => Navigator.of(context).pop(),
               ),
@@ -244,8 +339,9 @@ class _DbEditorState extends State<_DbEditor> {
               keyboardType: TextInputType.url,
               hint: 'postgresql://user:password@localhost:5432/app',
               helper:
-                  'A postgresql://, mongodb:// or redis:// URI fills in '
-                  'this database\'s fields.',
+                  'A postgresql://, mysql://, mariadb://, sqlite://, '
+                  'mongodb:// or redis:// URI fills in this database\'s '
+                  'fields.',
               errorText: error,
               onSubmitted: (_) => submit(),
             ),
@@ -335,7 +431,8 @@ class _DbEditorState extends State<_DbEditor> {
                       Align(
                         alignment: AlignmentDirectional.centerStart,
                         child: TuiButton(
-                          label: 'Import URI', logName: 'Import URI',
+                          label: 'Import URI',
+                          logName: 'Import URI',
                           prefix: '↓',
                           variant: TuiButtonVariant.ghost,
                           onPressed: _importUri,
@@ -344,12 +441,26 @@ class _DbEditorState extends State<_DbEditor> {
                       const SizedBox(height: 20),
                       const TuiSectionLabel('Database'),
                       const SizedBox(height: 10),
-                      TuiSelect<DbKind>(
-                        options: [
-                          for (final kind in DbKind.values) (kind, kind.label),
+                      Wrap(
+                        key: const ValueKey('engine-picker'),
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final kind in DbKind.values)
+                            SizedBox(
+                              width: 150,
+                              child: TuiEngineTile(
+                                key: ValueKey('engine-${kind.name}'),
+                                mark: DbBadge(kind, size: 28),
+                                name: kind.label,
+                                subtitle: kind == DbKind.sqlite
+                                    ? 'file on a host'
+                                    : 'via SSH host',
+                                selected: kind == _kind,
+                                onTap: () => _pickKind(kind),
+                              ),
+                            ),
                         ],
-                        value: _kind,
-                        onChanged: _pickKind,
                       ),
                       gap,
                       DropdownField<String>(
@@ -380,83 +491,124 @@ class _DbEditorState extends State<_DbEditor> {
                             'host\'s name.',
                       ),
                       gap,
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: 12,
-                        children: [
-                          Expanded(
-                            flex: 3,
-                            child: TuiField(
-                              label: 'Address',
-                              controller: _address,
-                              hint: 'localhost',
-                              helper:
-                                  'As the host reaches it: localhost is the '
-                                  'host itself.',
-                              autocorrect: false,
-                              keyboardType: TextInputType.url,
+                      if (_kind != DbKind.sqlite) ...[
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: 12,
+                          children: [
+                            Expanded(
+                              flex: 3,
+                              child: TuiField(
+                                label: 'Address',
+                                controller: _address,
+                                hint: 'localhost',
+                                helper:
+                                    'As the host reaches it: localhost is the '
+                                    'host itself.',
+                                autocorrect: false,
+                                keyboardType: TextInputType.url,
+                              ),
                             ),
-                          ),
-                          Expanded(
-                            flex: 2,
-                            child: TuiField(
-                              label: 'Port',
-                              controller: _port,
-                              keyboardType: TextInputType.number,
-                              validator: PortMapping.portError,
+                            Expanded(
+                              flex: 2,
+                              child: TuiField(
+                                label: 'Port',
+                                controller: _port,
+                                keyboardType: TextInputType.number,
+                                validator: PortMapping.portError,
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                      gap,
-                      TuiField(
-                        label: 'User',
-                        controller: _user,
-                        hint: _kind.user.isEmpty ? 'None' : _kind.user,
-                        autocorrect: false,
-                      ),
-                      gap,
-                      TuiField(
-                        label: 'Password',
-                        controller: _password,
-                        obscure: !_showPassword,
-                        autocorrect: false,
-                        enableSuggestions: false,
-                        enableIMEPersonalizedLearning: false,
-                        helper: 'Kept in the device keystore.',
-                        suffix: IconButton(
-                          tooltip: _showPassword
-                              ? 'Hide password'
-                              : 'Show password',
-                          color: p.dim,
-                          icon: Icon(
-                            _showPassword
-                                ? Icons.visibility_off
-                                : Icons.visibility,
-                          ),
-                          onPressed: () =>
-                              setState(() => _showPassword = !_showPassword),
+                          ],
                         ),
-                      ),
-                      gap,
+                        gap,
+                        TuiField(
+                          label: 'User',
+                          controller: _user,
+                          hint: _kind.user.isEmpty ? 'None' : _kind.user,
+                          autocorrect: false,
+                        ),
+                        gap,
+                        TuiField(
+                          label: 'Password',
+                          controller: _password,
+                          obscure: !_showPassword,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          enableIMEPersonalizedLearning: false,
+                          helper: 'Kept in the device keystore.',
+                          suffix: IconButton(
+                            tooltip: _showPassword
+                                ? 'Hide password'
+                                : 'Show password',
+                            color: p.dim,
+                            icon: Icon(
+                              _showPassword
+                                  ? Icons.visibility_off
+                                  : Icons.visibility,
+                            ),
+                            onPressed: () =>
+                                setState(() => _showPassword = !_showPassword),
+                          ),
+                        ),
+                        gap,
+                      ],
                       TuiField(
                         label: switch (_kind) {
-                          DbKind.postgres => 'Database',
+                          DbKind.postgres ||
+                          DbKind.mysql ||
+                          DbKind.mariadb => 'Database',
+                          DbKind.sqlite => 'File on the host',
                           DbKind.mongo => 'Authentication database',
                           DbKind.redis => 'Database number',
                         },
                         controller: _database,
-                        hint: _kind.database,
+                        suffix: _kind == DbKind.sqlite
+                            ? IconButton(
+                                tooltip: 'Browse the host',
+                                icon: const Icon(Icons.folder_open),
+                                onPressed: _browsing ? null : _browse,
+                              )
+                            : null,
+                        hint: _kind == DbKind.sqlite
+                            ? '~/data/app.sqlite'
+                            : _kind.database,
+                        helper: _kind == DbKind.sqlite
+                            ? 'The path on the host, or ~/ for its home. '
+                                  'Read with the host\'s sqlite3. It opens '
+                                  'read-only where the connection is.'
+                            : null,
                         autocorrect: false,
                         keyboardType: _kind == DbKind.redis
                             ? TextInputType.number
                             : TextInputType.text,
                         validator: (value) =>
-                            _kind == DbKind.redis &&
-                                (value ?? '').trim().isNotEmpty &&
-                                int.tryParse(value!.trim()) == null
+                            _kind == DbKind.sqlite &&
+                                (value ?? '').trim().isEmpty
+                            ? 'Name the file on the host'
+                            : _kind == DbKind.redis &&
+                                  (value ?? '').trim().isNotEmpty &&
+                                  int.tryParse(value!.trim()) == null
                             ? 'A number, like 0'
                             : null,
+                      ),
+                      if (_kind == DbKind.sqlite) ...[
+                        const SizedBox(height: 12),
+                        TuiCheckboxRow(
+                          key: const ValueKey('create-if-missing'),
+                          value: _createIfMissing,
+                          onChanged: (v) =>
+                              setState(() => _createIfMissing = v ?? false),
+                          child: const Text(
+                            "Create the file if it doesn't exist",
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 20),
+                      const TuiSectionLabel('Safety'),
+                      const SizedBox(height: 10),
+                      DbSafetyForm(
+                        safety: _safety,
+                        onChanged: (s) => setState(() => _safety = s),
                       ),
                     ],
                   ),

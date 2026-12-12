@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -10,19 +11,46 @@ import '../session/isolate_transport.dart';
 import '../session/session_manager.dart' show LiveSession;
 import '../session/terminal_session.dart';
 import 'mongo.dart';
+import 'mongo_engine.dart';
+import 'mysql.dart';
+import 'mysql_engine.dart';
 import 'postgres.dart';
+import 'postgres_engine.dart';
+import 'sql_engine.dart';
+import 'sqlite.dart';
 import 'redis.dart';
+import 'redis_ops.dart';
+import 'safety/safety_settings.dart';
 import 'wire.dart';
 
 enum DbKind {
   postgres('PostgreSQL', 5432, 'postgres', 'postgres'),
+  mysql('MySQL', 3306, 'root', ''),
+  mariadb('MariaDB', 3306, 'root', ''),
+
+  /// A database file on the host, read with its `sqlite3`: no port, no
+  /// user. [DbConnection.database] holds the file's path there.
+  sqlite('SQLite', 0, '', ''),
   mongo('MongoDB', 27017, '', 'admin'),
   redis('Redis', 6379, '', '0');
 
   const DbKind(this.label, this.port, this.user, this.database);
 
   final String label;
+
+  /// 0 for SQLite, which is a file and not a server.
   final int port;
+
+  /// The relational engine behind this kind, null for MongoDB and Redis.
+  SqlDialect? get dialect => switch (this) {
+    postgres => SqlDialect.postgres,
+    mysql => SqlDialect.mysql,
+    mariadb => SqlDialect.mariadb,
+    sqlite => SqlDialect.sqlite,
+    _ => null,
+  };
+
+  bool get isSql => dialect != null;
 
   /// What a blank User and a blank Database mean.
   final String user;
@@ -42,6 +70,8 @@ class DbConnection {
     required this.port,
     this.user = '',
     this.database = '',
+    this.safety = const DbSafety(),
+    this.createIfMissing = false,
   });
 
   final String id;
@@ -60,6 +90,14 @@ class DbConnection {
   /// database number.
   final String database;
 
+  /// Environment tag, read-only switch and safe-mode level. A connection saved
+  /// before these existed opens writable at level 1.
+  final DbSafety safety;
+
+  /// SQLite only: a file that is not there is made by the first write,
+  /// where otherwise opening it is refused.
+  final bool createIfMissing;
+
   static String passwordKey(String id) => 'sshbox.db.password.$id';
 
   /// [name], or `PostgreSQL on db box`.
@@ -68,9 +106,10 @@ class DbConnection {
       : '${kind.label} on ${host?.displayName ?? 'a deleted host'}';
 
   /// `postgres@localhost:5432/app`.
-  String get summary =>
-      '${user.isEmpty ? '' : '$user@'}$address:$port'
-      '${database.isEmpty ? '' : '/$database'}';
+  String get summary => kind == DbKind.sqlite
+      ? database
+      : '${user.isEmpty ? '' : '$user@'}$address:$port'
+            '${database.isEmpty ? '' : '/$database'}';
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -81,6 +120,8 @@ class DbConnection {
     'port': port,
     'user': user,
     'database': database,
+    'safety': safety.toJson(),
+    if (createIfMissing) 'createIfMissing': true,
   };
 
   factory DbConnection.fromJson(Map<String, dynamic> json) {
@@ -97,6 +138,8 @@ class DbConnection {
       port: json['port'] as int? ?? kind.port,
       user: json['user'] as String? ?? '',
       database: json['database'] as String? ?? '',
+      safety: DbSafety.fromJson(json['safety']),
+      createIfMissing: json['createIfMissing'] as bool? ?? false,
     );
   }
 }
@@ -118,8 +161,14 @@ typedef DbUri = ({
 /// cannot read.
 DbUri parseDbUri(String text) {
   var uri = text.trim();
-  final kind = switch (uri.split('://').first.toLowerCase()) {
+  final scheme = uri.split('://').first.toLowerCase();
+  if (scheme == 'sqlite' || scheme == 'sqlite3') {
+    return _sqliteUri(uri);
+  }
+  final kind = switch (scheme) {
     'postgres' || 'postgresql' => DbKind.postgres,
+    'mysql' => DbKind.mysql,
+    'mariadb' => DbKind.mariadb,
     'mongodb' => DbKind.mongo,
     'redis' => DbKind.redis,
     'mongodb+srv' => throw const FormatException(
@@ -132,7 +181,7 @@ DbUri parseDbUri(String text) {
     ),
     _ => throw const FormatException(
       'Not a database URI this app reads: it starts postgresql://, '
-      'mongodb:// or redis://.',
+      'mysql://, mariadb://, sqlite://, mongodb:// or redis://.',
     ),
   };
   if (kind == DbKind.mongo) {
@@ -160,12 +209,33 @@ DbUri parseDbUri(String text) {
     address: parsed.host.isEmpty ? 'localhost' : parsed.host,
     port: parsed.hasPort ? parsed.port : kind.port,
     user: Uri.decodeComponent(colon < 0 ? info : info.substring(0, colon)),
-    password: colon < 0
-        ? null
-        : Uri.decodeComponent(info.substring(colon + 1)),
+    password: colon < 0 ? null : Uri.decodeComponent(info.substring(colon + 1)),
     database: kind == DbKind.mongo
         ? parsed.queryParameters['authSource'] ?? path
         : path,
+  );
+}
+
+/// `sqlite:///home/me/app.db` is the file `/home/me/app.db` on the host,
+/// `sqlite://~/app.db` one in the login's home and `sqlite://app.db` one
+/// beside where the login starts. A `?mode=ro` or the like is left off: a
+/// file opens read-only until the user says otherwise.
+DbUri _sqliteUri(String uri) {
+  var path = uri.substring(uri.indexOf('://') + 3);
+  final query = path.indexOf(RegExp(r'[?#]'));
+  if (query >= 0) path = path.substring(0, query);
+  path = Uri.decodeComponent(path);
+  if (path.startsWith('/')) path = '/${path.replaceFirst(RegExp(r'^/+'), '')}';
+  if (path.isEmpty) {
+    throw const FormatException('That SQLite URI names no file.');
+  }
+  return (
+    kind: DbKind.sqlite,
+    address: 'localhost',
+    port: 0,
+    user: '',
+    password: null,
+    database: path,
   );
 }
 
@@ -313,27 +383,39 @@ class DbChanges {
 
   /// The statements that make these changes to [rows] in [table], to run
   /// as one transaction: deletes, updates, then inserts, each row found by
-  /// its primary key as it was read.
-  String sql(DbTable table, List<List<String?>> rows) {
-    String where(int r) => [
-      for (final c in table.key)
-        '${table.columns[c]} = ${pgLiteral(rows[r][c])}',
-    ].join(' AND ');
+  /// its primary key as it was read. [dialect] writes the values; [table]'s
+  /// names are quoted already.
+  List<String> statements(
+    DbTable table,
+    List<List<String?>> rows, {
+    SqlDialect dialect = SqlDialect.postgres,
+  }) {
+    String lit(String? v) =>
+        dialect == SqlDialect.postgres ? pgLiteral(v) : dialect.literal(v);
+    String where(int r) =>
+        [for (final c in table.key) '${table.columns[c]} = ${lit(rows[r][c])}']
+            .join(' AND ');
     return [
       for (final r in deleted) 'DELETE FROM ${table.name} WHERE ${where(r)};',
       for (final r in updated)
-        'UPDATE ${table.name} SET ${[
-          for (final MapEntry(key: c, :value) in edits[r]!.entries)
-            '${table.columns[c]} = ${pgLiteral(value)}',
-        ].join(', ')} WHERE ${where(r)};',
+        'UPDATE ${table.name} SET ${[for (final MapEntry(key: c, :value) in edits[r]!.entries) '${table.columns[c]} = ${lit(value)}'].join(', ')} WHERE ${where(r)};',
       for (final cells in added)
         cells.isEmpty
-            ? 'INSERT INTO ${table.name} DEFAULT VALUES;'
+            ? (dialect == SqlDialect.postgres || dialect == SqlDialect.sqlite
+                  ? 'INSERT INTO ${table.name} DEFAULT VALUES;'
+                  : 'INSERT INTO ${table.name} () VALUES ();')
             : 'INSERT INTO ${table.name} '
                   '(${[for (final c in cells.keys) table.columns[c]].join(', ')}) '
-                  'VALUES (${cells.values.map(pgLiteral).join(', ')});',
-    ].join('\n');
+                  'VALUES (${cells.values.map(lit).join(', ')});',
+    ];
   }
+
+  /// [statements] as one script.
+  String sql(
+    DbTable table,
+    List<List<String?>> rows, {
+    SqlDialect dialect = SqlDialect.postgres,
+  }) => statements(table, rows, dialect: dialect).join('\n');
 }
 
 /// [value] as SQL PostgreSQL reads back as itself: an escape string, whose
@@ -443,7 +525,6 @@ String _pgCondition(int row, PgFilter filter) {
   };
 }
 
-
 /// A table, collection or key the side list shows, and its [type] as the
 /// database reports it: information_schema's table_type (`BASE TABLE`,
 /// `VIEW`) or `MATERIALIZED VIEW`, listCollections' type (`collection`,
@@ -469,6 +550,23 @@ abstract class DbSession {
 
   Future<DbResult> run(String query);
 
+  /// Opens the database for writing, or closes it to reads again, where the
+  /// engine itself can: SQLite's file is opened read-only or not at each
+  /// call. Others have no such switch (the safety gate stops their writes)
+  /// and do nothing.
+  void setReadOnly(bool readOnly) {}
+
+  /// The relational engine behind this session, for the SQL browser's
+  /// structure, paging, transactions, explain and cancel; null for MongoDB
+  /// and Redis.
+  SqlEngine? get sql => null;
+
+  /// MongoDB's engine behind the document browser; null for the others.
+  MongoEngine? get mongo => null;
+
+  /// The Redis commands behind the key browser, for a Redis session.
+  RedisOps? get redis => null;
+
   /// The query box's hint.
   String get hint;
 
@@ -490,12 +588,15 @@ abstract class DbSession {
     Future<bool> Function(HostKeyCheck check)? confirmHostKey,
     void Function(Uri url)? onSignIn,
     SessionTransport? transport,
+    bool? readOnly,
   }) async {
-    final host = (await HostRepository(secrets).load())
-        .where((host) => host.id == db.hostId)
-        .firstOrNull;
+    final host = (await HostRepository(
+      secrets,
+    ).load()).where((host) => host.id == db.hostId).firstOrNull;
     if (host == null) {
-      throw const DbException('Its host was deleted. Edit it and pick another.');
+      throw const DbException(
+        'Its host was deleted. Edit it and pick another.',
+      );
     }
     final ssh =
         await (transport ??
@@ -514,6 +615,16 @@ abstract class DbSession {
               shell: false,
             );
     try {
+      if (db.kind == DbKind.sqlite) {
+        if (ssh is! ChannelCapable) {
+          throw const DbException('This connection cannot run commands.');
+        }
+        return (await overSqlite(
+          _channelExec(ssh as ChannelCapable),
+          db,
+          readOnly: readOnly ?? db.safety.readOnly,
+        )).._ssh = ssh;
+      }
       if (ssh is! ForwardCapable) {
         throw const DbException('This connection cannot forward.');
       }
@@ -527,20 +638,63 @@ abstract class DbSession {
         );
       }
       final password = await secrets.read(DbConnection.passwordKey(db.id));
-      return (await over(tunnel, db, password ?? '')).._ssh = ssh;
+      return (await over(
+        tunnel,
+        db,
+        password ?? '',
+        redial: () => (ssh as ForwardCapable).forward(db.address, db.port),
+      )).._ssh = ssh;
     } catch (_) {
       await ssh.dispose();
       rethrow;
     }
   }
 
+  /// The SQLite file [db] names, read through [exec]: [open]'s last step
+  /// for SQLite, and a test's way in with a local `sh`.
+  static Future<DbSession> overSqlite(
+    SqliteExec exec,
+    DbConnection db, {
+    bool readOnly = true,
+  }) async => _SqlSession(
+    await SqliteEngine.connect(
+      exec,
+      db.database,
+      readOnly: readOnly,
+      create: db.createIfMissing,
+    ),
+    db.kind,
+  );
+
+  /// [command] run on the host through an exec channel, as SQLite's
+  /// `sqlite3` is: its output, whole, once it ends. More than 32 MB of it
+  /// ends the command and is refused.
+  static SqliteExec _channelExec(ChannelCapable ssh) => (command) async {
+    final channel = await ssh.open(command);
+    final bytes = BytesBuilder(copy: false);
+    final output = () async {
+      await for (final chunk in channel.output) {
+        bytes.add(chunk);
+        if (bytes.length > 32 * 1024 * 1024) {
+          channel.close();
+          throw const DbException(
+            'The result is over 32 MB. Narrow the query, or add a LIMIT.',
+          );
+        }
+      }
+      return utf8.decode(bytes.takeBytes(), allowMalformed: true);
+    }();
+    return (output: output, cancel: channel.close);
+  };
+
   /// [db] over [tunnel], signed in with [password]: [open]'s last step, and
   /// a test's way in with a socket.
   static Future<DbSession> over(
     Tunnel tunnel,
     DbConnection db,
-    String password,
-  ) async {
+    String password, {
+    Future<Tunnel> Function()? redial,
+  }) async {
     final user = db.user.isEmpty ? db.kind.user : db.user;
     final database = db.database.isEmpty ? db.kind.database : db.database;
     return switch (db.kind) {
@@ -551,6 +705,23 @@ abstract class DbSession {
           password: password,
           database: database,
         ),
+        redial,
+      ),
+      DbKind.mysql || DbKind.mariadb => _SqlSession(
+        MysqlEngine(
+          await MysqlClient.connect(
+            tunnel,
+            user: user,
+            password: password,
+            database: db.database,
+          ),
+          redial: redial,
+          credentials: (user: user, password: password, database: db.database),
+        ),
+        db.kind,
+      ),
+      DbKind.sqlite => throw const DbException(
+        'A SQLite file is reached by command, not by a port.',
       ),
       DbKind.mongo => _MongoSession(
         await MongoClient.connect(
@@ -625,10 +796,124 @@ String? _cell(Object? value) => switch (value) {
   _ => jsonEncode(value),
 };
 
+/// MySQL, MariaDB and SQLite, through their [SqlEngine]: the side list, a
+/// tap on a table, runs, and edits to a table's own rows.
+class _SqlSession extends DbSession {
+  _SqlSession(this.engine, this._kind);
+
+  final SqlEngine engine;
+  final DbKind _kind;
+
+  @override
+  SqlEngine get sql => engine;
+
+  @override
+  void setReadOnly(bool readOnly) {
+    if (engine case final SqliteEngine sqlite) sqlite.readOnly = readOnly;
+  }
+
+  /// What a tap on a table ran, by its query, so its rows are known for a
+  /// table and can be edited.
+  final _taps = <String, (String, String)>{};
+
+  SqlDialect get _d => engine.dialect;
+
+  @override
+  String get hint => 'SQL, like SELECT * FROM users LIMIT 10;';
+
+  static String _type(SqlRelationKind kind) => switch (kind) {
+    SqlRelationKind.table => 'BASE TABLE',
+    SqlRelationKind.view => 'VIEW',
+    SqlRelationKind.materializedView => 'MATERIALIZED VIEW',
+    SqlRelationKind.foreignTable => 'FOREIGN',
+    SqlRelationKind.temporary => 'LOCAL TEMPORARY',
+    SqlRelationKind.sequence => 'SEQUENCE',
+  };
+
+  @override
+  Future<Map<String, List<DbObject>>> objects(
+    String filter, {
+    String? type,
+  }) async => filterObjects(
+    _kind,
+    _grouped([
+      for (final r in await engine.relations())
+        (r.schema, (name: r.name, type: _type(r.kind))),
+    ]),
+    filter,
+    type: type,
+  );
+
+  @override
+  Future<String> queryFor(String group, String name) async {
+    final query = _d.selectAll(_d == SqlDialect.sqlite ? null : group, name);
+    _taps[query] = (group, name);
+    return query;
+  }
+
+  @override
+  Future<DbResult> run(String query) async {
+    final results = await engine.run(query);
+    if (results.isEmpty) return const DbResult(note: 'Nothing to run.');
+    final shown = results.lastWhere(
+      (result) => result.columns.isNotEmpty,
+      orElse: () => results.last,
+    );
+    return DbResult(
+      columns: shown.columns,
+      rows: shown.rows,
+      note: [
+        for (final result in results) result.note,
+        if (shown.truncated) 'first ${shown.rows.length} rows shown',
+      ].join(' · '),
+      edit: await _edit(query, shown),
+    );
+  }
+
+  /// A tapped table's rows, when its primary key is among the columns.
+  Future<DbEdit?> _edit(String query, SqlResultSet shown) async {
+    final tap = _taps[query];
+    if (tap == null || shown.columns.isEmpty) return null;
+    try {
+      final info = await engine.describe(tap.$1, tap.$2);
+      final names = {for (final c in info.columns) c.name};
+      final key = info.primaryKey;
+      if (key.isEmpty ||
+          !shown.columns.every(names.contains) ||
+          !key.every(shown.columns.contains)) {
+        return null;
+      }
+      final table = DbTable(
+        name: _d.qualified(_d == SqlDialect.sqlite ? null : tap.$1, tap.$2),
+        columns: [for (final c in shown.columns) _d.quote(c)],
+        key: [
+          for (final (i, c) in shown.columns.indexed)
+            if (key.contains(c)) i,
+        ],
+      );
+      return DbEdit((changes) async {
+        await engine.runInTransaction(
+          changes.statements(table, shown.rows, dialect: _d),
+        );
+        return null;
+      });
+    } on DbException {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> _closeClient() => engine.close();
+}
+
 class _PostgresSession extends DbSession {
-  _PostgresSession(this._client);
+  _PostgresSession(this._client, Future<Tunnel> Function()? redial)
+    : sql = PostgresEngine(_client, redial: redial);
 
   final PostgresClient _client;
+
+  @override
+  final SqlEngine sql;
 
   @override
   String get hint => 'SQL, like SELECT * FROM users LIMIT 10;';
@@ -736,93 +1021,16 @@ class _PostgresSession extends DbSession {
   Future<void> _closeClient() => _client.close();
 }
 
-/// The `find` command the MongoDB editor's Find tab builds, as Compass's
-/// own fields make one: [filter], [project] and [sort] each a JSON object
-/// and [limit] and [skip] whole numbers, every one of them left out when
-/// blank. Throws a [DbException] naming the field that does not read,
-/// before anything is sent.
-String mongoFindCommand({
-  required String db,
-  required String collection,
-  String filter = '',
-  String project = '',
-  String sort = '',
-  String limit = '',
-  String skip = '',
-}) {
-  _mongoCollection(collection);
-  return _mongoJson({
-    'find': collection,
-    'filter': _mongoObject('Filter', filter) ?? const <String, Object?>{},
-    'projection': ?_mongoObject('Project', project),
-    'sort': ?_mongoObject('Sort', sort),
-    'limit': ?_mongoWhole('Limit', limit),
-    'skip': ?_mongoWhole('Skip', skip),
-  }, db);
-}
-
-/// The `aggregate` command the Aggregate tab builds, [stages] in the order
-/// they are shown, each one a JSON object. Throws a [DbException] naming
-/// the stage that does not read.
-String mongoAggregateCommand({
-  required String db,
-  required String collection,
-  required List<String> stages,
-}) {
-  _mongoCollection(collection);
-  return _mongoJson({
-    'aggregate': collection,
-    'pipeline': [
-      for (final (index, stage) in stages.indexed)
-        _mongoObject('Stage ${index + 1}', stage) ??
-            (throw DbException('Stage ${index + 1} is empty.')),
-    ],
-    // A cursor is how aggregate answers; without one the server refuses.
-    'cursor': const <String, Object?>{},
-  }, db);
-}
-
-void _mongoCollection(String collection) {
-  if (collection.isEmpty) {
-    throw const DbException('Tap a collection in the list to run this on.');
-  }
-}
-
-/// [text] as a JSON object, or null where it is blank.
-Map<String, Object?>? _mongoObject(String field, String text) {
-  if (text.trim().isEmpty) return null;
-  final Object? value;
-  try {
-    value = jsonDecode(text);
-  } on FormatException catch (error) {
-    throw DbException('$field is not JSON: ${error.message}');
-  }
-  if (value is! Map<String, Object?>) {
-    throw DbException('$field is a JSON object, like {"name": "ann"}.');
-  }
-  return value;
-}
-
-/// [text] as a whole number, or null where it is blank.
-int? _mongoWhole(String field, String text) {
-  if (text.trim().isEmpty) return null;
-  final value = int.tryParse(text.trim());
-  if (value == null || value < 0) {
-    throw DbException('$field is a whole number, or blank for none.');
-  }
-  return value;
-}
-
-String _mongoJson(Map<String, Object?> command, String db) =>
-    const JsonEncoder.withIndent('  ').convert({
-      ...command,
-      if (db.isNotEmpty) r'$db': db,
-    });
-
 class _MongoSession extends DbSession {
   _MongoSession(this._client, this._authSource);
 
   final MongoClient _client;
+
+  @override
+  late final MongoEngine mongo = MongoEngine(
+    (db, command) => _client.command(db, command, typedLongs: true),
+    authSource: _authSource,
+  );
 
   /// Where commands without a `$db` of their own run, and whose
   /// collections are listed when the user may not list databases.
@@ -912,9 +1120,8 @@ class _MongoSession extends DbSession {
       for (final document in found)
         if (document is Map<String, Object?>) document,
     ];
-    final columns = <String>{
-      for (final document in documents) ...document.keys,
-    }.toList();
+    final columns = <String>{for (final document in documents) ...document.keys}
+        .toList();
     const pretty = JsonEncoder.withIndent('  ');
     final collection = command['find'];
     return DbResult(
@@ -1008,7 +1215,7 @@ class _MongoSession extends DbSession {
         // A write refused still comes back ok, with why in writeErrors.
         if (reply['writeErrors'] case [
           {'index': final int index, 'errmsg': final String message},
-          ...
+          ...,
         ]) {
           if (!made && index == 0) throw DbException(message);
           return message;
@@ -1045,6 +1252,9 @@ class _RedisSession extends DbSession {
   _RedisSession(this._client);
 
   final RedisClient _client;
+
+  @override
+  late final RedisOps redis = RedisOps(_client);
 
   /// How many keys the side list scans for at most.
   static const maxKeys = 2000;
@@ -1141,7 +1351,8 @@ class _RedisSession extends DbSession {
       );
     }
     final scores = args.any((arg) => arg.toUpperCase() == 'WITHSCORES');
-    String? cell(Object? value) => value is RedisError ? '$value' : _cell(value);
+    String? cell(Object? value) =>
+        value is RedisError ? '$value' : _cell(value);
     if (name == 'HGETALL' || name == 'CONFIG' || scores) {
       final rows = [
         for (var i = 0; i + 1 < reply.length; i += 2)
@@ -1190,9 +1401,8 @@ class _RedisSession extends DbSession {
     bool adds = true,
   }) => DbEdit(
     (changes) async {
-      final failed = (await _client.transaction(
-        commands(changes),
-      )).whereType<RedisError>();
+      final failed = (await _client.transaction(commands(changes)))
+          .whereType<RedisError>();
       return failed.isEmpty ? null : failed.join('\n');
     },
     locked: locked,
@@ -1258,20 +1468,18 @@ class _RedisSession extends DbSession {
 
   /// A list's items from [start], by their place. Deleted ones are marked,
   /// then all taken out at once, so none moves another's place first.
-  DbEdit _list(String key, int start, List<List<String?>> rows) => _edit(
-    locked: const {0},
-    (changes) {
-      final mark = 'jeansh:deleted:${DateTime.now().microsecondsSinceEpoch}';
-      return [
-        for (final r in changes.updated)
-          ['LSET', key, '${start + r}', changes.value(rows, r, 1) ?? ''],
-        for (final r in changes.deleted) ['LSET', key, '${start + r}', mark],
-        if (changes.deleted.isNotEmpty) ['LREM', key, '0', mark],
-        if (changes.added.isNotEmpty)
-          ['RPUSH', key, for (final cells in changes.added) cells[1] ?? ''],
-      ];
-    },
-  );
+  DbEdit _list(String key, int start, List<List<String?>> rows) =>
+      _edit(locked: const {0}, (changes) {
+        final mark = 'jeansh:deleted:${DateTime.now().microsecondsSinceEpoch}';
+        return [
+          for (final r in changes.updated)
+            ['LSET', key, '${start + r}', changes.value(rows, r, 1) ?? ''],
+          for (final r in changes.deleted) ['LSET', key, '${start + r}', mark],
+          if (changes.deleted.isNotEmpty) ['LREM', key, '0', mark],
+          if (changes.added.isNotEmpty)
+            ['RPUSH', key, for (final cells in changes.added) cells[1] ?? ''],
+        ];
+      });
 
   /// [score] as ZADD reads it, or why not, before anything is sent: a
   /// member renamed is taken out first, and must not be lost to a typo.
