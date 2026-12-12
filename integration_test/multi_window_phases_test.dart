@@ -2390,13 +2390,17 @@ Future<void> _mvMenu(
     unawaited(
       Scrollable.ensureVisible(
         shown,
-        // Mid-view: at the bottom edge of a small window the item's centre is
-        // too near the window's own edge for a click to reach it.
+        // Mid-view: a menu taller than a short window scrolls, and an item
+        // at its bottom edge is under the scroll view's own edge.
         alignment: 0.5,
         duration: const Duration(milliseconds: 100),
       ),
     );
-    await tester.pump(const Duration(milliseconds: 600));
+    // The scroll starts at the first frame after it is asked for and ends
+    // some frames on: one long pump would give it only the first.
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
   }
   final at = (_in(_mvText(item), view).first.renderObject! as RenderBox)
       .localToGlobal(Offset.zero);

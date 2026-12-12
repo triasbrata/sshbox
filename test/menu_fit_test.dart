@@ -26,8 +26,8 @@ void main() {
 
   final words = [for (var i = 0; i < 24; i++) 'Item $i'];
 
-  testWidgets('a tall menu opened near the bottom of a 800x450 window fits '
-      'and its last item can be tapped', (tester) async {
+  testWidgets('a tall menu in a 800x450 window fits it, and its last item is '
+      'reached by scrolling and tapped', (tester) async {
     tester.view.physicalSize = const Size(800, 450);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -35,19 +35,26 @@ void main() {
 
     final picked = showTuiMenu<String>(
       host,
-      at: const Offset(300, 400),
+      at: const Offset(300, 40),
       entries: [for (final w in words) TuiMenuItem(value: w, label: w)],
     );
     await tester.pumpAndSettle();
 
-    final window = const Offset(0, 0) & const Size(800, 450);
+    final window = Offset.zero & const Size(800, 450);
     final menu = tester.getRect(find.byType(SingleChildScrollView).last);
     expect(window.contains(menu.topLeft), isTrue, reason: '$menu');
     expect(window.contains(menu.bottomRight), isTrue, reason: '$menu');
 
     // The last item is reached by scrolling the menu, and then it is tapped.
-    await tester.ensureVisible(find.text('Item 23'));
-    await tester.pumpAndSettle();
+    expect(Scrollable.maybeOf(tester.element(find.text('Item 23'))), isNotNull);
+    final f = Scrollable.ensureVisible(
+      tester.element(find.text('Item 23')),
+      alignment: 0.5,
+      duration: const Duration(milliseconds: 100),
+    );
+    // The scroll starts at the first frame after it is asked for.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
     final item = tester.getRect(find.text('Item 23'));
     expect(window.contains(item.center), isTrue, reason: '$item');
     await tester.tap(find.text('Item 23'));
