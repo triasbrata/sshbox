@@ -104,7 +104,7 @@ Changing Claude live. A device may send these control requests, and only these
 (anything else, or a value that is not plain, gets `rejected`): `set_permission_mode`
 (`mode` is `default`, `acceptEdits`, `plan`, `auto` or `bypassPermissions`), `set_model`
 (`model`, an alias or id), `apply_flag_settings` with exactly `{"effortLevel": …}`
-(`low` … `max`, or null) and `get_settings`. They go to Claude as written, its
+(`low` … `max`, or null). `get_settings` is not forwarded: its answer carries the host's whole Claude settings (env, hooks, permissions). They go to Claude as written, its
 `control_response` and the `system`/`status` event it prints reach every device, and
 when it answers `success` the relay keeps the value in meta (the next start or wake
 passes `--permission-mode`, `--model`, `--effort`) and logs `{"relay":"settings_changed",

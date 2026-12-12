@@ -1333,11 +1333,13 @@ func TestOnlyPlainSettingsAreForwarded(t *testing.T) {
 		ctl("x-4", "apply_flag_settings", map[string]any{"settings": map[string]any{"effortLevel": "turbo"}}),
 		ctl("x-5", "mcp_set_servers", map[string]any{}),
 		ctl("", "set_model", map[string]any{"model": "opus"}),
+		// its answer holds the host's whole Claude settings
+		ctl("x-7", "get_settings", nil),
 	}
 	for _, m := range bad {
 		a.send(m)
 	}
-	waitFor(t, "six refusals", 10*time.Second, func() bool {
+	waitFor(t, "every refusal", 10*time.Second, func() bool {
 		n := 0
 		for _, e := range a.snapshot() {
 			if e.typ() == "relay:rejected" {

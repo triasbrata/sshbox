@@ -931,7 +931,7 @@ func (s *server) handleInput(c *client, line []byte) {
 }
 
 // settingInput forwards the control requests a device may send: change the
-// permission mode, the model or the effort, or read the settings. Anything
+// permission mode, the model or the effort. Anything
 // else, and anything with a value that is not plain, is refused. The change
 // is kept in meta when Claude answers success (see onClaudeLine).
 func (s *server) settingInput(c *client, line []byte, rid, sub, mode, model string, settings map[string]any) {
@@ -968,7 +968,6 @@ func (s *server) settingInput(c *client, line []byte, rid, sub, mode, model stri
 			return
 		}
 		req.kind, req.value = "effort", lv
-	case "get_settings":
 	default:
 		reject("this control request is not forwarded")
 		return
