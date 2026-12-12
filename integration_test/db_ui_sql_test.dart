@@ -293,11 +293,8 @@ void main() {
       'id <= 3',
     );
     await dbTap(tester, dbButton('Clear'), 'Clear');
-    await dbUntil(
-      tester,
-      () => dbOn(dbHas('person4', exact: true)),
-      'all rows',
-    );
+    await dbUntil(tester, () => dbOn(dbHas('1–100 of')), 'all rows');
+    expect(dbOn(dbHas('of 3 rows')), isFalse);
   });
 
   // ---- default order ---------------------------------------------------------
