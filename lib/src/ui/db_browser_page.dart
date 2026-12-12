@@ -414,7 +414,6 @@ class DbBrowserPageState extends State<DbBrowserPage> {
               ? Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    DbEnvBar(gate: _gate),
                     Expanded(
                       child: RedisWorkspace(
                         key: ValueKey(session),
