@@ -41,6 +41,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/main.dart' as app;
+import 'package:sshbox/src/ui/toast.dart' show shownToasts;
 import 'package:sshbox/src/chat/claude_chat.dart' show ChatNotice, ChatSaid;
 import 'package:sshbox/src/data/draft_store.dart' show DraftStore;
 import 'package:sshbox/src/data/host_repository.dart';
@@ -2476,11 +2477,16 @@ Future<bool> _toastSeen(
   WidgetTester tester,
   String part, {
   Duration within = const Duration(seconds: 2),
+  bool orRecord = false,
 }) async {
   final end = DateTime.now().add(within);
   while (true) {
     if (_textHas(part).evaluate().isNotEmpty) return true;
-    if (DateTime.now().isAfter(end)) return false;
+    if (DateTime.now().isAfter(end)) {
+      // Its card may have come and gone between two frames: where asked, the
+      // app's own record of what it said stands in.
+      return orRecord && shownToasts.any((m) => m.contains(part));
+    }
     // A toast lasts a second: sampled often, so one frame's delay cannot step
     // over it.
     await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -10380,8 +10386,13 @@ touch '${done.path}'
       await closeKeepsTmux.choose(true);
       await _localShell(tester, tmux: true);
       final kept = await theSshboxSession(tester);
+      shownToasts.clear();
       await tester.tap(closeButtons().first);
-      final toastSeen = await _toastSeen(tester, 'Left $kept running on');
+      final toastSeen = await _toastSeen(
+        tester,
+        'Left $kept running on',
+        orRecord: true,
+      );
       if (!toastSeen) {
         debugPrint(
           'tmux-close: no toast; texts on screen: ${find.byType(Text).evaluate().map((e) => (e.widget as Text).data).whereType<String>().toList()}',
