@@ -358,7 +358,8 @@ class SafetyGate extends ChangeNotifier implements DbSafetyGate {
       return GateResult.ok;
     }
 
-    final typedRequired = destructive && (env.isProduction || level >= 3);
+    final typedRequired =
+        destructive && trusted.isEmpty && (env.isProduction || level >= 3);
     final typedTargets = <DestructiveTarget>[
       if (typedRequired)
         for (final i in items) ...i.verdict.targets,
