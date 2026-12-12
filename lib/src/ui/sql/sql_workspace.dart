@@ -60,7 +60,7 @@ enum _Tab { data, structure }
 class SqlWorkspaceState extends State<SqlWorkspace> {
   SqlDialect get _d => widget.engine.dialect;
 
-  bool get _isPhone => MediaQuery.sizeOf(context).width < _phone;
+  bool get _isPhone => false;
 
   SqlTableView? _view;
   var _size = sqlDefaultPageSize;
