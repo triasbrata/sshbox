@@ -8,6 +8,7 @@
 import 'dart:io';
 
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -56,7 +57,29 @@ Future<void> _pick(
   int nth = 0,
 }) async {
   await dbTap(tester, find.text(label).at(nth), 'the $label dropdown');
-  await dbTap(tester, dbHas(option, exact: true).last, 'the option $option');
+  // The open list is the topmost one; a plain select's is no ListView.
+  await tester.pump(const Duration(milliseconds: 300));
+  final inList = find.descendant(
+    of: find.byType(ListView).last,
+    matching: dbHas(option, exact: true),
+  );
+  await dbTap(
+    tester,
+    dbOn(inList) ? inList : dbHas(option, exact: true).last,
+    'the option $option',
+  );
+}
+
+/// A real right click on [target]: the row menu a desktop opens.
+Future<void> _rightClick(WidgetTester tester, Finder target) async {
+  final g = await tester.createGesture(
+    kind: PointerDeviceKind.mouse,
+    buttons: kSecondaryMouseButton,
+  );
+  await g.down(tester.getCenter(target.first));
+  await tester.pump(const Duration(milliseconds: 50));
+  await g.up();
+  await tester.pumpAndSettle(dbStep);
 }
 
 Future<void> _escape(WidgetTester tester) async {
@@ -123,8 +146,12 @@ void main() {
   setUp(() async {
     if (dbSkip == null) await heal();
   });
+  // An UPDATE moves a row to the end of the heap, and a table read with no
+  // ORDER BY then lists it last: put the table back in key order.
+  Future<void> inOrder() => dbPsql('cluster people using people_pkey');
   tearDown(() async {
     if (dbSkip != null) return;
+    await inOrder();
     debugPrint(
       'people at the end: '
       '${await dbPsql("select count(*) || ' rows, min id ' || min(id) from people")}',
@@ -136,7 +163,7 @@ void main() {
       'refused', (tester) async {
     await dbOpenPeople(tester);
     await dbTap(tester, dbButton('Filter'), 'Filter');
-    await _pick(tester, 'COLUMN', 'city');
+    await _pick(tester, 'Column', 'city');
     await tester.enterText(_field('Value 1'), 'Oslo');
     await dbTap(tester, dbButton('Apply'), 'Apply');
     await dbUntil(
@@ -149,7 +176,7 @@ void main() {
 
     // A second condition, joined by AND: no city is both.
     await dbTap(tester, dbButton('Condition'), 'Condition');
-    await _pick(tester, 'COLUMN', 'city', nth: 1);
+    await _pick(tester, 'Column', 'city');
     await tester.enterText(_field('Value 2'), 'Lima');
     await dbTap(tester, dbButton('Apply'), 'Apply');
     await dbUntil(
@@ -182,8 +209,7 @@ void main() {
     await dbOpenPeople(tester);
     // Editable once the table's key is known: the Row button shows then.
     await dbUntil(tester, () => dbOn(dbButton('Row')), 'an editable table');
-    await tester.longPress(dbHas('person3', exact: true).first);
-    await tester.pumpAndSettle(dbStep);
+    await _rightClick(tester, dbHas('person3', exact: true));
     await dbTap(tester, dbHas('Duplicate row', exact: true), 'Duplicate row');
     await dbUntil(tester, () => dbOn(dbHas('unsaved')), 'the pending bar');
     // Nothing is sent before Save.
@@ -200,8 +226,7 @@ void main() {
 
     await dbUntil(tester, () => dbOn(dbButton('Row')), 'an editable table');
     await tester.pump(const Duration(milliseconds: 500));
-    await tester.longPress(dbHas('person3', exact: true).first);
-    await tester.pumpAndSettle(dbStep);
+    await _rightClick(tester, dbHas('person3', exact: true));
     await dbTap(tester, dbHas('Duplicate row', exact: true), 'Duplicate row');
     await dbTap(tester, dbButton('Save'), 'Save');
     await dbUntil(tester, () => !dbOn(dbHas('unsaved')), 'the save');
@@ -212,8 +237,7 @@ void main() {
     await dbPsql("delete from people where name='person3' and id <> 3");
 
     // Delete one row, saved.
-    await tester.longPress(dbHas('person4', exact: true).first);
-    await tester.pumpAndSettle(dbStep);
+    await _rightClick(tester, dbHas('person4', exact: true));
     await dbTap(tester, dbHas('Delete row', exact: true), 'Delete row');
     await dbUntil(tester, () => dbOn(dbHas('unsaved')), 'the pending delete');
     expect(await dbPsql("select count(*) from people where id=4"), '1');
