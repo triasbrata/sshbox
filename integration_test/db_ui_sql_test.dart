@@ -112,6 +112,25 @@ Future<void> _openSqlTab(WidgetTester tester) async {
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
+  // What these tests write they put back; this puts the seed right again
+  // should one stop half way, and says what the table held when it ended.
+  Future<void> heal() => dbPsql(
+    "insert into people (id, name, age, city) "
+    "select g, 'person' || g, 20 + g % 40, "
+    "case when g % 2 = 0 then 'Oslo' else 'Lima' end "
+    "from generate_series(1, 250) g on conflict (id) do nothing",
+  );
+  setUp(() async {
+    if (dbSkip == null) await heal();
+  });
+  tearDown(() async {
+    if (dbSkip != null) return;
+    debugPrint(
+      'people at the end: '
+      '${await dbPsql("select count(*) || ' rows, min id ' || min(id) from people")}',
+    );
+  });
+
   // ---- filters ---------------------------------------------------------------
   dbTest('filter: AND narrows, OR widens, and a condition with no value is '
       'refused', (tester) async {
@@ -120,8 +139,13 @@ void main() {
     await _pick(tester, 'COLUMN', 'city');
     await tester.enterText(_field('Value 1'), 'Oslo');
     await dbTap(tester, dbButton('Apply'), 'Apply');
-    await dbUntil(tester, () => !dbOn(dbHas('person1', exact: true)), 'Oslo');
-    expect(dbOn(dbHas('person2', exact: true)), isTrue);
+    await dbUntil(
+      tester,
+      () =>
+          dbOn(dbHas('person2', exact: true)) &&
+          !dbOn(dbHas('person1', exact: true)),
+      'the Oslo rows',
+    );
 
     // A second condition, joined by AND: no city is both.
     await dbTap(tester, dbButton('Condition'), 'Condition');
@@ -174,6 +198,8 @@ void main() {
       '1',
     );
 
+    await dbUntil(tester, () => dbOn(dbButton('Row')), 'an editable table');
+    await tester.pump(const Duration(milliseconds: 500));
     await tester.longPress(dbHas('person3', exact: true).first);
     await tester.pumpAndSettle(dbStep);
     await dbTap(tester, dbHas('Duplicate row', exact: true), 'Duplicate row');
@@ -406,7 +432,10 @@ void main() {
     );
     // The failure says why; the write is there once, not twice.
     expect(dbOn(dbHas('does not exist')), isTrue);
-    expect(dbHas('update people set age = age').evaluate().length, 1);
+    expect(
+      find.text('update people set age = age where id = 1'),
+      findsOneWidget,
+    );
     // What a statement read is not kept: its rows are nowhere in it.
     await tester.enterText(_key('history-search'), 'person1');
     await tester.pump(const Duration(milliseconds: 300));
