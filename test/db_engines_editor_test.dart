@@ -5,6 +5,7 @@ import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/ui/db_editor_page.dart';
+import 'package:sshbox/src/ui/termul/tui_checkbox.dart';
 
 import 'fake_file_browser.dart';
 import 'tui_finders.dart';
@@ -90,7 +91,41 @@ void main() {
       (saved.kind, saved.port, saved.user, saved.database, saved.hostId),
       (DbKind.sqlite, 0, '', '~/data/app.sqlite', 'h'),
     );
+    // Off unless ticked: a typo in the path is not a new database.
+    expect(saved.createIfMissing, isFalse);
+    expect(saved.toJson().containsKey('createIfMissing'), isFalse);
   });
+
+  testWidgets(
+    '"Create the file if it doesn\'t exist" is off, only SQLite has it, '
+    'and ticked it is saved',
+    (tester) async {
+      tester.view.physicalSize = const Size(900, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await open(tester, InMemorySecretStore());
+      final box = find.byKey(const ValueKey('create-if-missing'));
+      expect(box, findsNothing); // a server kind has no file
+      await tester.tap(find.byKey(const ValueKey('engine-sqlite')));
+      await tester.pumpAndSettle();
+      expect(box, findsOneWidget);
+      expect(tester.widget<TuiCheckboxRow>(box).value, isFalse);
+      await tester.tap(find.byType(TuiCheckbox));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byWidgetPredicate(
+          (w) =>
+              w is TextField && w.decoration?.hintText == '~/data/app.sqlite',
+        ),
+        '~/new.sqlite',
+      );
+      await tester.tap(find.text('SAVE'));
+      await tester.pumpAndSettle();
+      final saved = (await loadDatabases()).single;
+      expect(saved.createIfMissing, isTrue);
+      expect(DbConnection.fromJson(saved.toJson()).createIfMissing, isTrue);
+    },
+  );
 
   testWidgets('a SQLite connection tagged Production saves read-only at 3, '
       'Development saves writable', (tester) async {

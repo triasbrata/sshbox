@@ -71,6 +71,7 @@ class DbConnection {
     this.user = '',
     this.database = '',
     this.safety = const DbSafety(),
+    this.createIfMissing = false,
   });
 
   final String id;
@@ -92,6 +93,10 @@ class DbConnection {
   /// Environment tag, read-only switch and safe-mode level. A connection saved
   /// before these existed opens writable at level 1.
   final DbSafety safety;
+
+  /// SQLite only: a file that is not there is made by the first write,
+  /// where otherwise opening it is refused.
+  final bool createIfMissing;
 
   static String passwordKey(String id) => 'sshbox.db.password.$id';
 
@@ -116,6 +121,7 @@ class DbConnection {
     'user': user,
     'database': database,
     'safety': safety.toJson(),
+    if (createIfMissing) 'createIfMissing': true,
   };
 
   factory DbConnection.fromJson(Map<String, dynamic> json) {
@@ -133,6 +139,7 @@ class DbConnection {
       user: json['user'] as String? ?? '',
       database: json['database'] as String? ?? '',
       safety: DbSafety.fromJson(json['safety']),
+      createIfMissing: json['createIfMissing'] as bool? ?? false,
     );
   }
 }
@@ -650,7 +657,12 @@ abstract class DbSession {
     DbConnection db, {
     bool readOnly = true,
   }) async => _SqlSession(
-    await SqliteEngine.connect(exec, db.database, readOnly: readOnly),
+    await SqliteEngine.connect(
+      exec,
+      db.database,
+      readOnly: readOnly,
+      create: db.createIfMissing,
+    ),
     db.kind,
   );
 
