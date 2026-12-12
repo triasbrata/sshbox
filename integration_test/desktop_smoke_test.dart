@@ -10205,6 +10205,8 @@ touch '${done.path}'
       set('ctx', '56000');
       set('rejected', '1');
       set('five', '1.0');
+      // The click on Compact took the focus off the box: back to it.
+      await click(_composer);
       await tester.enterText(_composer, 'third');
       await tester.pump();
       debugPrint(
