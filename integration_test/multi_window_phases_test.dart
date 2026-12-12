@@ -2413,6 +2413,13 @@ Future<void> _mvMenu(
     '${size.width.round()}x${size.height.round()}; texts: '
     '${[for (final e in _in(find.byType(Text), view)) (e.widget as Text).data].whereType<String>().where((t) => t.trim().isNotEmpty).toList()}',
   );
+  final aim = (_in(_mvText(item), view).first.renderObject! as RenderBox);
+  final centre = aim.localToGlobal(aim.size.center(Offset.zero));
+  final hit = HitTestResult();
+  WidgetsBinding.instance.hitTestInView(hit, centre, view);
+  _trace(
+    'mv: a click at $centre hits ${[for (final h in hit.path.take(10)) h.target.runtimeType]}',
+  );
   await _click(tester, xid, view, _in(_mvText(item), view).first);
   await tester.pump(const Duration(milliseconds: 500));
 }
