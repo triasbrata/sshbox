@@ -561,7 +561,7 @@ void main() {
       }
       return dbOn(dbHas('people', exact: true));
     }, 'the tables');
-    await dbTap(tester, dbHas('Home', exact: true), 'the Home tab');
+    await dbTap(tester, find.byTooltip('Home'), 'the Home tab');
     await dbUntil(
       tester,
       () => dbHas('last used').evaluate().length > before,
