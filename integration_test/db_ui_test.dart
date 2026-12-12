@@ -551,7 +551,7 @@ void main() {
       openCard: false,
     );
     await dbUntil(tester, () => dbOn(dbHas('Last used e2e')), 'the card');
-    expect(dbOn(dbHas('last used')), isFalse);
+    final before = dbHas('last used').evaluate().length;
     await dbTap(tester, dbHas('Last used e2e'), 'the card');
     await dbUntil(
       tester,
@@ -559,7 +559,11 @@ void main() {
       'the tables',
     );
     await dbTap(tester, dbHas('Home', exact: true), 'the Home tab');
-    await dbUntil(tester, () => dbOn(dbHas('last used')), 'the stamp');
+    await dbUntil(
+      tester,
+      () => dbHas('last used').evaluate().length > before,
+      'the stamp',
+    );
   });
 
   // ---- Connection editor: engine tiles move the port ----------------------
