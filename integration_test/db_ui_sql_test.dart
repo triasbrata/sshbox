@@ -194,6 +194,13 @@ void main() {
 
     // A condition with no value says which, and is not sent as `= ''`.
     await tester.enterText(_field('Value 2'), '');
+    await tester.pump(const Duration(seconds: 1));
+    await dbUntil(
+      tester,
+      () =>
+          (tester.widget(dbButton('Apply').first) as dynamic).onPressed != null,
+      'Apply to be ready',
+    );
     await dbTap(tester, dbButton('Apply'), 'Apply');
     await dbUntil(
       tester,
