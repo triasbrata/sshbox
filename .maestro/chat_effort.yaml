@@ -35,7 +35,7 @@ env:
     timeout: 20000
 - tapOn: "Session:.*Details"
 - extendedWaitUntil:
-    visible: "Effort"
+    visible: "Effort.*"
     timeout: 5000
 - assertNotVisible: "high"
 - back
@@ -55,7 +55,7 @@ env:
     visible: "Start a new chat…"
     timeout: 10000
 - tapOn: "Session:.*Details"
-- tapOn: "Effort"
+- tapOn: "Effort.*"
 - extendedWaitUntil:
     visible: "xhigh.*"
     timeout: 5000
@@ -77,7 +77,7 @@ env:
 # Chat's own Claude: low is sent as apply_flag_settings, and the chip reads it
 # once the stand-in has answered with success.
 - tapOn: "Session:.*Details"
-- tapOn: "Effort"
+- tapOn: "Effort.*"
 - extendedWaitUntil:
     visible: "low.*"
     timeout: 5000
@@ -104,7 +104,7 @@ env:
 - extendedWaitUntil:
     visible: "(?s).*Typed as /effort into the session.*"
     timeout: 5000
-- tapOn: "Effort"
+- tapOn: "Effort.*"
 - extendedWaitUntil:
     visible: "max.*"
     timeout: 5000

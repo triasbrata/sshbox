@@ -35,9 +35,9 @@ env:
     timeout: 20000
 - tapOn: "Session:.*Details"
 - extendedWaitUntil:
-    visible: "Model"
+    visible: "Model.*"
     timeout: 5000
-- tapOn: "Model"
+- tapOn: "Model.*"
 - extendedWaitUntil:
     visible: "Opus.*"
     timeout: 5000
@@ -61,7 +61,7 @@ env:
 # Chat's own Claude: Haiku is sent as set_model, and the chip reads it once
 # the stand-in has answered with success.
 - tapOn: "Session:.*Details"
-- tapOn: "Model"
+- tapOn: "Model.*"
 - extendedWaitUntil:
     visible: "Haiku.*"
     timeout: 5000
@@ -88,7 +88,7 @@ env:
 - assertNotVisible: "Session: Haiku.*"
 - assertNotVisible: "(?s).*Read-only from here.*"
 - tapOn: "Session:.*Details"
-- tapOn: "Model"
+- tapOn: "Model.*"
 - extendedWaitUntil:
     visible: "Haiku.*"
     timeout: 5000
