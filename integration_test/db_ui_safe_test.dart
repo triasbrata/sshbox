@@ -457,7 +457,9 @@ s.docs_copy.drop();
     await dbTap(tester, dbButton('keep read-only'), 'Keep read-only');
     await gone(tester, dbButton('keep read-only'), 'it closing');
     expect(await hasCollection('users'), isTrue);
-    // and a read still runs, with no question
+    // and a read still runs, with no question (the refusal's toast first
+    // goes, since it lies over the box)
+    await tester.pump(const Duration(seconds: 6));
     final box = field('Command on shop');
     await tester.enterText(box, '{ping: 1}');
     await tester.pump(const Duration(milliseconds: 300));
@@ -688,6 +690,7 @@ s.docs_copy.drop();
     await dbOpenPeople(tester, name: 'PG trust3', safety: staging3);
     await trustForSession(tester, 'person8', 'trusted1');
     expect(dbOn(dbHas('TRUSTED', exact: true)), isTrue);
+    await tester.pump(const Duration(seconds: 6)); // the save's toast goes
     await dbTap(
       tester,
       find.byKey(const ValueKey('db-trusted-chip')),
