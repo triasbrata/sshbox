@@ -131,7 +131,7 @@ class SqlTableView {
     final order = sort != null
         ? ' ORDER BY ${dialect.quote(sort!.column)} '
               '${sort!.desc ? 'DESC' : 'ASC'}'
-        : key.isNotEmpty
+        : false
         ? ' ORDER BY ${key.map(dialect.quote).join(', ')}'
         : dialect == SqlDialect.sqlite
         ? ' ORDER BY rowid'
