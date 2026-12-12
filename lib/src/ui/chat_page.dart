@@ -1271,7 +1271,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final working = _chat.progress != null;
     final ended = _working && !working;
     _working = working;
-    if (ended && TickerMode.valuesOf(context).enabled) {
+    // Only a chat that shows its context: the usage chip, which this asked
+    // for, was drawn from the first request's usage on, and never before.
+    if (ended && _chat.context != null && TickerMode.valuesOf(context).enabled) {
       unawaited(_chat.refreshQuota());
     }
     setState(() {});

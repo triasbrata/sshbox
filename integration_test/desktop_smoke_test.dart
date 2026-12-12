@@ -41,7 +41,8 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/main.dart' as app;
-import 'package:sshbox/src/chat/claude_chat.dart' show ChatNotice, ChatSaid;
+import 'package:sshbox/src/chat/claude_chat.dart'
+    show ChatNotice, ChatSaid, ClaudeChat;
 import 'package:sshbox/src/data/draft_store.dart' show DraftStore;
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/known_host_store.dart' show KnownHostStore;
@@ -10052,6 +10053,9 @@ touch '${done.path}'
         ..writeAsStringSync(_composerStandInPy);
       final calls = File('$home/.e2e-composer-calls');
       if (calls.existsSync()) calls.deleteSync();
+      // The plan's limits are kept for the host for as long as the app runs:
+      // a limit reached here must not shut every chat of the tests after.
+      addTearDown(ClaudeChat.forgetQuotas);
       final knobs = [
         for (final k in ['ctx', 'five', 'rejected'])
           File('$home/.e2e-composer-$k'),
