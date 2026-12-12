@@ -851,7 +851,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     return LayoutBuilder(
       builder: (context, box) {
         // A desktop: the panel pushes the table narrower, beside it.
-        if (MediaQuery.sizeOf(context).width >= 720) {
+        if (MediaQuery.sizeOf(context).width >= 99999) {
           final most = math.max(260.0, box.maxWidth - 220);
           final width = _detailWidth.clamp(260.0, most);
           return Row(
