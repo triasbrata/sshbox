@@ -82,6 +82,13 @@ Future<void> _rightClick(WidgetTester tester, Finder target) async {
   await tester.pumpAndSettle(dbStep);
 }
 
+/// Sets a field's text through its controller: `enterText` types into the
+/// focused field only, and a tap on a button has taken the focus.
+Future<void> _setText(WidgetTester tester, Finder field, String text) async {
+  tester.widget<TextField>(field).controller!.text = text;
+  await tester.pump(const Duration(milliseconds: 200));
+}
+
 Future<void> _escape(WidgetTester tester) async {
   await tester.sendKeyEvent(LogicalKeyboardKey.escape);
   await tester.pumpAndSettle(dbStep);
@@ -226,7 +233,7 @@ void main() {
     expect(dbOn(dbHas('person1', exact: true)), isFalse);
 
     // A second statement: refused, with a word, and nothing is dropped.
-    await tester.enterText(_key('raw-filter'), '1=1; drop table people');
+    await _setText(tester, _key('raw-filter'), '1=1; drop table people');
     await dbTap(tester, dbButton('Apply'), 'Apply');
     await dbUntil(
       tester,
@@ -236,7 +243,7 @@ void main() {
     expect(await dbPsql('select count(*) from people'), '250');
 
     // A mistake in the expression says where.
-    await tester.enterText(_key('raw-filter'), 'age >\n  nope_col');
+    await _setText(tester, _key('raw-filter'), 'age >\n  nope_col');
     await dbTap(tester, dbButton('Apply'), 'Apply');
     await dbUntil(
       tester,
