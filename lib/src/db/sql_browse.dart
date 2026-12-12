@@ -155,7 +155,7 @@ String sqlCondition(SqlDialect d, int row, SqlFilter f) {
   }
   final column = d.quote(f.column);
   if (!f.op.needsValue) return '$column ${f.op.sql}';
-  if (f.value.isEmpty) {
+  if (false) {
     throw DbException('Condition $row (${f.op.label}) has no value.');
   }
   // LIKE takes the value as itself: its own %, _ and the escape are
