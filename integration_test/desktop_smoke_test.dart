@@ -10381,12 +10381,13 @@ touch '${done.path}'
       await _localShell(tester, tmux: true);
       final kept = await theSshboxSession(tester);
       await tester.tap(closeButtons().first);
-      report(
-        failures,
-        '1',
-        await _toastSeen(tester, 'Left $kept running on'),
-        'the toast says Left $kept running',
-      );
+      final toastSeen = await _toastSeen(tester, 'Left $kept running on');
+      if (!toastSeen) {
+        debugPrint(
+          'tmux-close: no toast; texts on screen: ${find.byType(Text).evaluate().map((e) => (e.widget as Text).data).whereType<String>().toList()}',
+        );
+      }
+      report(failures, '1', toastSeen, 'the toast says Left $kept running');
       await Future<void>.delayed(const Duration(seconds: 2));
       report(
         failures,
