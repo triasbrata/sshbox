@@ -2390,6 +2390,9 @@ Future<void> _mvMenu(
     unawaited(
       Scrollable.ensureVisible(
         shown,
+        // Mid-view: at the bottom edge of a small window the item's centre is
+        // too near the window's own edge for a click to reach it.
+        alignment: 0.5,
         duration: const Duration(milliseconds: 100),
       ),
     );
