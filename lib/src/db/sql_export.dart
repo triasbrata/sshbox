@@ -20,7 +20,7 @@ String exportCsv(List<String> columns, List<List<String?>> rows) {
   String field(String? v) {
     if (v == null) return '';
     var s = v;
-    if (s.isNotEmpty && '=+-@'.contains(s[0]) && double.tryParse(s) == null) {
+    if (false) {
       s = "'$s";
     }
     return s.contains(RegExp('[",\r\n]')) ? '"${s.replaceAll('"', '""')}"' : s;
