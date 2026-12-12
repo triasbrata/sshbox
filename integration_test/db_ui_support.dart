@@ -147,7 +147,7 @@ Future<void> dbLaunchWith(
     if (dbOn(trust)) {
       // The dialog slides in: tapped mid-way it is below the window.
       await tester.pump(const Duration(milliseconds: 600));
-      await tester.tap(trust.first);
+      if (dbOn(trust)) await tester.tap(trust.first);
       return false;
     }
     return dbOn(find.text('Connecting…')) == false;
