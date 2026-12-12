@@ -291,4 +291,159 @@ CREATE INDEX "orders_status" ON "public"."orders" ("status");''',
       );
     });
   });
+
+  group('the Raw filter', () {
+    const page = (size: 50, index: 0);
+    SqlTableView view(
+      SqlDialect d,
+      String raw, {
+      List<String> key = const ['id'],
+    }) => SqlTableView(
+      dialect: d,
+      schema: 'public',
+      table: 'people',
+      key: key,
+      raw: raw,
+    );
+
+    test('stands in for the conditions, in the same paging path', () {
+      final v = view(SqlDialect.postgres, "age > 30 AND city = 'x'");
+      expect(
+        v.pageQuery(page),
+        '''SELECT * FROM "public"."people" WHERE (age > 30 AND city = 'x') '''
+        'ORDER BY "id" LIMIT 51',
+      );
+      expect(
+        v.countQuery,
+        '''SELECT count(*) FROM "public"."people" WHERE (age > 30 AND city = 'x')''',
+      );
+      expect(v.filtered, isTrue);
+    });
+
+    test('an empty one asks nothing', () {
+      final v = view(SqlDialect.postgres, '  ');
+      expect(v.pageQuery(page), isNot(contains('WHERE')));
+      expect(v.filtered, isFalse);
+    });
+
+    for (final bad in [
+      '1=1; DROP TABLE x',
+      '1=1;',
+      '1=1 -- and so on',
+      '1=1 /* x */',
+      "name = 'open",
+      '(1=1',
+      '1=1) OR (2=2',
+      r'$$ x $$',
+    ]) {
+      test('refuses ${bad.replaceAll('\n', ' ')}', () {
+        expect(
+          () => view(SqlDialect.postgres, bad).pageQuery(page),
+          throwsA(isA<DbException>()),
+        );
+        expect(
+          () => view(SqlDialect.postgres, bad).countQuery,
+          throwsA(isA<DbException>()),
+        );
+      });
+    }
+
+    test('a ; or -- inside a string or a quoted name is only text', () {
+      expect(
+        view(
+          SqlDialect.postgres,
+          "note = 'a;b -- c' AND \"x;y\" = 1",
+        ).pageQuery(page),
+        contains("note = 'a;b -- c' AND \"x;y\" = 1"),
+      );
+      expect(
+        view(SqlDialect.postgres, "name = 'it''s;'").pageQuery(page),
+        contains("'it''s;'"),
+      );
+    });
+
+    test('MySQL reads a backslash as an escape, so \\\' does not close', () {
+      expect(
+        () => view(
+          SqlDialect.mysql,
+          r"a = 'x\'; DROP TABLE t; -- '",
+        ).pageQuery(page),
+        // The string runs to the last quote: one string, one expression.
+        returnsNormally,
+      );
+      expect(
+        () =>
+            view(SqlDialect.mysql, r"a = 'x\\'; DROP TABLE t").pageQuery(page),
+        throwsA(isA<DbException>()),
+      );
+      // PostgreSQL does not: the backslash is text and the quote closes.
+      expect(
+        () => view(
+          SqlDialect.postgres,
+          r"a = 'x\'; DROP TABLE t",
+        ).pageQuery(page),
+        throwsA(isA<DbException>()),
+      );
+    });
+
+    test('an error is placed by line and column inside the expression', () {
+      final v = view(SqlDialect.postgres, 'age >\n  nope!');
+      final sql = v.pageQuery(page);
+      final at = sql.indexOf('nope') + 1;
+      final note = rawErrorNote(
+        'ERROR: column "nope" does not exist\nPosition: $at',
+        sql,
+        v.raw,
+      );
+      expect(note, startsWith('Error at line 2, column 3\n'));
+      expect(rawErrorNote('ERROR: boom', sql, v.raw), 'ERROR: boom');
+    });
+  });
+
+  test('the operator list is every comparison the design names', () {
+    expect(
+      [for (final o in SqlOp.values) o.label],
+      containsAll([
+        '=',
+        '≠',
+        '<',
+        '≤',
+        '>',
+        '≥',
+        'contains',
+        'starts with',
+        'in',
+        'is null',
+        'is not null',
+        'between',
+      ]),
+    );
+    expect(SqlOp.isNull.needsValue, isFalse);
+    expect(SqlOp.isNotNull.needsValue, isFalse);
+    expect(SqlOp.between.needsValue, isTrue);
+  });
+
+  group('the BETWEEN operator', () {
+    String q(SqlDialect d, String v) => sqlCondition(d, 1, (
+      on: true,
+      column: 'age',
+      op: SqlOp.between,
+      value: v,
+    ));
+
+    test('takes low and high, on every engine', () {
+      expect(
+        q(SqlDialect.postgres, '10, 20'),
+        '"age" BETWEEN E\'10\' AND E\'20\'',
+      );
+      expect(q(SqlDialect.mysql, '10,20'), contains('`age` BETWEEN'));
+      expect(q(SqlDialect.sqlite, '1, 2'), contains('BETWEEN'));
+    });
+
+    test('refuses anything but two values', () {
+      for (final v in ['10', '1, 2, 3', ', 5', '5,']) {
+        expect(() => q(SqlDialect.postgres, v), throwsA(isA<DbException>()));
+      }
+    });
+  });
 }

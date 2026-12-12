@@ -324,7 +324,8 @@ void main() {
     },
   );
 
-  dbTest('SQLite: a missing file says so and lists nothing', (tester) async {
+  dbTest('SQLite: a missing file is refused with File not found; with Create '
+      'the file ticked it opens empty and makes the file', (tester) async {
     await dbLaunchWith(tester, [
       (
         DbConnection(
@@ -338,9 +339,36 @@ void main() {
         '',
       ),
     ], 'SQLite none');
-    await dbUntil(tester, () => dbOn(dbHas('No tables')), 'an empty list');
-    expect(dbOn(dbHas('people', exact: true)), isFalse);
+    await dbUntil(
+      tester,
+      () => dbOn(dbHas('File not found: /home/e2e/db/nope.sqlite')),
+      'the refusal',
+    );
+    expect(dbOn(dbHas('No tables')), isFalse);
+    expect(File('/home/e2e/db/nope.sqlite').existsSync(), isFalse);
   });
+
+  dbTest(
+    'SQLite: Create the file if it does not exist opens an empty database',
+    (tester) async {
+      await dbLaunchWith(tester, [
+        (
+          DbConnection(
+            id: 's',
+            kind: DbKind.sqlite,
+            hostId: dbHostId,
+            name: 'SQLite create',
+            port: 0,
+            database: '/home/e2e/db/created.sqlite',
+            createIfMissing: true,
+          ),
+          '',
+        ),
+      ], 'SQLite create');
+      await dbUntil(tester, () => dbOn(dbHas('No tables')), 'an empty list');
+      expect(dbOn(dbHas('File not found')), isFalse);
+    },
+  );
 
   // ---- Redis hash: Copy row ----------------------------------------------
   dbTest('Redis: a long press on a hash row offers Copy row, and only that '

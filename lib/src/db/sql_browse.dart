@@ -6,6 +6,7 @@ library;
 
 import 'db_session.dart' show DbChanges;
 import 'sql_engine.dart';
+import 'sql_script.dart' show errorRange;
 import 'wire.dart' show DbException;
 
 /// What a condition in the filter bar asks. [sql] is the operator where the
@@ -22,6 +23,7 @@ enum SqlOp {
   notContains('not contains', ''),
   startsWith('starts with', ''),
   endsWith('ends with', ''),
+  between('between', ''),
   inList('in', ''),
   notInList('not in', ''),
   isNull('is null', 'IS NULL'),
@@ -73,6 +75,7 @@ class SqlTableView {
     this.any = false,
     this.sort,
     this.key = const [],
+    this.raw = '',
   });
 
   final SqlDialect dialect;
@@ -88,6 +91,10 @@ class SqlTableView {
   /// this order, so a page boundary and a saved row stay where they were.
   final List<String> key;
 
+  /// A WHERE expression typed as it is (the Raw filter): it stands in for
+  /// the builder's conditions, and is checked by [sqlRawCondition].
+  final String raw;
+
   /// Whether a read with no sort has no order to stand on: no key, and no
   /// rowid to fall back on.
   bool get unordered =>
@@ -95,13 +102,14 @@ class SqlTableView {
 
   /// Whether any ticked, filled-in row narrows what is read: the estimate
   /// of the whole table is no longer the size of this view.
-  bool get filtered => filters.any((f) => !_idle(f));
+  bool get filtered => raw.trim().isNotEmpty || filters.any((f) => !_idle(f));
 
   SqlTableView copyWith({
     List<SqlFilter>? filters,
     bool? any,
     SqlSort? Function()? sort,
     List<String>? key,
+    String? raw,
   }) => SqlTableView(
     dialect: dialect,
     schema: schema,
@@ -110,11 +118,19 @@ class SqlTableView {
     any: any ?? this.any,
     sort: sort == null ? this.sort : sort(),
     key: key ?? this.key,
+    raw: raw ?? this.raw,
   );
 
   String get qualified => dialect.qualified(schema, table);
 
+  /// Where the raw expression starts in a page query: `WHERE (` is what
+  /// leads up to it.
+  static const _rawLead = ' WHERE (';
+
   String get _where {
+    if (raw.trim().isNotEmpty) {
+      return '$_rawLead${sqlRawCondition(dialect, raw)})';
+    }
     final where = [
       for (final (i, f) in filters.indexed)
         if (!_idle(f)) sqlCondition(dialect, i + 1, f),
@@ -147,6 +163,78 @@ class SqlTableView {
   String get countQuery => 'SELECT count(*) FROM $qualified$_where';
 }
 
+/// The Raw filter's text, trimmed, if it is one expression and nothing
+/// more: no `;`, no comment (it would swallow what follows), no dollar
+/// quote, quotes closed and brackets balanced. A semicolon or quote inside
+/// a string or a quoted name is part of it. Throws a [DbException] saying
+/// why not. A filter is only ever read, so it is no gate's business, but it
+/// still may not carry a second statement.
+String sqlRawCondition(SqlDialect d, String text) {
+  final t = text.trim();
+  var depth = 0;
+  var i = 0;
+  DbException no(String why) => DbException('Raw filter: $why');
+  while (i < t.length) {
+    final c = t[i];
+    if (c == "'" || c == '"' || c == '`') {
+      // A quoted run: a doubled quote stays inside; MySQL's backslash
+      // escapes the next character.
+      final slash = d.isMysqlFamily && c != '`';
+      var j = i + 1;
+      var closed = false;
+      while (j < t.length) {
+        if (slash && t[j] == r'\') {
+          j += 2;
+          continue;
+        }
+        if (t[j] == c) {
+          if (j + 1 < t.length && t[j + 1] == c) {
+            j += 2;
+            continue;
+          }
+          closed = true;
+          break;
+        }
+        j++;
+      }
+      if (!closed) throw no('a quote is not closed.');
+      i = j + 1;
+      continue;
+    }
+    if (c == ';') throw no('one expression only, no ";".');
+    if (c == '-' && i + 1 < t.length && t[i + 1] == '-') {
+      throw no('no comments.');
+    }
+    if (c == '/' && i + 1 < t.length && t[i + 1] == '*') {
+      throw no('no comments.');
+    }
+    if (c == '#' && d.isMysqlFamily) throw no('no comments.');
+    if (c == r'$' && RegExp(r'^\$\w*\$').hasMatch(t.substring(i))) {
+      throw no('no dollar quoting.');
+    }
+    if (c == '(') depth++;
+    if (c == ')' && --depth < 0) throw no('a ")" has no "(".');
+    i++;
+  }
+  if (depth != 0) throw no('a "(" is not closed.');
+  return t;
+}
+
+/// Where a database error falls in the Raw filter's [raw] text: `Error at
+/// line L, column C` followed by [message], or just [message] where it
+/// points at nothing inside the expression. [query] is what was sent.
+String rawErrorNote(String message, String query, String raw) {
+  final range = errorRange(message, query);
+  final start = query.indexOf(SqlTableView._rawLead);
+  if (range == null || start < 0) return message;
+  final at = range.start - (start + SqlTableView._rawLead.length);
+  final text = raw.trim();
+  if (at < 0 || at >= text.length) return message;
+  final before = text.substring(0, at).split('\n');
+  return 'Error at line ${before.length}, column ${before.last.length + 1}\n'
+      '$message';
+}
+
 /// Filter row [row] (counting from 1) as a condition. Throws a
 /// [DbException] naming a row that is half filled in.
 String sqlCondition(SqlDialect d, int row, SqlFilter f) {
@@ -172,6 +260,16 @@ String sqlCondition(SqlDialect d, int row, SqlFilter f) {
       .replaceAll('!', '!!')
       .replaceAll('%', '!%')
       .replaceAll('_', '!_');
+  String two() {
+    final parts = f.value.split(',').map((x) => x.trim()).toList();
+    if (parts.length != 2 || parts.any((x) => x.isEmpty)) {
+      throw DbException(
+        'Condition $row (between) takes two values: low, high.',
+      );
+    }
+    return '${d.literal(parts[0])} AND ${d.literal(parts[1])}';
+  }
+
   String list() =>
       '(${[for (final item in f.value.split(',')) d.literal(item.trim())].join(', ')})';
   return switch (f.op) {
@@ -180,6 +278,7 @@ String sqlCondition(SqlDialect d, int row, SqlFilter f) {
     SqlOp.startsWith => like('$escaped%'),
     SqlOp.endsWith => like('%$escaped'),
     // ponytail: a comma separates the items, so an item cannot hold one.
+    SqlOp.between => '$column BETWEEN ${two()}',
     SqlOp.inList => '$column IN ${list()}',
     SqlOp.notInList => '$column NOT IN ${list()}',
     _ => '$column ${f.op.sql} ${d.literal(f.value)}',
