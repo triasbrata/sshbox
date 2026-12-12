@@ -717,4 +717,62 @@ void main() {
     // Only those: the others are still there.
     expect(await redisCli(['EXISTS', 'user:1', 'plain']), '2');
   });
+
+  // ---- Redis env bar (db-safe 1 for Redis) ---------------------------------
+  dbTest('Redis Production: the bar says PRODUCTION and READ-ONLY, a CLI SET '
+      'is refused; a plain connection has no PRODUCTION tag', (tester) async {
+    await redisCli(['DEL', 'envbar:k']);
+    await dbLaunchWith(tester, [
+      (
+        dbConn(
+          'r',
+          DbKind.redis,
+          dbRedisPort,
+          database: '0',
+          name: 'Redis prod',
+          safety: DbSafety.defaultsFor(DbEnvironment.production),
+        ),
+        '',
+      ),
+    ], 'Redis prod');
+    await dbUntil(tester, () => dbOn(dbHas('user', exact: true)), 'the tree');
+    expect(dbOn(dbHas('PRODUCTION', exact: true)), isTrue);
+    expect(dbOn(dbHas('READ-ONLY', exact: true)), isTrue);
+    await dbTap(tester, dbHas('CLI', exact: true), 'the CLI tab');
+    final box = find.byType(TextField).last;
+    await tester.enterText(box, 'SET envbar:k v');
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await dbUntil(
+      tester,
+      () => dbOn(dbButton('keep read-only')),
+      'the question',
+    );
+    await dbTap(tester, dbButton('keep read-only'), 'Keep read-only');
+    await dbUntil(
+      tester,
+      () => !dbOn(dbButton('keep read-only')),
+      'it closing',
+    );
+    expect(await redisCli(['EXISTS', 'envbar:k']), '0');
+  });
+
+  dbTest('Redis plain connection: no PRODUCTION, no READ-ONLY on the bar', (
+    tester,
+  ) async {
+    await dbLaunchWith(tester, [
+      (
+        dbConn(
+          'r',
+          DbKind.redis,
+          dbRedisPort,
+          database: '0',
+          name: 'Redis plain',
+        ),
+        '',
+      ),
+    ], 'Redis plain');
+    await dbUntil(tester, () => dbOn(dbHas('user', exact: true)), 'the tree');
+    expect(dbOn(dbHas('PRODUCTION', exact: true)), isFalse);
+    expect(dbOn(dbHas('READ-ONLY', exact: true)), isFalse);
+  });
 }
