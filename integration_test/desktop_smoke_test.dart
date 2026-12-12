@@ -1898,6 +1898,10 @@ def out(event):
 
 
 args = sys.argv[1:]
+if '/usage' in args:
+    # What the details ask for when they open: not a session, so not a start.
+    print('Usage is not available.')
+    sys.exit(0)
 mode = 'default'
 if '--permission-mode' in args:
     mode = args[args.index('--permission-mode') + 1]
