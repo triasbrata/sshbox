@@ -198,6 +198,7 @@ void main() {
       _localExec,
       '${dir.path}/b.sqlite',
       readOnly: false,
+      create: true,
     );
     addTearDown(e.close);
     await _scenario(e, SqlDialect.sqlite, 'main');

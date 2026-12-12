@@ -67,6 +67,7 @@ class SqliteEngine implements SqlEngine {
     SqliteExec exec,
     String path, {
     bool readOnly = true,
+    bool create = false,
   }) async {
     if (path.trim().isEmpty) {
       throw const DbException('Pick the SQLite file on the host.');
@@ -81,6 +82,18 @@ class SqliteEngine implements SqlEngine {
         '`sudo apk add sqlite` or `brew install sqlite`. Jeansh installs '
         'nothing on a host by itself.',
       );
+    }
+    // A writable sqlite3 makes a file that is not there, and a typo would
+    // leave an empty database for a result: refuse it, unless asked to create.
+    if (!create) {
+      final there = await (await exec(
+        "sh -c 'case \"\$1\" in \"~/\"*) f=\"\$HOME/\${1#\\~/}\";; "
+        "*) f=\"\$1\";; esac; [ -f \"\$f\" ] && echo yes || echo no' sh "
+        '${_sh(path.trim())}',
+      )).output;
+      if (there.trim() != 'yes') {
+        throw DbException('File not found: ${path.trim()}');
+      }
     }
     final engine = SqliteEngine(exec, path.trim(), readOnly: readOnly);
     // A shell older than 3.33 has no sqlite_schema, and one older than

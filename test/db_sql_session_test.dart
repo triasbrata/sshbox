@@ -142,6 +142,7 @@ void main() {
         hostId: 'h',
         port: 0,
         database: file,
+        createIfMissing: true,
       );
       final w = await DbSession.overSqlite(_localExec, db, readOnly: false);
       addTearDown(w.close);

@@ -187,6 +187,7 @@ class _DbEditorState extends State<_DbEditor> {
   late final _database = TextEditingController(text: widget.existing?.database);
   var _showPassword = false;
   late var _safety = widget.existing?.safety ?? const DbSafety();
+  late var _createIfMissing = widget.existing?.createIfMissing ?? false;
   var _browsing = false;
 
   /// Opens the picked host's files to choose the SQLite file in: one
@@ -286,6 +287,7 @@ class _DbEditorState extends State<_DbEditor> {
       user: _kind == DbKind.sqlite ? '' : _user.text.trim(),
       database: _database.text.trim(),
       safety: _safety,
+      createIfMissing: _kind == DbKind.sqlite && _createIfMissing,
     );
     await widget.secrets.write(DbConnection.passwordKey(db.id), _password.text);
     if (mounted) Navigator.of(context).pop<_Edit>((db: db, deleted: false));
@@ -589,6 +591,18 @@ class _DbEditorState extends State<_DbEditor> {
                             ? 'A number, like 0'
                             : null,
                       ),
+                      if (_kind == DbKind.sqlite) ...[
+                        const SizedBox(height: 12),
+                        TuiCheckboxRow(
+                          key: const ValueKey('create-if-missing'),
+                          value: _createIfMissing,
+                          onChanged: (v) =>
+                              setState(() => _createIfMissing = v ?? false),
+                          child: const Text(
+                            "Create the file if it doesn't exist",
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 20),
                       const TuiSectionLabel('Safety'),
                       const SizedBox(height: 10),

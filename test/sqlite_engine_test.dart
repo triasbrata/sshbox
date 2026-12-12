@@ -84,7 +84,12 @@ void main() {
     test('metadata, run, transaction, explain, read-only', () async {
       if (!have) return markTestSkipped('no sqlite3');
       // Make the database with a writable engine.
-      final w = await SqliteEngine.connect(_localExec, file, readOnly: false);
+      final w = await SqliteEngine.connect(
+        _localExec,
+        file,
+        readOnly: false,
+        create: true,
+      );
       expect(w.dialect, SqlDialect.sqlite);
       expect(await w.serverVersion(), startsWith('3.'));
       await w.run(
@@ -232,10 +237,33 @@ void main() {
           ),
         ),
       );
-      await expectLater(
-        SqliteEngine.connect(_localExec, '${dir.path}/missing.db'),
-        throwsA(isA<DbException>()),
+      // Missing: refused, whether writable or not, and nothing is made.
+      for (final ro in [true, false]) {
+        await expectLater(
+          SqliteEngine.connect(
+            _localExec,
+            '${dir.path}/missing.db',
+            readOnly: ro,
+          ),
+          throwsA(
+            isA<DbException>().having(
+              (e) => e.message,
+              'm',
+              startsWith('File not found: '),
+            ),
+          ),
+        );
+      }
+      expect(File('${dir.path}/missing.db').existsSync(), isFalse);
+      // Asked to create it: opened empty, and the first write makes the file.
+      final made = await SqliteEngine.connect(
+        _localExec,
+        '${dir.path}/missing.db',
+        readOnly: false,
+        create: true,
       );
+      await made.run('CREATE TABLE t (a)');
+      expect(File('${dir.path}/missing.db').existsSync(), isTrue);
     });
 
     test('too much SQL is refused before it is sent', () async {
