@@ -1322,7 +1322,8 @@ jobs:
 
       - name: Drive the composer
         timeout-minutes: 25
-        run: tools/e2e_desktop.sh linux --name 'composer: the mode chip'
+        run: |
+          tools/e2e_desktop.sh linux --name 'composer: the mode chip'
 
   desktop-windows-menu:
     if: ${{ inputs.only == 'windows-menu' }}
