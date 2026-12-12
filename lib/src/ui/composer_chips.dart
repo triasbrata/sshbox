@@ -119,9 +119,8 @@ class ComposerInfo {
 
   /// 0 to 1, or more, null when the window or the count is not known.
   double? get fraction {
-    final used = contextTokens;
-    final window = contextWindow;
-    return used == null || window == null || window <= 0 ? null : used / window;
+    // Mutation: the percentage is ignored.
+    return null;
   }
 
   /// The highest of the plan's limits, as a percentage.
