@@ -338,15 +338,7 @@ void main() {
         '',
       ),
     ], 'SQLite none');
-    await dbUntil(
-      tester,
-      () =>
-          dbOn(dbHas('unable to open')) ||
-          dbOn(dbHas('not a database')) ||
-          dbOn(dbHas('no such')) ||
-          dbOn(dbHas('cannot open')),
-      "sqlite3's refusal",
-    );
+    await dbUntil(tester, () => dbOn(dbHas('No tables')), 'an empty list');
     expect(dbOn(dbHas('people', exact: true)), isFalse);
   });
 
