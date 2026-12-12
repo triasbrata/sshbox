@@ -33,7 +33,7 @@ env:
 - extendedWaitUntil:
     visible: "Start a new chat…"
     timeout: 20000
-- tapOn: "Session:.*Details"
+- tapOn: "(?s)Session:.*Details.*"
 - extendedWaitUntil:
     visible: "Model.*"
     timeout: 5000
@@ -60,7 +60,7 @@ env:
 
 # Chat's own Claude: Haiku is sent as set_model, and the chip reads it once
 # the stand-in has answered with success.
-- tapOn: "Session:.*Details"
+- tapOn: "(?s)Session:.*Details.*"
 - tapOn: "Model.*"
 - extendedWaitUntil:
     visible: "Haiku.*"
@@ -87,7 +87,7 @@ env:
     timeout: 20000
 - assertNotVisible: "Session: Haiku.*"
 - assertNotVisible: "(?s).*Read-only from here.*"
-- tapOn: "Session:.*Details"
+- tapOn: "(?s)Session:.*Details.*"
 - tapOn: "Model.*"
 - extendedWaitUntil:
     visible: "Haiku.*"
@@ -114,7 +114,7 @@ env:
     visible: "(?s).*read-only: it runs in a terminal outside tmux.*"
     timeout: 20000
 - assertNotVisible: "(?s).*in tmux pane.*"
-- tapOn: "Session:.*Details"
+- tapOn: "(?s)Session:.*Details.*"
 - extendedWaitUntil:
     visible: "(?s).*Read-only from here: change its model in its own terminal with /model.*"
     timeout: 5000
