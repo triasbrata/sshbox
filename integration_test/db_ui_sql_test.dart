@@ -172,7 +172,7 @@ void main() {
 
     // A second condition, joined by AND: no city is both.
     await dbTap(tester, dbButton('Condition'), 'Condition');
-    await _pick(tester, 'Column', 'city', nth: 1);
+    await _pick(tester, 'Column', 'city');
     await tester.enterText(_field('Value 2'), 'Lima');
     await dbTap(tester, dbButton('Apply'), 'Apply');
     await dbUntil(
@@ -190,7 +190,7 @@ void main() {
 
     // A condition with no value says which, and is not sent as `= ''`.
     await dbTap(tester, dbButton('Condition'), 'Condition');
-    await _pick(tester, 'Column', 'city', nth: 2);
+    await _pick(tester, 'Column', 'city');
     await dbTap(tester, dbButton('Apply'), 'Apply');
     await dbUntil(
       tester,
