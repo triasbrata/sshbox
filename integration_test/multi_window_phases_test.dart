@@ -2725,15 +2725,12 @@ Future<void> _mvGroup(WidgetTester tester) async {
   );
   await _newWindow(tester, xa, 2);
   final b = _views().firstWhere((v) => v != a);
-  // A group's menu is longer, with pane items: A is made tall enough to hold
-  // it, so the item is on the window.
-  await _xdo(['windowsize', xa, _aW, Platform.isWindows ? '730' : '860']);
-  await tester.pump(const Duration(seconds: 1));
-  await Future<void>.delayed(const Duration(milliseconds: 500));
-  await tester.pump(const Duration(milliseconds: 500));
+  // A group's menu is longer, with pane items: it scrolls in a short window,
+  // and the item is scrolled to before it is clicked.
   await _mvMenu(tester, xa, a, 'Move to window…');
   await _mvPickWindow(tester, xa, a);
-  await _mvTabsAre(tester, b, 2, 'B to hold both tabs');
+  // A split is one chip in the strip (#451): both tabs under one.
+  await _mvTabsAre(tester, b, 1, 'B to hold the split, one chip');
   await _until(
     tester,
     () => _in(find.byType(TuiTabGroupChip), b).length == 1,

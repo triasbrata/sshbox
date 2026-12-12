@@ -47,7 +47,7 @@ void main() {
 
     // The last item is reached by scrolling the menu, and then it is tapped.
     expect(Scrollable.maybeOf(tester.element(find.text('Item 23'))), isNotNull);
-    final f = Scrollable.ensureVisible(
+    Scrollable.ensureVisible(
       tester.element(find.text('Item 23')),
       alignment: 0.5,
       duration: const Duration(milliseconds: 100),
