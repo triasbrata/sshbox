@@ -435,4 +435,64 @@ void main() {
     expect((chat.entries.last as ChatNotice).failed, isTrue);
     chat.dispose();
   });
+
+  test('what Claude reports of the session is kept for the composer: the '
+      'model and mode, the context, the cost and tokens, the limits — and '
+      'nothing it did not say', () async {
+    final (chat, a, _) = await _open();
+    expect(chat.context, isNull);
+    expect(chat.costUsd, isNull);
+    expect(chat.quota, isNull);
+    expect(chat.permission, isNull);
+    a.ev({
+      'type': 'system',
+      'subtype': 'init',
+      'model': 'claude-opus-5-5',
+      'permissionMode': 'plan',
+    });
+    a.ev({
+      'type': 'assistant',
+      'message': {
+        'role': 'assistant',
+        'model': 'claude-opus-5-5',
+        'usage': {'input_tokens': 1, 'cache_read_input_tokens': 55999},
+        'content': [
+          {'type': 'text', 'text': 'ok'},
+        ],
+      },
+    });
+    a.ev({
+      'type': 'rate_limit_event',
+      'rate_limit_info': {
+        'status': 'allowed',
+        'unifiedWindows': {
+          'five_hour': {'utilization': 0.9, 'resetsAt': 1797083400},
+        },
+      },
+    });
+    a.ev({
+      'type': 'result',
+      'subtype': 'success',
+      'total_cost_usd': 0.42,
+      'usage': {'input_tokens': 5, 'output_tokens': 7},
+      'modelUsage': {
+        'claude-opus-5-5': {'contextWindow': 1000000},
+      },
+    });
+    a.ev({
+      'type': 'system',
+      'subtype': 'status',
+      'permissionMode': 'bypassPermissions',
+    });
+    await a.flush();
+    expect(chat.modelId, 'claude-opus-5-5');
+    expect(chat.permission, ChatPermission.bypass);
+    expect(chat.context!.tokens, 56000);
+    expect(chat.context!.window, 1000000);
+    expect(chat.costUsd, 0.42);
+    expect(chat.tokensIn, 5);
+    expect(chat.tokensOut, 7);
+    expect(chat.quota!.windows.single.percent.round(), 90);
+    chat.dispose();
+  });
 }

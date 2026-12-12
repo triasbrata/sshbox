@@ -528,10 +528,24 @@ class QuotaWindow {
 /// they were read. Quota belongs to the account on the host, not to a session,
 /// and is only ever what Claude Code itself prints: no credential is read here.
 class ChatQuota {
-  const ChatQuota({required this.windows, required this.asOf});
+  const ChatQuota({
+    required this.windows,
+    required this.asOf,
+    this.reachedUntil,
+  });
 
   final List<QuotaWindow> windows;
   final DateTime asOf;
+
+  /// When a limit that has been reached lifts: the `rate_limit_event` said
+  /// `rejected` and when it resets. Null while nothing is blocked.
+  final DateTime? reachedUntil;
+
+  /// The window over [fraction] of its limit, the one that matters most to a
+  /// dot on the chip: the highest, or null with no window.
+  double? get highest => windows.isEmpty
+      ? null
+      : windows.map((w) => w.percent).reduce((a, b) => a > b ? a : b);
 
   /// The limits in a JSON object shaped as Claude Code's `rate_limits`: each
   /// window an object with `used_percentage` and `resets_at`, whatever the
@@ -600,7 +614,7 @@ class ChatQuota {
     final info = event['rate_limit_info'];
     final windows = info is Map ? info['unifiedWindows'] : null;
     if (windows is! Map) return null;
-    return fromJson({
+    final read = fromJson({
       for (final entry in windows.entries)
         if (entry.value is Map && (entry.value as Map)['utilization'] is num)
           entry.key: {
@@ -609,6 +623,27 @@ class ChatQuota {
             'resets_at': (entry.value as Map)['resetsAt'],
           },
     }, asOf: asOf);
+    if (read == null) return null;
+    // `status` is `allowed` or `allowed_warning` below the limit; anything
+    // else, `rejected`, is a limit reached, lifting at the event's or the
+    // rejected window's `resetsAt`. Written from the CLI's own wording; a
+    // rejected event could not be produced to measure.
+    DateTime? until;
+    if (info is Map && info['status'] == 'rejected') {
+      Object? at = info['resetsAt'];
+      for (final w in windows.values) {
+        if (w is Map && w['status'] == 'rejected' && w['resetsAt'] is num) {
+          at = w['resetsAt'];
+        }
+      }
+      if (at is num && at.isFinite && at > 0 && at < 1e11) {
+        until = DateTime.fromMillisecondsSinceEpoch(
+          (at * 1000).round(),
+          isUtc: true,
+        );
+      }
+    }
+    return ChatQuota(windows: read.windows, asOf: asOf, reachedUntil: until);
   }
 
   /// The lines of `/usage` under `-p`, which Claude Code prints as text:
@@ -790,23 +825,49 @@ class ChatTask {
 /// refused and Claude says so in its reply. The mode is what decides
 /// everything that does not ask.
 enum ChatPermission {
-  /// Reads and plans, changes nothing.
-  plan('plan', 'Plan only'),
+  /// Asks before each edit or command; Claude Code's default mode.
+  manual('default', 'Manual', 'Asks before each edit or command'),
 
-  /// Edits files without asking; the default.
-  acceptEdits('acceptEdits', 'Accept edits'),
+  /// Edits files without asking.
+  acceptEdits(
+    'acceptEdits',
+    'Accept edits',
+    'Edits without asking; asks for commands',
+  ),
+
+  /// Reads and plans, changes nothing.
+  plan('plan', 'Plan', 'Reads and plans; changes nothing'),
+
+  /// Claude Code's classifier decides: safe actions run, risky ones ask.
+  auto('auto', 'Auto', 'Safe actions run; risky ones ask'),
 
   /// Everything, including commands. For a host the user already trusts
-  /// Claude on.
-  bypass('bypassPermissions', 'Allow everything');
+  /// Claude on. Claude Code only allows it live in a process started with it,
+  /// so picking it restarts Claude.
+  bypass('bypassPermissions', 'Bypass', 'Runs everything without asking');
 
-  const ChatPermission(this.flag, this.label);
+  const ChatPermission(this.flag, this.label, this.line);
 
-  /// What `--permission-mode` is given.
+  /// What `--permission-mode` and `set_permission_mode` are given: measured
+  /// on 2.1.346, `default`, `acceptEdits`, `plan`, `auto` and
+  /// `bypassPermissions`; `manual` is only the CLI flag's other spelling.
   final String flag;
 
-  /// What the picker calls it.
+  /// What the chip and the picker call it.
   final String label;
+
+  /// The picker's line under it.
+  final String line;
+
+  /// The mode a `permissionMode` of Claude's own events names (the `init`
+  /// event and `system`/`status`), null for one this app does not offer, so
+  /// the chip never shows a name made up.
+  static ChatPermission? reported(Object? mode) {
+    for (final value in values) {
+      if (value.flag == mode) return value;
+    }
+    return mode == 'manual' ? manual : null;
+  }
 }
 
 /// One session `claude agents` knows about on the host: a background one
@@ -1138,6 +1199,14 @@ class ClaudeChat extends ChangeNotifier {
   String? get modelName =>
       ChatModel.shortName(_model ?? (_watching == null ? _alias : null));
 
+  /// The model's full id as Claude last reported it, null when what is known
+  /// is only an alias just picked: the next reply names the id.
+  String? get modelId {
+    final m = _model;
+    if (m == null) return _context?.model;
+    return m.startsWith('claude-') ? m : null;
+  }
+
   /// The alias to mark as chosen: the one picked, else none. For a watched
   /// session, the one its last `/model` set.
   String? get modelAlias =>
@@ -1205,7 +1274,9 @@ class ClaudeChat extends ChangeNotifier {
   /// The level to show and to mark as chosen, null when not known or none
   /// was picked.
   String? get effort {
-    final level = _watching == null ? _effort : _watchedEffort;
+    final level = _watching == null
+        ? _effort ?? _appliedEffort
+        : _watchedEffort;
     return level == ChatEffort.defaultLabel ? null : level;
   }
 
@@ -1441,9 +1512,110 @@ class ClaudeChat extends ChangeNotifier {
 
   ChatPermission _permission = ChatPermission.acceptEdits;
 
-  /// What Claude may do without being asked. Fixed when the process starts,
-  /// so changing it goes through [restart].
+  /// What Claude may do without being asked. A chat of this app's own changes
+  /// it live with `set_permission_mode` (see [setPermission]); bypass is fixed
+  /// when the process starts, so it goes through [restart].
   ChatPermission get permission => _permission;
+
+  final _modeAsks = <String, ChatPermission>{};
+  int _modeRequests = 0;
+
+  /// Why the mode cannot be changed from here, for a hint.
+  static const permissionReadOnlyHint =
+      'Read-only from here: change its mode in its own terminal with '
+      'Shift+Tab.';
+
+  /// A mode pick is taken for a new chat before its first message, for this
+  /// chat's own Claude, and by a restart; a session watched on the host runs
+  /// in a process of its own that chat cannot send a mode to.
+  bool get canPickPermission => _watching == null;
+
+  /// Picks [mode]. A chat of this app's own switches live with
+  /// `set_permission_mode`, measured on 2.1.346 to answer `{mode}` and to be
+  /// followed by a `system`/`status` event carrying `permissionMode`; it
+  /// refuses `bypassPermissions` in a process not started with it
+  /// (`bypass_not_launched`), so bypass restarts Claude with `--resume`, as
+  /// does a pick the live request refused (see the notice's wording).
+  Future<void> setPermission(ChatPermission mode) async {
+    if (!canPickPermission || mode == _permission) return;
+    final live = !_composing && _ready && _channel != null && !modelStarting;
+    if (!live || mode == ChatPermission.bypass) {
+      return restart(permission: mode);
+    }
+    final id = 'sshbox-mode-${++_modeRequests}';
+    _modeAsks[id] = mode;
+    final sent = _write({
+      'type': 'control_request',
+      'request_id': id,
+      'request': {'subtype': 'set_permission_mode', 'mode': mode.flag},
+    });
+    if (!sent) {
+      _modeAsks.remove(id);
+      _say(
+        ChatNotice(
+          'The mode was not changed: Claude is not running.',
+          failed: true,
+        ),
+      );
+    }
+  }
+
+  /// What the session has cost, as `result.total_cost_usd` last reported it;
+  /// null until a result says.
+  double? get costUsd => _costUsd;
+  double? _costUsd;
+
+  /// Tokens this process has taken in and given out over its turns, summed
+  /// from each `result.usage` (new, cache-written and cache-read input apart
+  /// from output). Null until a result says.
+  int? get tokensIn => _tokensIn;
+  int? get tokensOut => _tokensOut;
+  int? _tokensIn;
+  int? _tokensOut;
+
+  /// The effort Claude reports it applies, read once the process is up with
+  /// `get_settings` (`applied.effort`, measured on 2.1.346): what the chip
+  /// shows when nothing was picked.
+  String? _appliedEffort;
+  String? _settingsAsk;
+  int _settingsRequests = 0;
+
+  bool _settingsProbed = false;
+
+  /// Asks this chat's own Claude, once for each process, which effort it
+  /// applies: when the details are first opened, so a process is not written
+  /// to for a chip nobody looks into. A session watched, or not yet running,
+  /// is not asked.
+  void probeSettings() {
+    if (_settingsProbed || _watching != null || !_ready || _channel == null) {
+      return;
+    }
+    _settingsProbed = true;
+    _askSettings();
+  }
+
+  /// Asks the session which effort it applies.
+  void _askSettings() {
+    final id = 'sshbox-settings-${++_settingsRequests}';
+    _settingsAsk = id;
+    if (!_write({
+      'type': 'control_request',
+      'request_id': id,
+      'request': {'subtype': 'get_settings'},
+    })) {
+      _settingsAsk = null;
+    }
+  }
+
+  /// Sends `/compact`: Claude Code summarises the conversation to free the
+  /// window. For a session watched live it is typed into that session, as a
+  /// message is.
+  Future<void> compact() => send('/compact');
+
+  /// Whether `/compact` can be sent now: to this chat's own Claude between
+  /// its turns, or to a watched session chat can type into.
+  bool get canCompact =>
+      _watching != null ? _readOnly == null : (_ready && !busy);
 
   /// Not final: [loadEarlier] draws an earlier part into a list of its own,
   /// through the same handlers, before it goes in above.
@@ -2153,6 +2325,13 @@ class ClaudeChat extends ChangeNotifier {
 
   ChatQuota? get quota => hostKey == null ? _ownQuota : _quotaOfHost[hostKey];
 
+  /// When the plan's limit that has been reached lifts, while it has not yet;
+  /// null otherwise. The composer is shut until then.
+  DateTime? get limitReachedUntil {
+    final until = quota?.reachedUntil;
+    return until != null && until.isAfter(chatNow()) ? until : null;
+  }
+
   void _setQuota(ChatQuota quota) {
     if (hostKey == null) {
       _ownQuota = quota;
@@ -2305,6 +2484,7 @@ class ClaudeChat extends ChangeNotifier {
       }
       _retarget();
       _channel = channel;
+      _settingsProbed = false;
       _ready = true;
       _lines = utf8.decoder
           .bind(channel.output)
@@ -3168,6 +3348,9 @@ class ClaudeChat extends ChangeNotifier {
     appLog.add('chat: restart');
     // Asked of the process being replaced: no answer will come.
     _modelAsks.clear();
+    _modeAsks.clear();
+    _appliedEffort = null;
+    _settingsProbed = false;
     if (permission != null) _permission = permission;
     // Watching runs no Claude of its own to restart: follow it afresh.
     final watching = _watching;
@@ -3571,6 +3754,11 @@ class ClaudeChat extends ChangeNotifier {
     _tasks.clear();
     _parked.clear();
     _context = null;
+    _costUsd = null;
+    _tokensIn = null;
+    _tokensOut = null;
+    _appliedEffort = null;
+    _settingsProbed = false;
     _sessionCwd = null;
     _model = null;
     // A model picked was for the chat left, not for the next session.
@@ -5393,8 +5581,16 @@ class ClaudeChat extends ChangeNotifier {
         _fork = false;
         final model = event['model'];
         if (model is String && model.isNotEmpty) _model = model;
+        _permission =
+            ChatPermission.reported(event['permissionMode']) ?? _permission;
         notifyListeners();
         unawaited(_readTasks());
+      case 'system' when event['subtype'] == 'status':
+        final mode = ChatPermission.reported(event['permissionMode']);
+        if (mode != null && mode != _permission) {
+          _permission = mode;
+          notifyListeners();
+        }
       case 'assistant':
         _ownAnswered();
         _onAssistantTurn(event);
@@ -5439,6 +5635,33 @@ class ClaudeChat extends ChangeNotifier {
           }
           notifyListeners();
         }
+        if (response is Map && _modeAsks.containsKey(response['request_id'])) {
+          final mode = _modeAsks.remove(response['request_id'])!;
+          if (response['subtype'] == 'success') {
+            _permission = mode;
+            appLog.add('chat: mode ${mode.name}');
+          } else {
+            _say(
+              ChatNotice(
+                'The mode was not changed: ${response['error'] ?? 'refused'}. '
+                'Restart Claude to apply it.',
+                failed: true,
+              ),
+            );
+          }
+          notifyListeners();
+        }
+        if (response is Map && response['request_id'] == _settingsAsk) {
+          _settingsAsk = null;
+          final inner = response['response'];
+          final applied = inner is Map ? inner['applied'] : null;
+          final raw = applied is Map ? applied['effort'] : null;
+          final level = ChatEffort.known(raw is String ? raw : null);
+          if (level != null) {
+            _appliedEffort = level;
+            notifyListeners();
+          }
+        }
         if (response is Map &&
             _effortAsks.containsKey(response['request_id'])) {
           final level = _effortAsks.remove(response['request_id']);
@@ -5467,6 +5690,7 @@ class ClaudeChat extends ChangeNotifier {
         }
       case 'result':
         _ownAnswered();
+        _onResultTotals(event);
         final window = _windowOf(event['modelUsage']);
         if (window != null && _context != null) {
           _context = ChatContext(
@@ -5483,6 +5707,30 @@ class ClaudeChat extends ChangeNotifier {
           _entries.add(ChatNotice(_resultReason(subtype), failed: true));
         }
         notifyListeners();
+    }
+  }
+
+  /// The cost and the tokens a `result` reports; a field it leaves out leaves
+  /// what was known, and a number that is not one is not read.
+  void _onResultTotals(Map<String, dynamic> event) {
+    final cost = event['total_cost_usd'];
+    if (cost is num && cost.isFinite && cost >= 0) _costUsd = cost.toDouble();
+    final usage = event['usage'];
+    if (usage is Map) {
+      int count(String key) {
+        final value = usage[key];
+        return value is int && value > 0 ? value : 0;
+      }
+
+      final input =
+          count('input_tokens') +
+          count('cache_creation_input_tokens') +
+          count('cache_read_input_tokens');
+      final output = count('output_tokens');
+      if (input + output > 0) {
+        _tokensIn = (_tokensIn ?? 0) + input;
+        _tokensOut = (_tokensOut ?? 0) + output;
+      }
     }
   }
 

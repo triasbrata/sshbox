@@ -27,21 +27,25 @@ env:
     visible: "Upload a file to /tmp"
     timeout: 30000
 
-# A new chat: the chip offers the five, and Sonnet is the pick.
+# A new chat: the info chip's details have a Model row that offers the four,
+# and Sonnet is the pick.
 - tapOn: "Chat with Claude"
 - extendedWaitUntil:
     visible: "Start a new chat…"
     timeout: 20000
+- tapOn: "(?s)Session:.*Details.*"
+- extendedWaitUntil:
+    visible: "Model.*"
+    timeout: 5000
 - tapOn: "Model.*"
 - extendedWaitUntil:
-    visible: "Opus"
+    visible: "Opus.*"
     timeout: 5000
-- assertVisible: "(?s)\\W*Default.*"
-- assertVisible: "Fable"
-- assertVisible: "Haiku"
-- tapOn: "Sonnet"
+- assertVisible: "Fable.*"
+- assertVisible: "Haiku.*"
+- tapOn: "Sonnet.*"
 - extendedWaitUntil:
-    visible: "Model Sonnet.*"
+    visible: "Session: Sonnet.*"
     timeout: 5000
 - takeScreenshot: chat-model-sonnet
 
@@ -51,20 +55,21 @@ env:
 - inputText: "hello model"
 - tapOn: "Send"
 - extendedWaitUntil:
-    visible: "Model Opus 5.5.*"
+    visible: "Session: Opus 5.5.*"
     timeout: 60000
 
 # Chat's own Claude: Haiku is sent as set_model, and the chip reads it once
 # the stand-in has answered with success.
+- tapOn: "(?s)Session:.*Details.*"
 - tapOn: "Model.*"
 - extendedWaitUntil:
-    visible: "Haiku"
+    visible: "Haiku.*"
     timeout: 5000
-- tapOn: "Haiku"
+- tapOn: "Haiku.*"
 - extendedWaitUntil:
-    visible: "Model Haiku.*"
+    visible: "Session: Haiku.*"
     timeout: 20000
-- assertNotVisible: "Model Opus 5.5.*"
+- assertNotVisible: "Session: Opus 5.5.*"
 - takeScreenshot: chat-model-haiku
 
 # A session watched live in its tmux pane: the chip picks for it too. Haiku
@@ -80,25 +85,26 @@ env:
 - extendedWaitUntil:
     visible: "(?s).*in tmux pane.*"
     timeout: 20000
-- assertNotVisible: "Model Haiku.*"
+- assertNotVisible: "Session: Haiku.*"
 - assertNotVisible: "(?s).*Read-only from here.*"
+- tapOn: "(?s)Session:.*Details.*"
 - tapOn: "Model.*"
 - extendedWaitUntil:
-    visible: "Haiku"
+    visible: "Haiku.*"
     timeout: 5000
-- assertVisible: "Sonnet"
-- tapOn: "Haiku"
+- assertVisible: "Sonnet.*"
+- tapOn: "Haiku.*"
 - extendedWaitUntil:
-    visible: "Model Haiku.*"
+    visible: "Session: Haiku.*"
     timeout: 30000
 - assertVisible: "(?s).*Set model to Haiku 4\\.5.*"
-- assertNotVisible: "Model Opus 5.5.*"
+- assertNotVisible: "Session: Opus 5.5.*"
 - assertNotVisible: "(?s).*Read-only from here.*"
 - takeScreenshot: chat-model-watched
 
 # A session at a terminal outside tmux, only watched: read-only, and its chip
-# with it. A tap says so and opens no picker; nothing is typed into it (the
-# runner checks its transcript holds no /model).
+# with it. The details say so and offer no picker; nothing is typed into it
+# (the runner checks its transcript holds no /model).
 - runFlow: common/sessions.yaml
 - extendedWaitUntil:
     visible: "(?s)\\W*E2E terminal session.*"
@@ -108,13 +114,14 @@ env:
     visible: "(?s).*read-only: it runs in a terminal outside tmux.*"
     timeout: 20000
 - assertNotVisible: "(?s).*in tmux pane.*"
-- tapOn: "Model.*"
+- tapOn: "(?s)Session:.*Details.*"
 - extendedWaitUntil:
     visible: "(?s).*Read-only from here: change its model in its own terminal with /model.*"
     timeout: 5000
-- assertNotVisible: "Haiku"
-- assertNotVisible: "Sonnet"
-- assertNotVisible: "Model Haiku.*"
+- assertNotVisible: "Haiku.*"
+- assertNotVisible: "Sonnet.*"
+- assertNotVisible: "Session: Haiku.*"
+- back
 - takeScreenshot: chat-model-read-only
 
 - tapOn: "(?s)Close .*Claude.*"

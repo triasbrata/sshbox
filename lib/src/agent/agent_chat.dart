@@ -581,11 +581,83 @@ class AgentChat extends ChangeNotifier {
     }
   }
 
+  /// What Claude's own events say of the session, for the composer's chips:
+  /// only what they carry, so a figure Claude did not report stays null.
+  ChatContext? get context => _context;
+  ChatContext? _context;
+  String? get modelId => _modelId;
+  String? _modelId;
+  ChatPermission? get permission => _permission;
+  ChatPermission? _permission;
+  double? get costUsd => _costUsd;
+  double? _costUsd;
+  int? get tokensIn => _tokensIn;
+  int? get tokensOut => _tokensOut;
+  int? _tokensIn;
+  int? _tokensOut;
+  ChatQuota? get quota => _quota;
+  ChatQuota? _quota;
+
+  void _stats(Map<String, dynamic> ev) {
+    switch (ev['type']) {
+      case 'system' when ev['subtype'] == 'init' || ev['subtype'] == 'status':
+        final model = ev['model'];
+        if (model is String && model.isNotEmpty) _modelId = model;
+        _permission = ChatPermission.reported(ev['permissionMode']) ??
+            _permission;
+      case 'assistant':
+        final message = ev['message'];
+        _context = ChatContext.from(message) ?? _context;
+        final model = message is Map ? message['model'] : null;
+        if (model is String && !model.startsWith('<')) _modelId = model;
+      case 'rate_limit_event':
+        _quota = ChatQuota.fromRateLimitEvent(ev, asOf: chatNow()) ?? _quota;
+      case 'result':
+        final cost = ev['total_cost_usd'];
+        if (cost is num && cost.isFinite && cost >= 0) {
+          _costUsd = cost.toDouble();
+        }
+        final usage = ev['usage'];
+        if (usage is Map) {
+          int count(String key) {
+            final value = usage[key];
+            return value is int && value > 0 ? value : 0;
+          }
+
+          final input = count('input_tokens') +
+              count('cache_creation_input_tokens') +
+              count('cache_read_input_tokens');
+          final output = count('output_tokens');
+          if (input + output > 0) {
+            _tokensIn = (_tokensIn ?? 0) + input;
+            _tokensOut = (_tokensOut ?? 0) + output;
+          }
+        }
+        final usages = ev['modelUsage'];
+        final window = usages is Map
+            ? usages.values
+                  .whereType<Map>()
+                  .map((u) => u['contextWindow'])
+                  .whereType<int>()
+                  .firstOrNull
+            : null;
+        final c = _context;
+        if (window != null && window > 0 && c != null) {
+          _context = ChatContext(
+            tokens: c.tokens,
+            model: c.model,
+            reportedWindow: window,
+          );
+        }
+    }
+  }
+
   void _dispatch(
     Map<String, dynamic> ev, {
     required bool fromRelay,
     required bool transcript,
   }) {
+    if (!transcript) _stats(ev);
     switch (ev['type']) {
       case 'assistant':
         _assistant(ev);

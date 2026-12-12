@@ -46,11 +46,11 @@ env:
     text: "Send"
     waitToSettleTimeoutMs: 500
 - extendedWaitUntil:
-    visible: "(?s).*Context 85%.*"
+    visible: "(?s).*context 85%.*"
     timeout: 20000
 - assertVisible: "(?s).*Usage answer: done.*"
 - assertNotVisible: "(?s).*Conversation compacted.*"
-- assertNotVisible: "(?s).*Context compacted.*"
+- assertNotVisible: "(?s).*context compacted.*"
 - assertNotVisible: "(?s).*This session is being continued.*"
 - takeScreenshot: chat-compact-1-none
 
@@ -67,8 +67,8 @@ env:
 - assertNotVisible: "(?s).*E2E compact summary.*"
 # A summary drawn as a bubble would push the turn's answer off screen.
 - assertVisible: "(?s).*Compact answer: done.*"
-- assertVisible: "(?s).*Context compacted, counted at the next reply.*"
-- assertNotVisible: "(?s).*Context 85%.*"
+- assertVisible: "(?s).*context compacted, counted at the next reply.*"
+- assertNotVisible: "(?s).*context 85%.*"
 - takeScreenshot: chat-compact-2-marker
 
 # A tap shows the summary, drawn as Claude's answer; another hides it.
@@ -102,10 +102,10 @@ env:
     text: "Send"
     waitToSettleTimeoutMs: 500
 - extendedWaitUntil:
-    visible: "(?s).*Context 21%.*"
+    visible: "(?s).*context 21%.*"
     timeout: 20000
-- assertNotVisible: "(?s).*Context compacted.*"
-- assertNotVisible: "(?s).*Context 85%.*"
+- assertNotVisible: "(?s).*context compacted.*"
+- assertNotVisible: "(?s).*context 85%.*"
 - takeScreenshot: chat-compact-4-recount
 
 - tapOn: "(?s)Close .*Claude.*"

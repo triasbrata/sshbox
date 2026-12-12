@@ -29,6 +29,8 @@ import '../session/session_manager.dart';
 import '../session/terminal_session.dart' show uploadName;
 import '../telemetry/tap_log.dart';
 import 'chat_ask_card.dart';
+import 'composer_chips.dart';
+export 'composer_chips.dart' show ContextGauge;
 import 'code_languages.dart';
 import 'file_editor_page.dart'
     show
@@ -480,6 +482,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       level.chat.dispose();
     }
     _looking?.cancel();
+    _limitTimer?.cancel();
     _gone.complete();
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     widget.session.removeListener(_onChanged);
@@ -906,6 +909,22 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       unawaited(_editPrevious());
       return KeyEventResult.handled;
     }
+    // Shift+Tab goes to the next mode, as in Claude Code's own terminal. Not
+    // while the command list is open or an IME composes.
+    if (event is KeyDownEvent &&
+        // Some keyboards' Shift+Tab is a key of its own (ISO_Left_Tab), whose
+        // physical key is still Tab.
+        (event.logicalKey == LogicalKeyboardKey.tab ||
+            event.physicalKey == PhysicalKeyboardKey.tab) &&
+        HardwareKeyboard.instance.isShiftPressed &&
+        !HardwareKeyboard.instance.isControlPressed &&
+        !HardwareKeyboard.instance.isMetaPressed &&
+        !HardwareKeyboard.instance.isAltPressed &&
+        !_menuOpen.value &&
+        !_input.value.isComposingRangeValid) {
+      unawaited(_pickMode(nextMode(_chat.permission)));
+      return KeyEventResult.handled;
+    }
     if (event is KeyUpEvent ||
         (event.logicalKey != LogicalKeyboardKey.enter &&
             event.logicalKey != LogicalKeyboardKey.numpadEnter) ||
@@ -913,6 +932,66 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       return KeyEventResult.ignored;
     }
     return _enterKey();
+  }
+
+  /// Switches Claude's mode to [mode]: live where Claude takes it, by a
+  /// restart for Bypass, which always asks first.
+  Future<void> _pickMode(ChatPermission mode) async {
+    final chat = _chat;
+    if (mode == chat.permission) return;
+    if (!chat.canPickPermission) {
+      showToast(context, ClaudeChat.permissionReadOnlyHint);
+      return;
+    }
+    if (mode == ChatPermission.bypass &&
+        !await confirmBypass(
+          context,
+          restarts: chat.ready && !chat.composing,
+        )) {
+      return;
+    }
+    if (!mounted) return;
+    await chat.setPermission(mode);
+  }
+
+  Timer? _limitTimer;
+
+  /// `5-hour limit reached. Limit resets in 50m · weekly 41%`: the window the
+  /// event named as rejected is the highest, and the others follow.
+  String _limitLine(ClaudeChat chat, DateTime until) {
+    final windows = chat.quota?.windows ?? const [];
+    final hit = windows.isEmpty
+        ? null
+        : windows.reduce((a, b) => a.percent >= b.percent ? a : b);
+    final names = {'Session (5 h)': '5-hour', 'Weekly': 'Weekly'};
+    final others = [
+      for (final w in windows)
+        if (w != hit) '${(names[w.label] ?? w.label).toLowerCase()} ${w.percent.round()}%',
+    ];
+    return [
+      '${hit == null ? 'Plan' : names[hit.label] ?? hit.label} limit reached. '
+          'Limit resets in ${resetsIn(until, chatNow()) ?? 'a moment'}',
+      ...others,
+    ].join(' · ');
+  }
+
+  /// `2 sessions on dev-box`, from the sessions listing when it has been read.
+  String? _runningText() {
+    final agents = _listing.value.data;
+    if (agents == null) return null;
+    final n = agents.where((a) => a.live).length;
+    if (n == 0) return null;
+    return '$n session${n == 1 ? '' : 's'} on ${widget.session.host.displayName}';
+  }
+
+  /// Draws again once a reached limit has lifted, so the box opens by itself.
+  void _watchLimit(DateTime? until) {
+    _limitTimer?.cancel();
+    _limitTimer = null;
+    if (until == null) return;
+    _limitTimer = Timer(until.difference(chatNow()) + const Duration(seconds: 1), () {
+      if (mounted) setState(() {});
+    });
   }
 
   /// Goes back to the user's last message and puts it in the box.
@@ -1186,10 +1265,21 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     } else if (!connected) {
       _wasConnected = false;
     }
+    // A turn ended: what it used of the plan has moved, and Claude Code is
+    // asked once, as often as the minute allows, and only while the tab
+    // shows, so a chat in the background spawns nothing.
+    final working = _chat.progress != null;
+    final ended = _working && !working;
+    _working = working;
+    if (ended && TickerMode.valuesOf(context).enabled) {
+      unawaited(_chat.refreshQuota());
+    }
     setState(() {});
     _followTranscript();
     unawaited(_drainShared());
   }
+
+  bool _working = false;
 
   /// Notes where the session showing was left: as it is scrolled, since by
   /// the time the tab closes the list has already let go of its position.
@@ -1877,9 +1967,20 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     // queues behind whatever it is doing; to this chat's own Claude, only
     // between its turns.
     final open = !readOnly && (watching != null || chat.ready || composing);
+    // A plan limit that has been reached shuts the box until it lifts.
+    final limitUntil = chat.limitReachedUntil;
+    _watchLimit(limitUntil);
+    final limited = limitUntil != null;
     final canSend =
-        open && (watching != null || ((chat.ready || composing) && !chat.busy));
+        !limited &&
+        open &&
+        (watching != null || ((chat.ready || composing) && !chat.busy));
     _canSend = canSend;
+    final context_ = chat.context;
+    final contextFull =
+        context_ != null &&
+        !context_.recounting &&
+        context_.fraction >= InfoChip.warnFraction;
     final palette = TermulThemeData.of(context).palette;
     _input
       ..mono = terminalSettings.value.fontFamily
@@ -1912,6 +2013,22 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (limited)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: TuiText(
+                      _limitLine(chat, limitUntil),
+                      size: 12,
+                      tone: TuiTextTone.red,
+                    ),
+                  ),
+                if (contextFull && !limited)
+                  ContextFullBar(
+                    percent: (context_.fraction * 100).round(),
+                    onCompact: chat.canCompact
+                        ? () => unawaited(chat.compact())
+                        : null,
+                  ),
                 // A picture pasted goes in as a card rather than as nothing:
                 // see [_pastePicture]. The field's own menu Paste is offered
                 // only for text, and takes text — so it is replaced by one
@@ -1954,7 +2071,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       // and loses the focus, so what is typed then went
                       // nowhere; the text waits instead, and [open] gates only
                       // Send.
-                      enabled: !readOnly,
+                      enabled: !readOnly && !limited,
                       minLines: 1,
                       // Room for a short code block before it scrolls.
                       maxLines: 8,
@@ -1980,7 +2097,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           fontFamily: TermulFonts.mono,
                           color: TermulThemeData.of(context).palette.accent,
                         ),
-                        hintText: readOnly
+                        hintText: limited
+                            ? 'Limit resets in '
+                                  '${resetsIn(limitUntil, chatNow()) ?? 'a moment'}'
+                            : readOnly
                             ? 'Read-only: “${watching.name}” cannot be typed into '
                                   'from here'
                             : watching != null
@@ -2010,15 +2130,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   children: [
                     IconButton(
                       tooltip: 'Add a picture',
+                      // Compact: a phone's row also holds two chips and Send.
+                      visualDensity: VisualDensity.compact,
                       onPressed: readOnly ? null : _pickPictures,
                       icon: const Icon(Icons.add_photo_alternate_outlined),
                     ),
                     MenuButton<Object>(
                       tooltip: 'Chat settings',
                       onSelected: (choice) {
-                        if (choice is ChatPermission) {
-                          unawaited(chat.restart(permission: choice));
-                        } else if (choice == 'new') {
+                        if (choice == 'new') {
                           unawaited(_newChat());
                         } else if (choice == 'sessions') {
                           _showSessions(wide);
@@ -2040,13 +2160,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                             label: 'Sessions on this host',
                           ),
                         const TuiMenuDivider(),
-                        for (final mode in ChatPermission.values)
-                          TuiMenuItem(
-                            value: mode,
-                            label: mode.label,
-                            checked: chat.permission == mode,
-                          ),
-                        const TuiMenuDivider(),
                         const TuiMenuItem(
                           value: 'restart',
                           label: 'Restart Claude',
@@ -2061,7 +2174,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            if (chat.context != null) _UsageChip(chat: chat),
                             if (chat.composing && chat.watching == null)
                               Flexible(
                                 child: _FolderChip(
@@ -2070,8 +2182,38 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                   onTap: _chooseFolder,
                                 ),
                               ),
-                            Flexible(child: _ModelChip(chat: chat)),
-                            Flexible(child: _EffortChip(chat: chat)),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              flex: 2,
+                              child: ModeChip(
+                                mode: chat.permission,
+                                enabled: chat.canPickPermission,
+                                disabledHint:
+                                    ClaudeChat.permissionReadOnlyHint,
+                                onPick: (mode) => unawaited(_pickMode(mode)),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              flex: 3,
+                              child: InfoChip(
+                                listenable: Listenable.merge([chat, _listing]),
+                                info: () => ComposerInfo.fromChat(
+                                  chat,
+                                  title: widget.session.host.displayName,
+                                  running: _runningText(),
+                                ),
+                                onPickModel: (alias) =>
+                                    unawaited(chat.setModel(alias)),
+                                onPickEffort: (level) =>
+                                    unawaited(chat.setEffort(level)),
+                                onCompact: () => unawaited(chat.compact()),
+                                onOpen: () {
+                                  chat.probeSettings();
+                                  unawaited(chat.refreshQuota());
+                                },
+                              ),
+                            ),
                           ],
                         ),
                       ),
@@ -3776,471 +3918,6 @@ class _Checklist extends StatelessWidget {
   }
 }
 
-// TODO(termul): a rich anchored popover — hover, tap to pin, tap outside to
-// close — holding any widgets; TuiTooltip takes a String only, so this builds
-// its own from OverlayPortal and TuiBox. Asked of termul in sshbox#195.
-/// A ring in the box's control row, filling as the context is used and in the
-/// warning colour from 80% (its tooltip and label say "Context 45%"), and the
-/// popup it opens: context used out of the window with a bar and the model, the
-/// plan's usage with each reset, and when it was read. Hover opens it, a tap
-/// pins it open, and a tap anywhere else closes it. Everything the host said is
-/// drawn as plain text.
-class _UsageChip extends StatefulWidget {
-  const _UsageChip({required this.chat});
-
-  final ClaudeChat chat;
-
-  @override
-  State<_UsageChip> createState() => _UsageChipState();
-}
-
-class _UsageChipState extends State<_UsageChip> {
-  final _link = LayerLink();
-  bool _working = false;
-  bool _ring = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _working = widget.chat.progress != null;
-    widget.chat.addListener(_onChat);
-  }
-
-  @override
-  void dispose() {
-    widget.chat.removeListener(_onChat);
-    super.dispose();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    // Hidden under the pointer, the chat gets no exit: the popup goes with it,
-    // and is not there again when the tab comes back.
-    if (!TickerMode.valuesOf(context).enabled && (_hover || _pinned)) {
-      _hover = false;
-      _pinned = false;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _portal.isShowing) _portal.hide();
-      });
-    }
-  }
-
-  /// A turn ended: what it used of the plan has moved, and Claude Code is
-  /// asked once, as often as the minute allows — and only while the tab shows,
-  /// so a chat in the background spawns nothing.
-  void _onChat() {
-    final working = widget.chat.progress != null;
-    final ended = _working && !working;
-    _working = working;
-    if (ended && mounted && TickerMode.valuesOf(context).enabled) {
-      unawaited(widget.chat.refreshQuota());
-    }
-  }
-
-  final _portal = OverlayPortalController();
-  bool _hover = false;
-  bool _pinned = false;
-
-  bool get _shown => _hover || _pinned;
-
-  void _sync() {
-    if (_shown) {
-      if (!_portal.isShowing) _portal.show();
-      // The first look at it asks for the plan's usage, if a minute has
-      // passed since anyone did.
-      unawaited(widget.chat.refreshQuota());
-    } else if (_portal.isShowing) {
-      _portal.hide();
-    }
-  }
-
-  static const _months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
-
-  static String _two(int n) => n.toString().padLeft(2, '0');
-
-  /// A moment in the device's own time: `Oct 2, 15:59`, or just `15:59` today.
-  static String _local(DateTime at, DateTime now) {
-    final local = at.toLocal();
-    final time = '${_two(local.hour)}:${_two(local.minute)}';
-    final today =
-        local.year == now.year &&
-        local.month == now.month &&
-        local.day == now.day;
-    return today ? time : '${_months[local.month - 1]} ${local.day}, $time';
-  }
-
-  static String _count(int tokens) => ChatProgress.count(tokens);
-
-  /// What the popup keeps from the screen's edges.
-  static const double _margin = 8;
-
-  @override
-  Widget build(BuildContext context) {
-    final context_ = widget.chat.context!;
-    final percent = (context_.fraction * 100).round();
-    final warn = context_.fraction >= 0.8;
-    // Compacted: no count until the next request, and an empty ring.
-    final label = context_.recounting
-        ? 'Context compacted, counted at the next reply'
-        : 'Context $percent%';
-    // A node of its own around the portal: the popup's rows are its children
-    // in traversal order, the order Android exports. Without one, the portal's
-    // link to its popup merged into a neighbour's node, and on Android the
-    // popup was drawn but missing from the accessibility tree.
-    return Semantics(
-      container: true,
-      explicitChildNodes: true,
-      child: CompositedTransformTarget(
-        link: _link,
-        child: OverlayPortal(
-          controller: _portal,
-          overlayChildBuilder: (overlay) {
-            // Over the gauge, its right edge on the gauge's, and moved right as
-            // far as it takes to stay on screen: on a phone the gauge sits near
-            // the middle, and the popup ran off the left edge.
-            final screen = MediaQuery.sizeOf(overlay).width;
-            final width = math.min(_UsagePopup.maxWidth, screen - 2 * _margin);
-            final box = context.findRenderObject() as RenderBox?;
-            var shift = 0.0;
-            if (box != null && box.hasSize) {
-              final right = box.localToGlobal(Offset(box.size.width, 0)).dx;
-              shift = math.min(
-                math.max(0.0, _margin - (right - width)),
-                math.max(0.0, screen - _margin - right),
-              );
-            }
-            return CompositedTransformFollower(
-              link: _link,
-              targetAnchor: Alignment.topRight,
-              followerAnchor: Alignment.bottomRight,
-              offset: Offset(shift, 0),
-              child: Align(
-                alignment: Alignment.bottomRight,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: width),
-                  child: _UsagePopup(
-                    chat: widget.chat,
-                    local: _local,
-                    count: _count,
-                  ),
-                ),
-              ),
-            );
-          },
-          child: TapRegion(
-            onTapOutside: (_) {
-              if (_pinned) {
-                _pinned = false;
-                _sync();
-              }
-            },
-            child: MouseRegion(
-              onEnter: (_) {
-                _hover = true;
-                _sync();
-              },
-              onExit: (_) {
-                _hover = false;
-                _sync();
-              },
-              child: FocusableActionDetector(
-                onShowFocusHighlight: (on) => setState(() => _ring = on),
-                // Enter and Space open and close the popup, as a tap does.
-                actions: {
-                  ActivateIntent: CallbackAction<ActivateIntent>(
-                    onInvoke: (_) {
-                      _pinned = !_pinned;
-                      _sync();
-                      return null;
-                    },
-                  ),
-                },
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () {
-                    _pinned = !_pinned;
-                    _sync();
-                  },
-                  child: Semantics(
-                    container: true,
-                    button: true,
-                    label: context_.recounting
-                        ? '$label. Usage details'
-                        : '$label used. Usage details',
-                    excludeSemantics: true,
-                    child: TuiTooltip(
-                      message: label,
-                      excludeFromSemantics: true,
-                      child: DecoratedBox(
-                        key: const ValueKey('gauge-focus'),
-                        // Where keyboard focus is, in termul's accent.
-                        decoration: BoxDecoration(
-                          border: _ring
-                              ? Border.all(
-                                  color: TermulThemeData.of(context)
-                                      .palette
-                                      .accent,
-                                )
-                              : null,
-                        ),
-                        child: SizedBox(
-                          width: 32,
-                          height: 32,
-                          child: Center(
-                            child: ContextGauge(
-                              fraction: context_.fraction,
-                              warn: warn,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// A ring that fills as the context window is used, in the warning colour
-/// from 80%.
-class ContextGauge extends StatelessWidget {
-  const ContextGauge({super.key, required this.fraction, required this.warn});
-
-  final double fraction;
-  final bool warn;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    return CustomPaint(
-      size: const Size.square(18),
-      painter: _GaugePainter(
-        fraction: fraction.clamp(0.0, 1.0),
-        track: p.border,
-        fill: warn ? p.yellow : p.dim,
-      ),
-    );
-  }
-}
-
-class _GaugePainter extends CustomPainter {
-  const _GaugePainter({
-    required this.fraction,
-    required this.track,
-    required this.fill,
-  });
-
-  final double fraction;
-  final Color track;
-  final Color fill;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = (Offset.zero & size).deflate(1.5);
-    final stroke = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 3;
-    canvas.drawArc(rect, 0, math.pi * 2, false, stroke..color = track);
-    canvas.drawArc(
-      rect,
-      -math.pi / 2,
-      math.pi * 2 * fraction,
-      false,
-      stroke..color = fill,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_GaugePainter old) =>
-      old.fraction != fraction || old.track != track || old.fill != fill;
-}
-
-// TODO(termul): a compact select chip that opens a menu; TuiSelect is a
-// full-width field and TuiMenuButton a fixed 36 dp glyph, so this is an
-// InkWell over termul's own showTuiMenu and TuiText.
-/// The session's model by its short name (`Opus 5.5`), and the choice of
-/// another: the CLI's aliases for a new chat and for this chat's own Claude;
-/// for a session watched on the host the name only, with the hint why.
-class _ModelChip extends StatelessWidget {
-  const _ModelChip({required this.chat});
-
-  final ClaudeChat chat;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final starting = chat.modelStarting;
-    final can = chat.canPickModel && !starting;
-    final name = chat.modelName;
-    final label = name ?? 'Model';
-    return Builder(
-      builder: (chipContext) => TuiTooltip(
-        message: can
-            ? 'Model: $label'
-            : starting
-            ? 'Claude is starting; pick a model once it is up.'
-            : ClaudeChat.modelReadOnlyHint,
-        excludeFromSemantics: true,
-        child: Semantics(
-          container: true,
-          button: can,
-          label: 'Model $label',
-          hint: can
-              ? null
-              : starting
-              ? 'Claude is starting; pick a model once it is up.'
-              : ClaudeChat.modelReadOnlyHint,
-          excludeSemantics: true,
-          child: InkWell(
-            hoverColor: p.selection,
-            onTap: can
-                ? () async {
-                    final picked = await showTuiMenu<String>(
-                      context,
-                      anchor: chipContext,
-                      entries: [
-                        for (final model in ChatModel.choices)
-                          TuiMenuItem(
-                            value: model.alias,
-                            label: model.label,
-                            checked:
-                                (chat.modelAlias ?? ChatModel.defaultAlias) ==
-                                model.alias,
-                          ),
-                      ],
-                    );
-                    if (picked != null) unawaited(chat.setModel(picked));
-                  }
-                : starting
-                ? null
-                : () => showToast(context, ClaudeChat.modelReadOnlyHint),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 32, maxWidth: 120),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                child: Center(
-                  widthFactor: 1,
-                  child: TuiText(
-                    can ? '$label ▾' : label,
-                    size: 12,
-                    tone: TuiTextTone.dim,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// TODO(termul): a compact chip that opens a picker; see _ModelChip.
-/// The effort level picked (`Effort high`), and the choice of another, built
-/// as [_ModelChip] is: for a session watched on the host it types `/effort`,
-/// and one that is read-only from here shows the level only, with the hint.
-class _EffortChip extends StatelessWidget {
-  const _EffortChip({required this.chat});
-
-  final ClaudeChat chat;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final starting = chat.modelStarting;
-    final can = chat.canPickEffort && !starting;
-    final level = chat.effort;
-    final label = level == null ? 'Effort' : 'Effort $level';
-    const waiting = 'Claude is starting; pick an effort once it is up.';
-    return Builder(
-      builder: (chipContext) => TuiTooltip(
-        message: can
-            ? [label, ?chat.effortHint].join('. ')
-            : starting
-            ? waiting
-            : ClaudeChat.effortReadOnlyHint,
-        excludeFromSemantics: true,
-        child: Semantics(
-          container: true,
-          button: can,
-          label: label,
-          hint: can
-              ? chat.effortHint
-              : starting
-              ? waiting
-              : ClaudeChat.effortReadOnlyHint,
-          excludeSemantics: true,
-          child: InkWell(
-            hoverColor: p.selection,
-            onTap: can
-                ? () async {
-                    final picked = await showTuiMenu<String>(
-                      context,
-                      anchor: chipContext,
-                      entries: [
-                        TuiMenuItem(
-                          value: ChatEffort.defaultLabel,
-                          label: ChatEffort.defaultLabel,
-                          checked: level == null,
-                        ),
-                        for (final l in ChatEffort.levels)
-                          TuiMenuItem(value: l, label: l, checked: level == l),
-                      ],
-                    );
-                    if (picked == null) return;
-                    unawaited(
-                      chat.setEffort(
-                        picked == ChatEffort.defaultLabel ? null : picked,
-                      ),
-                    );
-                  }
-                : starting
-                ? null
-                : () => showToast(context, ClaudeChat.effortReadOnlyHint),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 32, maxWidth: 120),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                child: Center(
-                  widthFactor: 1,
-                  child: TuiText(
-                    can ? '$label ▾' : label,
-                    size: 12,
-                    tone: TuiTextTone.dim,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 // TODO(termul): a compact chip that opens a picker; see _ModelChip.
 /// The folder a new chat will start in, in the composer's row: the last part
 /// of its path, in the warning colour when Claude Code will refuse it.
@@ -4687,116 +4364,6 @@ class _SessionRail extends StatelessWidget {
       ),
     );
   }
-}
-
-class _UsagePopup extends StatelessWidget {
-  const _UsagePopup({
-    required this.chat,
-    required this.local,
-    required this.count,
-  });
-
-  final ClaudeChat chat;
-  final String Function(DateTime, DateTime) local;
-  final String Function(int) count;
-
-  /// Its widest, on a screen with room for it.
-  static const double maxWidth = 300;
-
-  /// Redrawn every second while it is open, so how old the plan's reading is
-  /// keeps up with the clock without the page behind it being redrawn.
-  @override
-  Widget build(BuildContext context) => StreamBuilder<void>(
-    stream: Stream<void>.periodic(const Duration(seconds: 1)),
-    builder: (context, _) => _body(),
-  );
-
-  Widget _body() => ListenableBuilder(
-    listenable: chat,
-    builder: (context, _) {
-      final used = chat.context;
-      final quota = chat.quota;
-      final now = chatNow();
-      Widget bar(double fraction) => Padding(
-        padding: const EdgeInsets.only(top: 3, bottom: 6),
-        child: TuiProgressBar(
-          value: fraction.clamp(0.0, 1.0),
-          height: 4,
-          tone: fraction >= 0.8
-              ? TuiProgressTone.danger
-              : TuiProgressTone.accent,
-        ),
-      );
-      Widget row(
-        String text, {
-        TuiTextTone tone = TuiTextTone.normal,
-        bool bold = false,
-      }) => TuiText(
-        text,
-        size: 11,
-        tone: tone,
-        bold: bold,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-      );
-      final age = quota == null ? null : now.difference(quota.asOf);
-      return ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: maxWidth),
-        child: TuiBox(
-          expanded: false,
-          title: 'Usage',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (used != null && used.recounting) ...[
-                row('Context  compacted', bold: true),
-                row('Counted again at the next reply', tone: TuiTextTone.dim),
-                if (used.model != null) row(used.model!, tone: TuiTextTone.dim),
-                const SizedBox(height: 6),
-              ] else if (used != null) ...[
-                row(
-                  'Context  ${count(used.tokens)} / ${count(used.window)} '
-                  '(${(used.fraction * 100).round()}%)',
-                  bold: used.fraction >= 0.8,
-                ),
-                bar(used.fraction),
-                if (used.model != null) row(used.model!, tone: TuiTextTone.dim),
-                const SizedBox(height: 6),
-              ],
-              if (quota != null)
-                for (final window in quota.windows) ...[
-                  row('${window.label}  ${window.percent.round()}% used'),
-                  bar(window.percent / 100),
-                  if (window.resetsAt != null)
-                    row(
-                      'resets ${local(window.resetsAt!, now)}',
-                      tone: TuiTextTone.dim,
-                    )
-                  else if (window.resetsText != null)
-                    row('resets ${window.resetsText}', tone: TuiTextTone.dim),
-                ]
-              else
-                row(
-                  chat.quotaNotReported
-                      ? "Claude Code didn't report plan usage."
-                      : 'Reading plan usage…',
-                  tone: TuiTextTone.dim,
-                ),
-              if (quota != null) ...[
-                const SizedBox(height: 4),
-                row(
-                  'as of ${local(quota.asOf, now)}'
-                  '${age! >= ClaudeChat.quotaEvery * 2 ? ' · ${age.inMinutes} min ago' : ''}',
-                  tone: TuiTextTone.dim,
-                ),
-              ],
-            ],
-          ),
-        ),
-      );
-    },
-  );
 }
 
 /// The line under the chat while a turn runs, shaped on Claude Code's own:

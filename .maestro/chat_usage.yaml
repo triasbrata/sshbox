@@ -45,25 +45,31 @@ env:
     text: "Send"
     waitToSettleTimeoutMs: 500
 
-# The last request carried 170,000 of 200,000.
+# The last request carried 170,000 of 200,000: the chip's label says so, and
+# the bar over the box offers Compact from 85%.
 - extendedWaitUntil:
-    visible: "(?s).*Context 85%.*"
+    visible: "(?s).*context 85%.*"
     timeout: 20000
+- assertVisible: "(?s).*Context 85% full.*"
 - takeScreenshot: chat-usage-chip
 
-# A tap opens the popup: the context and its model, then the plan as printed.
-- tapOn: "(?s).*Context 85%.*"
+# A tap opens the details, a sheet on a phone: the context and its model, then
+# the plan as printed.
+- tapOn: "(?s)Session:.*context 85%.*"
 - extendedWaitUntil:
-    visible: "(?s).*Context.*170k / 200k \\(85%\\).*"
+    visible: "170k of 200k"
     timeout: 15000
 - assertVisible: "(?s).*claude-opus-5-5.*"
 - extendedWaitUntil:
-    visible: "(?s).*Current session.*65% used.*"
+    visible: "Current session"
     timeout: 20000
-- assertVisible: "(?s).*Current week \\(all models\\).*28% used.*"
+- assertVisible: "65%"
+- assertVisible: "(?s).*Current week \\(all models\\).*"
+- assertVisible: "28%"
 - assertVisible: "(?s).*resets Oct 2, 3:59pm \\(Asia/Example\\).*"
 - assertVisible: "(?s).*as of .*"
 - takeScreenshot: chat-usage-popup
+- back
 
 - tapOn: "(?s)Close .*Claude.*"
 - tapOn: "Close ${HOST_LABEL}.*"

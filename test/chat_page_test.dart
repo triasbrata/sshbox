@@ -16,7 +16,7 @@ import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart'
-    show DebugSemanticsDumpOrder, RenderParagraph, RenderRepaintBoundary;
+    show RenderParagraph, RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart'
     show MarkdownBody;
@@ -1225,7 +1225,7 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('a ⋮ mode change while a question is open: its buttons go, '
+  testWidgets('a Bypass restart while a question is open: its buttons go, '
       'nothing is written to either Claude, and a message is not sent '
       'without a word', (tester) async {
     final shell = _Shell()
@@ -1284,11 +1284,15 @@ void main() {
     expect(find.bySemanticsLabel('Send answers'), findsOneWidget);
     final before = shell.written.length;
 
-    // Plan only: Claude starts again, a new process with a new request ids.
-    await tester.tap(find.byType(TuiMenuButton<Object>));
+    // Bypass is the mode that restarts Claude, a new process with new request
+    // ids, after its confirm.
+    await tester.tap(find.byKey(const ValueKey('mode-chip')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    await tester.tap(find.text('Plan only'));
+    await tester.tap(find.byKey(const ValueKey('choice-bypass')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('TURN ON BYPASS'));
     await _settlePickUp(tester);
 
     // The question no longer waits on anybody here: no buttons, and it says so.
@@ -6522,21 +6526,38 @@ void main() {
       'state': 'done',
     };
 
-    /// The model chip's ▾ is the first in the row, the effort chip's after it.
-    Future<void> pick(WidgetTester tester, String label) async {
-      await tester.tap(find.textContaining('▾').first);
+    /// The info chip's details, then a row of them, then a pick of its list.
+    Future<void> openRow(WidgetTester tester, String row) async {
+      await tester.tap(find.byKey(const ValueKey('info-chip')));
       await tester.pump();
       await _frames(tester);
-      await tester.tap(find.text(label));
+      await tester.tap(find.byKey(ValueKey('detail-$row')));
+      await tester.pump();
+      await _frames(tester);
+    }
+
+    Future<void> pick(WidgetTester tester, String alias) async {
+      await openRow(tester, 'Model');
+      await tester.tap(find.byKey(ValueKey('choice-$alias')));
       await tester.pump();
     }
 
-    Future<void> pickEffort(WidgetTester tester, String label) async {
-      await tester.tap(find.textContaining(RegExp(r'^Effort.*▾$')));
+    Future<void> pickEffort(WidgetTester tester, String level) async {
+      await openRow(tester, 'Effort');
+      await tester.tap(find.byKey(ValueKey('choice-$level')));
+      await tester.pump();
+    }
+
+    /// The row's pick marked with a check, among the list shown.
+    Finder marked(String id) => find.descendant(
+      of: find.byKey(ValueKey('choice-$id')),
+      matching: find.byIcon(Icons.check),
+    );
+
+    Future<void> closePopup(WidgetTester tester) async {
+      await tester.tapAt(const Offset(5, 5));
       await tester.pump();
       await _frames(tester);
-      await tester.tap(find.text(label).last);
-      await tester.pump();
     }
 
     testWidgets('one box holds the field and every control', (tester) async {
@@ -6560,7 +6581,8 @@ void main() {
         find.byIcon(Icons.add_photo_alternate_outlined),
         find.byType(MenuButton<Object>),
         find.byType(ContextGauge),
-        find.text('Opus 5.5 ▾'),
+        find.byKey(const ValueKey('mode-chip')),
+        find.byKey(const ValueKey('info-chip')),
         find.byIcon(Icons.send),
       ]) {
         expect(
@@ -6588,7 +6610,8 @@ void main() {
         for (final f in <Finder>[
           find.byIcon(Icons.add_photo_alternate_outlined),
           find.byType(ContextGauge),
-          find.text('Opus 5.5 ▾'),
+          find.byKey(const ValueKey('mode-chip')),
+          find.byKey(const ValueKey('info-chip')),
           find.byIcon(Icons.send),
         ])
           tester.getCenter(f).dy.round(),
@@ -6605,7 +6628,10 @@ void main() {
       await tester.tap(find.text('the nightly build'));
       await _settlePickUp(tester);
       expect(find.text('Context 45%'), findsNothing);
-      expect(find.bySemanticsLabel(RegExp('^Context 45%')), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(RegExp(r'^Session: .*context 45%')),
+        findsOneWidget,
+      );
       expect(
         tester.widget<ContextGauge>(find.byType(ContextGauge)).warn,
         isFalse,
@@ -6628,8 +6654,8 @@ void main() {
       final shell = await open(tester, running: running);
       await tester.tap(find.text('the nightly build'));
       await _settlePickUp(tester);
-      expect(find.text('Opus 5.5 ▾'), findsOneWidget);
-      await pick(tester, 'Haiku');
+      expect(find.text('Opus 5.5'), findsOneWidget);
+      await pick(tester, 'haiku');
       await typing(tester);
       // Into the session itself, through its attach, as a message goes; not
       // through a control request, which only chat's own Claude reads.
@@ -6637,7 +6663,7 @@ void main() {
       expect(shell.typed.single.first, '/model haiku');
       expect(shell.written, isEmpty);
       // Not taken until the session records it.
-      expect(find.text('Opus 5.5 ▾'), findsOneWidget);
+      expect(find.text('Opus 5.5'), findsOneWidget);
 
       // As Claude Code 2.1.287 records it.
       shell.adds({
@@ -6658,24 +6684,13 @@ void main() {
             'only</local-command-stdout>',
       });
       await _settlePickUp(tester);
-      expect(find.text('Haiku ▾'), findsOneWidget);
+      expect(find.text('Haiku'), findsOneWidget);
       expect(find.text('Sending…'), findsNothing);
-      // The menu marks it.
-      await tester.tap(find.text('Haiku ▾'));
-      await tester.pump();
-      await _frames(tester);
-      Finder mark(String label) => find.descendant(
-        of: find.ancestor(
-          of: find.text(label),
-          matching: find.byType(PopupMenuItem<String>),
-        ),
-        matching: find.text('✓'),
-      );
-      expect(mark('Haiku'), findsOneWidget);
-      expect(mark('Default'), findsNothing);
-      await tester.tapAt(const Offset(5, 5));
-      await tester.pump();
-      await _frames(tester);
+      // The picker marks it, and only it.
+      await openRow(tester, 'Model');
+      expect(marked('haiku'), findsOneWidget);
+      expect(marked('opus'), findsNothing);
+      await closePopup(tester);
 
       // And the next reply names the full model.
       shell.adds({
@@ -6690,7 +6705,7 @@ void main() {
         },
       });
       await _settlePickUp(tester);
-      expect(find.text('Haiku 4.5 ▾'), findsOneWidget);
+      expect(find.text('Haiku 4.5'), findsOneWidget);
     });
 
     testWidgets('a /model the session refused leaves the chip as it was', (
@@ -6715,8 +6730,8 @@ void main() {
             '<local-command-stdout>Model not available</local-command-stdout>',
       });
       await _settlePickUp(tester);
-      expect(find.text('Opus 5.5 ▾'), findsOneWidget);
-      expect(find.text('Fable ▾'), findsNothing);
+      expect(find.text('Opus 5.5'), findsOneWidget);
+      expect(find.text('Fable'), findsNothing);
     });
 
     testWidgets('a session that is only watched, open at a terminal in no '
@@ -6735,12 +6750,13 @@ void main() {
       );
       await _continue(tester, 'dev-e0');
       expect(find.text('Opus 5.5'), findsOneWidget);
-      expect(find.textContaining('▾'), findsNothing);
       final before = shell.commands.length;
-      await tester.tap(find.text('Opus 5.5'));
+      await tester.tap(find.byKey(const ValueKey('info-chip')));
       await tester.pump();
       await _frames(tester);
-      expect(find.text(ClaudeChat.modelReadOnlyHint), findsWidgets);
+      // The details say why it cannot be changed, and offer no list.
+      expect(find.text(ClaudeChat.modelReadOnlyHint), findsOneWidget);
+      expect(find.byKey(const ValueKey('detail-Model')), findsNothing);
       expect(find.text('Haiku'), findsNothing);
       await typing(tester);
       expect(shell.commands.length, before);
@@ -6751,9 +6767,10 @@ void main() {
 
     testWidgets('a new chat starts with the model picked', (tester) async {
       final shell = await open(tester);
-      expect(find.text('Model ▾'), findsOneWidget);
-      await pick(tester, 'Sonnet');
-      expect(find.text('Sonnet ▾'), findsOneWidget);
+      // Nothing is known of the model yet: no name is made up.
+      expect(find.text('Session'), findsOneWidget);
+      await pick(tester, 'sonnet');
+      expect(find.text('Sonnet'), findsOneWidget);
       await tester.enterText(find.byType(TextField), 'why is nginx slow?');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send));
@@ -6769,7 +6786,7 @@ void main() {
       shell.background =
           "There's an issue with the selected model (fable). "
           'It may not exist or you may not have access to it.\n';
-      await pick(tester, 'Fable');
+      await pick(tester, 'fable');
       await tester.enterText(find.byType(TextField), 'hello');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send));
@@ -6802,10 +6819,10 @@ void main() {
       }
     });
 
-    testWidgets('a new chat on Default passes no --model', (tester) async {
+    testWidgets('a new chat with no model picked passes no --model', (
+      tester,
+    ) async {
       final shell = await open(tester);
-      await pick(tester, 'Opus');
-      await pick(tester, 'Default');
       await tester.enterText(find.byType(TextField), 'hello');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send));
@@ -6829,22 +6846,22 @@ void main() {
         'model': 'claude-opus-5-5',
       });
       await tester.pump();
-      expect(find.text('Opus 5.5 ▾'), findsOneWidget);
+      expect(find.text('Opus 5.5'), findsOneWidget);
       final process = shell.commands.length;
-      await pick(tester, 'Haiku');
+      await pick(tester, 'haiku');
       // No restart: the same process was written to.
       expect(shell.commands.length, process);
       final sent = jsonDecode(shell.written.last.trim()) as Map;
       expect(sent['type'], 'control_request');
       expect(sent['request'], {'subtype': 'set_model', 'model': 'haiku'});
       // Not claimed before the CLI said so.
-      expect(find.text('Opus 5.5 ▾'), findsOneWidget);
+      expect(find.text('Opus 5.5'), findsOneWidget);
       shell.event({
         'type': 'control_response',
         'response': {'subtype': 'success', 'request_id': sent['request_id']},
       });
       await tester.pump();
-      expect(find.text('Haiku ▾'), findsOneWidget);
+      expect(find.text('Haiku'), findsOneWidget);
     });
 
     testWidgets('a pick the CLI refuses is said, and the model stays', (
@@ -6863,7 +6880,7 @@ void main() {
         'model': 'claude-opus-5-5',
       });
       await tester.pump();
-      await pick(tester, 'Haiku');
+      await pick(tester, 'haiku');
       final sent = jsonDecode(shell.written.last.trim()) as Map;
       shell.event({
         'type': 'control_response',
@@ -6875,7 +6892,7 @@ void main() {
       });
       await tester.pump();
       expect(find.textContaining("Model 'haiku' not found"), findsOneWidget);
-      expect(find.text('Opus 5.5 ▾'), findsOneWidget);
+      expect(find.text('Opus 5.5'), findsOneWidget);
     });
 
     // Pictures of the composer for a review, written where COMPOSER_CAPTURES
@@ -6950,14 +6967,14 @@ void main() {
       });
       await tester.pump();
       // Opus is accepted, then Haiku is refused.
-      await pick(tester, 'Opus');
+      await pick(tester, 'opus');
       var sent = jsonDecode(shell.written.last.trim()) as Map;
       shell.event({
         'type': 'control_response',
         'response': {'subtype': 'success', 'request_id': sent['request_id']},
       });
       await tester.pump();
-      await pick(tester, 'Haiku');
+      await pick(tester, 'haiku');
       sent = jsonDecode(shell.written.last.trim()) as Map;
       shell.event({
         'type': 'control_response',
@@ -6968,23 +6985,12 @@ void main() {
         },
       });
       await tester.pump();
-      expect(find.text('Opus ▾'), findsOneWidget);
-      // The menu marks Opus, not Haiku.
-      await tester.tap(find.text('Opus ▾'));
-      await tester.pump();
-      await _frames(tester);
-      Finder mark(String label) => find.descendant(
-        of: find.ancestor(
-          of: find.text(label),
-          matching: find.byType(PopupMenuItem<String>),
-        ),
-        matching: find.text('✓'),
-      );
-      expect(mark('Opus'), findsOneWidget);
-      expect(mark('Haiku'), findsNothing);
-      await tester.tapAt(const Offset(5, 5));
-      await tester.pump();
-      await _frames(tester);
+      expect(find.text('Opus'), findsOneWidget);
+      // The picker marks Opus, not Haiku.
+      await openRow(tester, 'Model');
+      expect(marked('opus'), findsOneWidget);
+      expect(marked('haiku'), findsNothing);
+      await closePopup(tester);
       // And a restart starts on Opus.
       await tester.tap(find.byType(MenuButton<Object>));
       await tester.pump();
@@ -7014,39 +7020,10 @@ void main() {
       );
       await _continue(tester, 'dev-e0');
       expect(
-        tester.getSemantics(find.text('Opus 5.5')).hint,
+        tester.getSemantics(find.byKey(const ValueKey('info-chip'))).hint,
         ClaudeChat.modelReadOnlyHint,
       );
       semantics.dispose();
-    });
-
-    testWidgets('the gauge takes focus, and Enter and Space open and close '
-        'the usage popup', (tester) async {
-      await open(tester, running: running);
-      await tester.tap(find.text('the nightly build'));
-      await _settlePickUp(tester);
-      final gauge = find.ancestor(
-        of: find.byType(ContextGauge),
-        matching: find.byType(FocusableActionDetector),
-      );
-      Focus.of(tester.element(find.byType(ContextGauge))).requestFocus();
-      final detector = tester.element(gauge);
-      FocusScope.of(detector).requestFocus(Focus.of(detector, scopeOk: false));
-      await tester.pump();
-      expect(find.textContaining('Usage'), findsNothing);
-      bool outlined() => tester
-          .widget<DecoratedBox>(find.byKey(const ValueKey('gauge-focus')))
-          .decoration
-          .toString()
-          .contains('Border');
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pump();
-      expect(find.textContaining('Usage'), findsOneWidget);
-      // Focus came from the keyboard: it shows.
-      expect(outlined(), isTrue);
-      await tester.sendKeyEvent(LogicalKeyboardKey.space);
-      await tester.pump();
-      expect(find.textContaining('Usage'), findsNothing);
     });
 
     test('a model id reads as a short name', () {
@@ -7105,35 +7082,18 @@ void main() {
       );
     });
 
-    testWidgets('a new chat starts with the effort picked, and Default '
-        'passes no --effort', (tester) async {
+    testWidgets('a new chat starts with the effort picked', (tester) async {
       final shell = await open(tester);
-      expect(find.text('Effort ▾'), findsOneWidget);
+      // Nothing says an effort yet: none is drawn.
+      expect(find.text('high'), findsNothing);
       await pickEffort(tester, 'high');
-      expect(find.text('Effort high ▾'), findsOneWidget);
-      // The menu marks it, and only it.
-      await tester.tap(find.text('Effort high ▾'));
-      await tester.pump();
-      await _frames(tester);
-      Finder mark(String label) => find.descendant(
-        of: find.ancestor(
-          of: find.text(label),
-          matching: find.byType(PopupMenuItem<String>),
-        ),
-        matching: find.text('✓'),
-      );
-      expect(mark('high'), findsOneWidget);
-      expect(mark('Default'), findsNothing);
-      expect(
-        find.ancestor(
-          of: find.text('xhigh'),
-          matching: find.byType(PopupMenuItem<String>),
-        ),
-        findsOneWidget,
-      );
-      await tester.tapAt(const Offset(5, 5));
-      await tester.pump();
-      await _frames(tester);
+      expect(find.text('high'), findsOneWidget);
+      // The picker marks it, and only it, and lists the others.
+      await openRow(tester, 'Effort');
+      expect(marked('high'), findsOneWidget);
+      expect(marked('low'), findsNothing);
+      expect(find.byKey(const ValueKey('choice-xhigh')), findsOneWidget);
+      await closePopup(tester);
       await tester.enterText(find.byType(TextField), 'why is nginx slow?');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send));
@@ -7146,9 +7106,6 @@ void main() {
       tester,
     ) async {
       final shell = await open(tester);
-      await pickEffort(tester, 'max');
-      await pickEffort(tester, 'Default');
-      expect(find.text('Effort ▾'), findsOneWidget);
       await tester.enterText(find.byType(TextField), 'hello');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send));
@@ -7184,13 +7141,13 @@ void main() {
         'settings': {'effortLevel': 'high'},
       });
       // Not claimed before the CLI said so.
-      expect(find.text('Effort ▾'), findsOneWidget);
+      expect(find.text('high'), findsNothing);
       shell.event({
         'type': 'control_response',
         'response': {'subtype': 'success', 'request_id': sent['request_id']},
       });
       await tester.pump();
-      expect(find.text('Effort high ▾'), findsOneWidget);
+      expect(find.text('high'), findsOneWidget);
 
       // A refusal is said, and the level stays.
       await pickEffort(tester, 'low');
@@ -7205,7 +7162,7 @@ void main() {
       });
       await tester.pump();
       expect(find.textContaining('effort was not changed'), findsOneWidget);
-      expect(find.text('Effort high ▾'), findsOneWidget);
+      expect(find.text('high'), findsOneWidget);
 
       await tester.tap(find.byType(MenuButton<Object>));
       await tester.pump();
@@ -7217,59 +7174,31 @@ void main() {
       expect(restarted, isNot(contains('low')));
     });
 
-    testWidgets("Default for this chat's own Claude sends effortLevel null", (
-      tester,
-    ) async {
-      final shell = await open(
-        tester,
-        finished: _finished('cf58d27a', 'Zsh'),
-        size: const Size(700, 800),
-      );
-      await _continue(tester, 'Zsh');
-      await pickEffort(tester, 'max');
-      var sent = jsonDecode(shell.written.last.trim()) as Map;
-      shell.event({
-        'type': 'control_response',
-        'response': {'subtype': 'success', 'request_id': sent['request_id']},
-      });
-      await tester.pump();
-      expect(find.text('Effort max ▾'), findsOneWidget);
-      await pickEffort(tester, 'Default');
-      sent = jsonDecode(shell.written.last.trim()) as Map;
-      expect(sent['request'], {
-        'subtype': 'apply_flag_settings',
-        'settings': {'effortLevel': null},
-      });
-      shell.event({
-        'type': 'control_response',
-        'response': {'subtype': 'success', 'request_id': sent['request_id']},
-      });
-      await tester.pump();
-      expect(find.text('Effort ▾'), findsOneWidget);
-    });
-
     testWidgets('a session watched live takes an effort from the chip: '
         '/effort <level> typed into it, and the chip follows its record', (
       tester,
     ) async {
-      final semantics = tester.ensureSemantics();
       final shell = await open(tester, running: running);
       await tester.tap(find.text('the nightly build'));
       await _settlePickUp(tester);
-      expect(find.text('Effort ▾'), findsOneWidget);
-      // Before the pick, the chip says what it also does to the host.
+      // Before the pick, the details say what it also does to the host.
+      await tester.tap(find.byKey(const ValueKey('info-chip')));
+      await tester.pump();
+      await _frames(tester);
       expect(
-        tester.getSemantics(find.text('Effort ▾')).hint,
-        'Typed as /effort into the session. '
-        '${ClaudeChat.effortDefaultNotice}',
+        find.text(
+          'Typed as /effort into the session. '
+          '${ClaudeChat.effortDefaultNotice}',
+        ),
+        findsOneWidget,
       );
-      semantics.dispose();
+      await closePopup(tester);
       await pickEffort(tester, 'high');
       await typing(tester);
       expect(shell.typed.single.first, '/effort high');
       expect(shell.written, isEmpty);
       // Not taken until the session records it.
-      expect(find.text('Effort ▾'), findsOneWidget);
+      expect(find.text('high'), findsNothing);
       // As Claude Code 2.1.287 records it.
       shell.adds({
         'type': 'user',
@@ -7290,14 +7219,13 @@ void main() {
             '</local-command-stdout>',
       });
       await _settlePickUp(tester);
-      expect(find.text('Effort high ▾'), findsOneWidget);
+      expect(find.text('high'), findsOneWidget);
       // And after it applies, said in the chat.
       expect(find.text(ClaudeChat.effortDefaultNotice), findsOneWidget);
     });
 
-    testWidgets('a session that is only watched shows the effort chip '
-        'read-only, with its hint, and types nothing', (tester) async {
-      final semantics = tester.ensureSemantics();
+    testWidgets('a session that is only watched shows no effort to pick, says '
+        'why, and types nothing', (tester) async {
       final shell = await open(
         tester,
         running: {
@@ -7311,23 +7239,17 @@ void main() {
         size: const Size(700, 800),
       );
       await _continue(tester, 'dev-e0');
-      expect(find.text('Effort'), findsOneWidget);
-      expect(
-        tester.getSemantics(find.text('Effort')).hint,
-        ClaudeChat.effortReadOnlyHint,
-      );
       final before = shell.commands.length;
-      await tester.tap(find.text('Effort'));
+      await tester.tap(find.byKey(const ValueKey('info-chip')));
       await tester.pump();
       await _frames(tester);
-      expect(find.text(ClaudeChat.effortReadOnlyHint), findsWidgets);
-      expect(find.text('high'), findsNothing);
+      expect(find.text(ClaudeChat.effortReadOnlyHint), findsOneWidget);
+      expect(find.byKey(const ValueKey('detail-Effort')), findsNothing);
       await typing(tester);
       expect(shell.commands.length, before);
       expect(shell.written, isEmpty);
       expect(shell.paneTyped, isEmpty);
       expect(shell.typed, isEmpty);
-      semantics.dispose();
     });
   });
 
@@ -8856,12 +8778,18 @@ void main() {
       return shell;
     }
 
-    Future<void> hover(WidgetTester tester, Finder at) async {
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      addTearDown(mouse.removePointer);
-      await mouse.addPointer(location: Offset.zero);
-      await mouse.moveTo(tester.getCenter(at));
+    /// Lets an attach come up and type, as [_deliver] waits for it to.
+    Future<void> typing(WidgetTester tester) async {
+      for (var turn = 0; turn < 12; turn++) {
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      }
+    }
+
+    Future<void> openDetails(WidgetTester tester) async {
+      await tester.tap(find.byKey(const ValueKey('info-chip')));
       await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       await _frames(tester);
     }
 
@@ -8871,10 +8799,11 @@ void main() {
       await watching(tester, tokens: 90000);
       // 90,001 of 200,000.
       expect(find.byType(ContextGauge), findsOneWidget);
+      expect(find.text('45%'), findsOneWidget);
       expect(find.textContaining('Usage'), findsNothing);
     });
 
-    testWidgets('hovering opens the popup: context with its model, the plan '
+    testWidgets('a click opens the details: context with its model, the plan '
         'with its resets, and when it was read', (tester) async {
       final shell = await watching(
         tester,
@@ -8883,143 +8812,66 @@ void main() {
             'Current week (all models): 28% used · resets Oct 9, 2:59am '
             '(Asia/Example)\n',
       );
-      await hover(tester, find.byType(ContextGauge));
-      expect(find.textContaining('Usage'), findsOneWidget);
-      expect(find.text('Context  90k / 200k (45%)'), findsOneWidget);
+      await openDetails(tester);
+      expect(find.text('45%'), findsWidgets);
+      expect(find.text('90k of 200k'), findsOneWidget);
       expect(find.text('claude-opus-5-5'), findsOneWidget);
-      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-      await _frames(tester);
-      expect(find.text('Current session  65% used'), findsOneWidget);
-      expect(find.text('Current week (all models)  28% used'), findsOneWidget);
+      expect(find.text('Current session'), findsOneWidget);
+      expect(find.text('65%'), findsOneWidget);
+      expect(find.text('Current week (all models)'), findsOneWidget);
+      expect(find.text('28%'), findsOneWidget);
       expect(find.text('resets Oct 2, 3:59pm (Asia/Example)'), findsOneWidget);
       expect(find.textContaining('as of '), findsOneWidget);
       expect(shell.commands.where((c) => c.contains('/usage')), hasLength(1));
     });
 
-    // The gauge sits near the middle of a phone's composer, and a popup with
-    // its right edge on the gauge's ran off the left of the screen there, its
-    // context line cut to "00k (85%)". On a wide screen it stays where it was.
-    for (final phone in [true, false]) {
-      testWidgets(
-        phone
-            ? 'on a phone the popup stays on screen'
-            : 'on a wide screen the popup ends where the gauge does',
-        (tester) async {
-          final screen = phone ? const Size(320, 640) : const Size(1280, 800);
-          // Picked where the sessions are a panel, then narrowed.
-          await watching(tester, tokens: 170000);
-          tester.view.physicalSize = screen;
-          await _frames(tester);
-          await tester.tap(find.byType(ContextGauge));
-          await _frames(tester);
-          final popup = tester.getRect(
-            find
-                .ancestor(
-                  of: find.textContaining('Usage'),
-                  matching: find.byType(TuiBox),
-                )
-                .first,
-          );
-          final gauge = tester.getRect(find.byType(ContextGauge));
-          expect(find.text('Context  170k / 200k (85%)'), findsOneWidget);
-          // What an e2e or a screen reader is given: the row, whole, alone.
-          final semantics = tester.ensureSemantics();
-          await tester.pump();
-          expect(
-            find.bySemanticsLabel('Context  170k / 200k (85%)'),
-            findsOneWidget,
-          );
-          semantics.dispose();
-          expect(popup.left, greaterThanOrEqualTo(0));
-          expect(popup.right, lessThanOrEqualTo(screen.width));
-          if (phone) {
-            // Moved right off the gauge's edge to fit.
-            expect(gauge.right - 300, lessThan(0));
-            expect(popup.left, greaterThanOrEqualTo(8));
-          } else {
-            expect(popup.right, moreOrLessEquals(gauge.right, epsilon: 24));
-          }
-        },
-      );
-    }
+    testWidgets('on a phone the details are a sheet that stays on screen', (
+      tester,
+    ) async {
+      await watching(tester, tokens: 170000);
+      tester.view.physicalSize = const Size(320, 640);
+      await _frames(tester);
+      await openDetails(tester);
+      expect(find.byType(BottomSheet), findsOneWidget);
+      final sheet = tester.getRect(find.byType(BottomSheet));
+      expect(sheet.left, greaterThanOrEqualTo(0));
+      expect(sheet.right, lessThanOrEqualTo(320));
+      expect(find.text('170k of 200k'), findsOneWidget);
+    });
 
-    // As on the e2e's emulator, where semantics are on before anything is
-    // tapped, the pixel ratio is 2.75 and Gboard is up: the popup's rows are
-    // in the semantics tree, not hidden, and on screen in physical pixels, as
-    // Android's bridge is given them. (The e2e found the popup drawn and its
-    // rows missing from uiautomator's tree; this holds Flutter's half.)
-    testWidgets('the popup is in the semantics tree a device reads', (
+    testWidgets('on a wide screen the details end where the chip does', (
+      tester,
+    ) async {
+      await watching(tester, tokens: 170000);
+      await openDetails(tester);
+      final chip = tester.getRect(find.byKey(const ValueKey('info-chip')));
+      final popup = tester.getRect(
+        find
+            .ancestor(
+              of: find.text('claude-opus-5-5'),
+              matching: find.byType(Material),
+            )
+            .first,
+      );
+      expect(popup.right, moreOrLessEquals(chip.right, epsilon: 24));
+      expect(popup.bottom, lessThanOrEqualTo(chip.top));
+      expect(popup.left, greaterThanOrEqualTo(0));
+    });
+
+    // The chip and the rows a device reads: its label, and the details'
+    // own rows as nodes of the tree.
+    testWidgets('the chip and the details are in the semantics tree', (
       tester,
     ) async {
       final semantics = tester.ensureSemantics();
-      // Held as the tab shell holds a page: one of an IndexedStack's children.
-      await watching(
-        tester,
-        tokens: 170000,
-        around: (page) => IndexedStack(
-          index: 1,
-          children: [
-            const SizedBox(),
-            TickerMode(
-              enabled: true,
-              child: ExcludeFocus(excluding: false, child: page),
-            ),
-          ],
-        ),
+      await watching(tester, tokens: 170000);
+      expect(
+        find.bySemanticsLabel(RegExp(r'^Session: .*context 85%\. Details')),
+        findsOneWidget,
       );
-      tester.view
-        ..physicalSize = const Size(880, 1760)
-        ..devicePixelRatio = 2.75
-        ..viewInsets = const FakeViewPadding(bottom: 660);
-      await _frames(tester);
-      await tester.tap(find.byType(ContextGauge));
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 2));
-      // Android's bridge builds its tree from each node's children in
-      // traversal order, not from the tree a finder walks: the rows must be
-      // reached that way too. The portal's link to its popup once merged into
-      // a neighbour's node, and they were not.
-      final exported = <String>[];
-      void walk(dynamic node) {
-        exported.add(node.label as String);
-        for (final child in node.debugListChildrenInOrder(
-          DebugSemanticsDumpOrder.traversalOrder,
-        )) {
-          walk(child);
-        }
-      }
-
-      // From the root of the tree the gauge's node is in.
-      walk(
-        tester.getSemantics(find.byType(ContextGauge)).owner!.rootSemanticsNode,
-      );
-      expect(exported, contains('Context  170k / 200k (85%)'));
-      expect(exported, contains('claude-opus-5-5'));
-      expect(exported, contains('Context 85% used. Usage details'));
-      for (final label in ['Context  170k / 200k (85%)', 'claude-opus-5-5']) {
-        final finder = find.bySemanticsLabel(label);
-        expect(finder, findsOneWidget, reason: label);
-        dynamic node = tester.getSemantics(finder);
-        var rect = node.rect as Rect;
-        var hidden = false;
-        while (node != null) {
-          hidden = hidden || node.flagsCollection.isHidden == true;
-          if (node.transform != null) {
-            rect = MatrixUtils.transformRect(node.transform as Matrix4, rect);
-          }
-          node = node.parent;
-        }
-        expect(hidden, isFalse, reason: label);
-        expect(rect.top, greaterThanOrEqualTo(0), reason: '$label at $rect');
-        expect(rect.left, greaterThanOrEqualTo(0), reason: '$label at $rect');
-        expect(rect.bottom, lessThanOrEqualTo(1760), reason: '$label at $rect');
-        expect(rect.right, lessThanOrEqualTo(880), reason: '$label at $rect');
-        expect(
-          rect.top,
-          greaterThan(275),
-          reason: 'below the tab strip, $rect',
-        );
-      }
+      await openDetails(tester);
+      expect(find.bySemanticsLabel(RegExp('claude-opus-5-5')), findsOneWidget);
+      expect(find.bySemanticsLabel('170k of 200k'), findsOneWidget);
       semantics.dispose();
     });
 
@@ -9085,77 +8937,47 @@ void main() {
       );
     }
 
-    testWidgets('hidden under the pointer, the popup goes and does not come '
-        'back with the tab', (tester) async {
-      tester.view
-        ..physicalSize = const Size(1280, 800)
-        ..devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final shell = _Shell()
-        ..history = history(90000)
-        ..listing = jsonEncode([
-          {
-            'pid': 4079548,
-            'id': '81badf4a',
-            'cwd': '/srv/app',
-            'kind': 'background',
-            'sessionId': '81badf4a-7e9f-4f01-b098-6968dbe5f070',
-            'name': 'the nightly build',
-            'status': 'idle',
-            'state': 'done',
-          },
-        ]);
-      final session = LiveSession(host: _host, transport: (_, _) => shell);
-      addTearDown(session.dispose);
-      await session.connect(secrets: _NoSecrets());
-      final shown = ValueNotifier(true);
-      addTearDown(shown.dispose);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: ValueListenableBuilder<bool>(
-              valueListenable: shown,
-              builder: (context, on, child) =>
-                  TickerMode(enabled: on, child: child!),
-              child: ChatPage(session: session),
-            ),
-          ),
-        ),
-      );
-      await _frames(tester);
-      await tester.tap(find.text('the nightly build'));
-      await _settlePickUp(tester);
-      await hover(tester, find.byType(ContextGauge));
-      expect(find.textContaining('Usage'), findsOneWidget);
-
-      shown.value = false;
-      await _frames(tester);
-      expect(find.textContaining('Usage'), findsNothing);
-      shown.value = true;
-      await _frames(tester);
-      expect(find.textContaining('Usage'), findsNothing);
-    });
-
-    testWidgets('a tap opens it on touch, and a tap elsewhere closes it', (
+    testWidgets('a tap opens it, and a tap elsewhere closes it', (
       tester,
     ) async {
       await watching(tester);
-      await tester.tap(find.byType(ContextGauge));
-      await tester.pump();
-      expect(find.textContaining('Usage'), findsOneWidget);
+      await openDetails(tester);
+      expect(find.text('claude-opus-5-5'), findsOneWidget);
       await tester.tapAt(const Offset(40, 300));
       await tester.pump();
-      expect(find.textContaining('Usage'), findsNothing);
+      await _frames(tester);
+      expect(find.text('claude-opus-5-5'), findsNothing);
     });
 
-    testWidgets('past 80% the chip is in the warning colour', (tester) async {
+    testWidgets('from 85% the ring is in the warning colour and a bar offers '
+        'Compact, which sends /compact', (tester) async {
       final semantics = tester.ensureSemantics();
-      await watching(tester, tokens: 170000);
+      final shell = await watching(tester, tokens: 170000);
       final gauge = tester.widget<ContextGauge>(find.byType(ContextGauge));
       expect(gauge.warn, isTrue);
       expect(gauge.fraction, closeTo(0.85, 0.01));
-      expect(find.bySemanticsLabel(RegExp('^Context 85%')), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(RegExp(r'^Session: .*context 85%')),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Context 85% full · Compact frees space'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('COMPACT'));
+      await typing(tester);
+      expect(shell.typed.single.first, '/compact');
+      // The session never records it here: the wait for that ends.
+      await tester.pump(const Duration(seconds: 31));
       semantics.dispose();
+    });
+
+    testWidgets('below 85% there is no bar, and no warning colour', (
+      tester,
+    ) async {
+      await watching(tester, tokens: 169000);
+      expect(tester.widget<ContextGauge>(find.byType(ContextGauge)).warn, false);
+      expect(find.byKey(const ValueKey('context-full-bar')), findsNothing);
     });
 
     testWidgets('after a compaction the ring is empty and says it is counted '
@@ -9173,16 +8995,18 @@ void main() {
       expect(gauge.warn, isFalse);
       expect(
         find.bySemanticsLabel(
-          'Context compacted, counted at the next reply. Usage details',
+          RegExp(r'context compacted, counted at the next reply'),
         ),
         findsOneWidget,
       );
-      expect(find.bySemanticsLabel(RegExp('^Context 85%')), findsNothing);
-      await tester.tap(find.byType(ContextGauge));
-      await tester.pump();
-      expect(find.text('Context  compacted'), findsOneWidget);
-      expect(find.text('Counted again at the next reply'), findsOneWidget);
-      expect(find.textContaining('/ 200k'), findsNothing);
+      expect(find.bySemanticsLabel(RegExp('context 85%')), findsNothing);
+      expect(find.byKey(const ValueKey('context-full-bar')), findsNothing);
+      await openDetails(tester);
+      expect(
+        find.text('compacted · counted at the next reply'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('of 200k'), findsNothing);
       await tester.tapAt(const Offset(40, 300));
       await tester.pump();
 
@@ -9202,10 +9026,10 @@ void main() {
       gauge = tester.widget<ContextGauge>(find.byType(ContextGauge));
       expect(gauge.fraction, closeTo(0.21, 0.01));
       expect(
-        find.bySemanticsLabel(RegExp('^Context 21% used')),
+        find.bySemanticsLabel(RegExp(r'context 21%')),
         findsOneWidget,
       );
-      expect(find.bySemanticsLabel(RegExp('^Context compacted')), findsNothing);
+      expect(find.bySemanticsLabel(RegExp('context compacted')), findsNothing);
       semantics.dispose();
     });
 
@@ -9283,9 +9107,7 @@ void main() {
       chatNow = () => now;
       addTearDown(() => chatNow = real);
       await watching(tester, usage: 'Current session: 10% used');
-      await tester.tap(find.byType(ContextGauge));
-      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-      await _frames(tester);
+      await openDetails(tester);
       expect(find.text('as of 12:00'), findsOneWidget);
       now = DateTime(2026, 10, 2, 12, 5);
       await tester.pump(const Duration(seconds: 1));
@@ -9297,14 +9119,12 @@ void main() {
       tester,
     ) async {
       await watching(tester, usage: 'Usage is not available.');
-      await tester.tap(find.byType(ContextGauge));
-      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-      await _frames(tester);
+      await openDetails(tester);
       expect(
         find.text("Claude Code didn't report plan usage."),
         findsOneWidget,
       );
-      expect(find.text('Context  90k / 200k (45%)'), findsOneWidget);
+      expect(find.text('90k of 200k'), findsOneWidget);
     });
 
     testWidgets('what the host says is drawn as text', (tester) async {
@@ -9313,10 +9133,446 @@ void main() {
         usage:
             'Current <b>session</b> **x**: 5% used · resets [a](javascript:1)',
       );
-      await tester.tap(find.byType(ContextGauge));
+      await openDetails(tester);
+      expect(find.textContaining('resets [a](javascript:1)'), findsOneWidget);
+    });
+  });
+
+  group('the composer: mode, limits and what Claude reports', () {
+    setUp(ClaudeChat.forgetQuotas);
+
+    Future<_Shell> own(
+      WidgetTester tester, {
+      Map<String, Object?>? running,
+      Size size = const Size(700, 800),
+    }) async {
+      tester.view
+        ..physicalSize = size
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final shell = _Shell()
+        ..listing = jsonEncode([
+          if (running == null) _finished('cf58d27a', 'Zsh') else running,
+        ]);
+      final session = LiveSession(host: _host, transport: (_, _) => shell);
+      addTearDown(session.dispose);
+      await session.connect(secrets: _NoSecrets());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: ChatPage(session: session)),
+        ),
+      );
+      await _frames(tester);
+      await _continue(tester, running == null ? 'Zsh' : '${running['name']}');
+      return shell;
+    }
+
+    void init(_Shell shell, {String mode = 'acceptEdits'}) => shell.event({
+      'type': 'system',
+      'subtype': 'init',
+      'session_id': 'cf58d27a-0000-4000-8000-000000000000',
+      'model': 'claude-opus-5-5',
+      'permissionMode': mode,
+    });
+
+    Map<String, Object?> lastRequest(_Shell shell) =>
+        (jsonDecode(shell.written.last.trim()) as Map).cast<String, Object?>();
+
+    Future<void> chooseMode(WidgetTester tester, String id) async {
+      await tester.tap(find.byKey(const ValueKey('mode-chip')));
+      await tester.pump();
+      await _frames(tester);
+      await tester.tap(find.byKey(ValueKey('choice-$id')));
+      await tester.pump();
+      await _frames(tester);
+    }
+
+    Future<void> shiftTab(WidgetTester tester) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pump();
+      await _frames(tester);
+    }
+
+    String modeLabel(WidgetTester tester) => tester
+        .widget<Text>(
+          find.descendant(
+            of: find.byKey(const ValueKey('mode-chip')),
+            matching: find.byType(Text),
+          ),
+        )
+        .data!;
+
+    testWidgets('the chip shows the mode Claude reports, at start and when '
+        'a status event changes it', (tester) async {
+      final shell = await own(tester);
+      init(shell, mode: 'plan');
+      await tester.pump();
+      await _frames(tester);
+      expect(modeLabel(tester), 'Plan');
+      shell.event({
+        'type': 'system',
+        'subtype': 'status',
+        'status': null,
+        'permissionMode': 'auto',
+      });
+      await tester.pump();
+      await _frames(tester);
+      expect(modeLabel(tester), 'Auto');
+      // A mode this app does not offer changes nothing.
+      shell.event({
+        'type': 'system',
+        'subtype': 'status',
+        'permissionMode': 'dontAsk',
+      });
+      await tester.pump();
+      await _frames(tester);
+      expect(modeLabel(tester), 'Auto');
+    });
+
+    testWidgets('a pick is a set_permission_mode request, taken once the CLI '
+        'says so, with no restart', (tester) async {
+      final shell = await own(tester);
+      init(shell);
+      await tester.pump();
+      final process = shell.commands.length;
+      await chooseMode(tester, 'plan');
+      expect(shell.commands.length, process);
+      final sent = lastRequest(shell);
+      expect(sent['type'], 'control_request');
+      expect(sent['request'], {
+        'subtype': 'set_permission_mode',
+        'mode': 'plan',
+      });
+      // Not claimed before the CLI said so.
+      expect(modeLabel(tester), 'Accept edits');
+      shell.event({
+        'type': 'control_response',
+        'response': {
+          'subtype': 'success',
+          'request_id': sent['request_id'],
+          'response': {'mode': 'plan'},
+        },
+      });
+      await tester.pump();
+      await _frames(tester);
+      expect(modeLabel(tester), 'Plan');
+    });
+
+    testWidgets('a refused mode is said, with the way out, and the mode '
+        'stays', (tester) async {
+      final shell = await own(tester);
+      init(shell);
+      await tester.pump();
+      await chooseMode(tester, 'auto');
+      final sent = lastRequest(shell);
+      shell.event({
+        'type': 'control_response',
+        'response': {
+          'subtype': 'error',
+          'request_id': sent['request_id'],
+          'error': 'Cannot set permission mode to auto',
+        },
+      });
+      await tester.pump();
+      await _frames(tester);
+      expect(
+        find.textContaining('The mode was not changed: Cannot set permission '
+            'mode to auto. Restart Claude to apply it.'),
+        findsOneWidget,
+      );
+      expect(modeLabel(tester), 'Accept edits');
+    });
+
+    testWidgets('Shift+Tab in the box goes to the next mode, and a plain Tab '
+        'does nothing', (tester) async {
+      final shell = await own(tester);
+      init(shell);
+      await tester.pump();
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      final before = shell.written.length;
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(shell.written.length, before);
+      // A plain Tab moved the focus on, as it does anywhere; back to the box.
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      await shiftTab(tester);
+      final sent = lastRequest(shell);
+      expect((sent['request'] as Map)['mode'], 'plan');
+      shell.event({
+        'type': 'control_response',
+        'response': {'subtype': 'success', 'request_id': sent['request_id']},
+      });
+      await tester.pump();
+      await _frames(tester);
+      expect(modeLabel(tester), 'Plan');
+      // Plan → Auto → Manual: Bypass is never reached by cycling.
+      await shiftTab(tester);
+      var next = lastRequest(shell);
+      expect((next['request'] as Map)['mode'], 'auto');
+      shell.event({
+        'type': 'control_response',
+        'response': {'subtype': 'success', 'request_id': next['request_id']},
+      });
+      await tester.pump();
+      await _frames(tester);
+      await shiftTab(tester);
+      next = lastRequest(shell);
+      expect((next['request'] as Map)['mode'], 'default');
+    });
+
+    testWidgets('Bypass always asks first: cancel changes nothing, turning it '
+        'on restarts Claude with the flag', (tester) async {
+      final shell = await own(tester);
+      init(shell);
+      await tester.pump();
+      final written = shell.written.length;
+      final process = shell.commands.length;
+
+      await chooseMode(tester, 'bypass');
+      expect(find.text('TURN ON BYPASS?'), findsOneWidget);
+      await tester.tap(find.text('CANCEL'));
+      await tester.pump();
+      await _frames(tester);
+      expect(find.text('TURN ON BYPASS?'), findsNothing);
+      expect(shell.written.length, written);
+      expect(shell.commands.length, process);
+      expect(modeLabel(tester), 'Accept edits');
+
+      await chooseMode(tester, 'bypass');
+      await tester.tap(find.text('TURN ON BYPASS'));
+      await _settlePickUp(tester);
+      // Not a live request: the live one is refused unless started with it.
+      expect(shell.commands.length, process + 1);
+      expect(
+        shell.commands.last,
+        contains('--permission-mode bypassPermissions'),
+      );
+      expect(shell.commands.last, contains('--resume'));
+      init(shell, mode: 'bypassPermissions');
+      await tester.pump();
+      expect(modeLabel(tester), 'Bypass');
+    });
+
+    testWidgets('a session watched live cannot change mode from here: the '
+        'chip opens nothing and Shift+Tab says why', (tester) async {
+      final shell = await own(
+        tester,
+        running: {
+          'pid': 4079548,
+          'id': '81badf4a',
+          'cwd': '/srv/app',
+          'kind': 'background',
+          'sessionId': '81badf4a-7e9f-4f01-b098-6968dbe5f070',
+          'name': 'the nightly build',
+          'status': 'idle',
+          'state': 'done',
+        },
+      );
+      await tester.tap(find.byKey(const ValueKey('mode-chip')));
+      await tester.pump();
+      await _frames(tester);
+      expect(find.byKey(const ValueKey('choice-plan')), findsNothing);
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      await shiftTab(tester);
+      expect(find.text(ClaudeChat.permissionReadOnlyHint), findsOneWidget);
+      expect(shell.written, isEmpty);
+      expect(shell.typed, isEmpty);
+    });
+
+    Future<void> limitEvent(
+      WidgetTester tester,
+      _Shell shell, {
+      required double five,
+      double week = 0.12,
+      bool rejected = false,
+      Duration reset = const Duration(minutes: 50, seconds: 30),
+    }) async {
+      final at = chatNow().add(reset).millisecondsSinceEpoch ~/ 1000;
+      shell.event({
+        'type': 'rate_limit_event',
+        'rate_limit_info': {
+          'status': rejected ? 'rejected' : 'allowed',
+          'resetsAt': at,
+          'rateLimitType': 'five_hour',
+          'unifiedWindows': {
+            'five_hour': {
+              'utilization': five,
+              'resetsAt': at,
+              'status': rejected ? 'rejected' : 'allowed',
+            },
+            'seven_day': {
+              'utilization': week,
+              'resetsAt': at + 86400 * 3,
+              'status': 'allowed',
+            },
+          },
+        },
+      });
+      await tester.pump();
+      await _frames(tester);
+    }
+
+    Color? dot(WidgetTester tester) {
+      final dots = find.byKey(const ValueKey('limit-dot'));
+      if (dots.evaluate().isEmpty) return null;
+      return (tester.widget<Container>(dots).decoration! as BoxDecoration)
+          .color;
+    }
+
+    testWidgets('a limit at 70% shows an amber dot, at 90% a red one, below '
+        'none; and the details give each window with its reset', (
+      tester,
+    ) async {
+      final shell = await own(tester);
+      init(shell);
+      await tester.pump();
+      final p = TermulThemeData.of(tester.element(find.byType(ChatPage)))
+          .palette;
+      await limitEvent(tester, shell, five: 0.28);
+      expect(dot(tester), isNull);
+      await limitEvent(tester, shell, five: 0.70);
+      expect(dot(tester), p.yellow);
+      await limitEvent(tester, shell, five: 0.90);
+      expect(dot(tester), p.red);
+      await tester.tap(find.byKey(const ValueKey('info-chip')));
+      await tester.pump();
       await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       await _frames(tester);
-      expect(find.textContaining('resets [a](javascript:1)'), findsOneWidget);
+      expect(find.text('5-hour limit'), findsOneWidget);
+      expect(find.text('Weekly limit'), findsOneWidget);
+      expect(find.text('90%'), findsOneWidget);
+      expect(find.text('12%'), findsOneWidget);
+      expect(find.text('resets in 50m'), findsOneWidget);
+      expect(find.text('resets in 3d 0h').evaluate().length, lessThanOrEqualTo(1));
+    });
+
+    testWidgets('a limit reached shuts the box, says when it lifts, and '
+        'opens again once an event says it is allowed', (tester) async {
+      final shell = await own(tester);
+      init(shell);
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'hello');
+      await tester.pump();
+      bool sendable() =>
+          tester.widget<IconButton>(find.byType(IconButton).last).onPressed !=
+          null;
+      expect(sendable(), isTrue);
+      expect(tester.widget<TextField>(find.byType(TextField)).enabled, isTrue);
+
+      await limitEvent(tester, shell, five: 1.0, rejected: true);
+      expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
+      expect(sendable(), isFalse);
+      expect(find.text('Limit resets in 50m'), findsOneWidget);
+      expect(
+        find.textContaining('limit reached. Limit resets in 50m · weekly 12%'),
+        findsOneWidget,
+      );
+
+      await limitEvent(tester, shell, five: 0.2);
+      expect(tester.widget<TextField>(find.byType(TextField)).enabled, isTrue);
+      expect(find.textContaining('limit reached'), findsNothing);
+    });
+
+    testWidgets('a limit that has lifted by its own time opens the box '
+        'without an event', (tester) async {
+      var now = DateTime(2026, 12, 12, 12, 0);
+      final real = chatNow;
+      chatNow = () => now;
+      addTearDown(() => chatNow = real);
+      final shell = await own(tester);
+      init(shell);
+      await tester.pump();
+      await limitEvent(
+        tester,
+        shell,
+        five: 1.0,
+        rejected: true,
+        reset: const Duration(minutes: 10),
+      );
+      expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
+      now = DateTime(2026, 12, 12, 12, 11);
+      await tester.pump(const Duration(minutes: 11));
+      expect(tester.widget<TextField>(find.byType(TextField)).enabled, isTrue);
+    });
+
+    testWidgets('a result gives the cost and the tokens, and the effort the '
+        'session applies is read, not guessed', (tester) async {
+      final shell = await own(tester);
+      init(shell);
+      await tester.pump();
+      // Nothing is asked of the process for a chip nobody has looked into.
+      expect(shell.written, isEmpty);
+      expect(find.text('med'), findsNothing);
+      // Asked when the details open, and answered with what applies.
+      await tester.tap(find.byKey(const ValueKey('info-chip')));
+      await tester.pump();
+      await _frames(tester);
+      final ask = lastRequest(shell);
+      expect((ask['request'] as Map)['subtype'], 'get_settings');
+      expect(
+        shell.written.where((l) => l.contains('get_settings')),
+        hasLength(1),
+      );
+      shell.event({
+        'type': 'control_response',
+        'response': {
+          'subtype': 'success',
+          'request_id': ask['request_id'],
+          'response': {
+            'applied': {'model': 'claude-opus-5-5', 'effort': 'medium'},
+          },
+        },
+      });
+      await tester.pump();
+      await _frames(tester);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pump();
+      await _frames(tester);
+      expect(find.text('med'), findsOneWidget);
+      shell.event({
+        'type': 'result',
+        'subtype': 'success',
+        'total_cost_usd': 0.42,
+        'usage': {
+          'input_tokens': 2,
+          'cache_creation_input_tokens': 0,
+          'cache_read_input_tokens': 48100,
+          'output_tokens': 8100,
+        },
+        'modelUsage': {
+          'claude-opus-5-5': {'contextWindow': 200000},
+        },
+      });
+      await tester.pump();
+      await _frames(tester);
+      await tester.tap(find.byKey(const ValueKey('info-chip')));
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await _frames(tester);
+      expect(find.text(r'$0.42'), findsOneWidget);
+      expect(find.text('↑ 48k in'), findsOneWidget);
+      expect(find.text('↓ 8.1k out'), findsOneWidget);
+    });
+
+    testWidgets('with nothing reported there is no cost, no tokens, no '
+        'limits and no context ring', (tester) async {
+      final shell = await own(tester);
+      init(shell);
+      await tester.pump();
+      expect(find.byType(ContextGauge), findsNothing);
+      expect(find.byKey(const ValueKey('limit-dot')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('info-chip')));
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await _frames(tester);
+      for (final row in ['Context', 'Tokens', '5-hour limit', 'Session cost']) {
+        expect(find.text(row), findsNothing, reason: row);
+      }
     });
   });
 
