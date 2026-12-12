@@ -211,13 +211,11 @@ Future<String> _xdoWindows(List<String> a) async {
 final _aX = Platform.isWindows ? '10' : (Platform.isMacOS ? '10' : '20');
 final _aY = Platform.isWindows ? '10' : (Platform.isMacOS ? '60' : '20');
 final _aW = Platform.isWindows ? '490' : (Platform.isMacOS ? '490' : '600');
-// Tall enough for the pane menu, which has grown past 450 and then clips an
-// item (Move to window…) under the window's bottom edge.
-final _aH = Platform.isMacOS || Platform.isWindows ? '650' : '450';
+final _aH = '450';
 final _bX = Platform.isWindows ? '520' : (Platform.isMacOS ? '520' : '650');
 final _bY = Platform.isWindows ? '10' : (Platform.isMacOS ? '60' : '40');
 final _bW = Platform.isWindows ? '490' : (Platform.isMacOS ? '490' : '600');
-final _bH = Platform.isMacOS || Platform.isWindows ? '650' : '450';
+final _bH = '450';
 
 /// The Windows windows in the order they were first seen.
 final _winOrder = <String>[];
@@ -2392,22 +2390,39 @@ Future<void> _mvMenu(
     unawaited(
       Scrollable.ensureVisible(
         shown,
-        // Mid-view: at the bottom edge of a small window the item's centre is
-        // too near the window's own edge for a click to reach it.
+        // Mid-view: a menu taller than a short window scrolls, and an item
+        // at its bottom edge is under the scroll view's own edge.
         alignment: 0.5,
         duration: const Duration(milliseconds: 100),
       ),
     );
-    await tester.pump(const Duration(milliseconds: 600));
+    // The scroll starts at the first frame after it is asked for and ends
+    // some frames on: one long pump would give it only the first.
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
   }
   final at = (_in(_mvText(item), view).first.renderObject! as RenderBox)
       .localToGlobal(Offset.zero);
+  final scrolls = [
+    for (final e in _in(find.byType(SingleChildScrollView), view))
+      (e.renderObject! as RenderBox).localToGlobal(Offset.zero) &
+          (e.renderObject! as RenderBox).size,
+  ];
+  _trace('mv: scroll views in view $view: $scrolls; item at $at');
   final pv = PlatformDispatcher.instance.view(id: view)!;
   final size = pv.physicalSize / pv.devicePixelRatio;
   _trace(
     'mv: menu item "$item" at ${at.dx.round()},${at.dy.round()} in a view '
     '${size.width.round()}x${size.height.round()}; texts: '
     '${[for (final e in _in(find.byType(Text), view)) (e.widget as Text).data].whereType<String>().where((t) => t.trim().isNotEmpty).toList()}',
+  );
+  final aim = (_in(_mvText(item), view).first.renderObject! as RenderBox);
+  final centre = aim.localToGlobal(aim.size.center(Offset.zero));
+  final hit = HitTestResult();
+  WidgetsBinding.instance.hitTestInView(hit, centre, view);
+  _trace(
+    'mv: a click at $centre hits ${[for (final h in hit.path.take(10)) h.target.runtimeType]}',
   );
   await _click(tester, xid, view, _in(_mvText(item), view).first);
   await tester.pump(const Duration(milliseconds: 500));
@@ -2710,15 +2725,12 @@ Future<void> _mvGroup(WidgetTester tester) async {
   );
   await _newWindow(tester, xa, 2);
   final b = _views().firstWhere((v) => v != a);
-  // A group's menu is longer, with pane items: A is made tall enough to hold
-  // it, so the item is on the window.
-  await _xdo(['windowsize', xa, _aW, Platform.isWindows ? '730' : '860']);
-  await tester.pump(const Duration(seconds: 1));
-  await Future<void>.delayed(const Duration(milliseconds: 500));
-  await tester.pump(const Duration(milliseconds: 500));
+  // A group's menu is longer, with pane items: it scrolls in a short window,
+  // and the item is scrolled to before it is clicked.
   await _mvMenu(tester, xa, a, 'Move to window…');
   await _mvPickWindow(tester, xa, a);
-  await _mvTabsAre(tester, b, 2, 'B to hold both tabs');
+  // A split is one chip in the strip (#451): both tabs under one.
+  await _mvTabsAre(tester, b, 1, 'B to hold the split, one chip');
   await _until(
     tester,
     () => _in(find.byType(TuiTabGroupChip), b).length == 1,
