@@ -396,11 +396,19 @@ class DbBrowserPageState extends State<DbBrowserPage> {
                 )
               : session.mongo != null
               // MongoDB's browser has its own tree, views and editor.
-              ? MongoWorkspace(
-                  key: _mongoKey,
-                  engine: session.mongo!,
-                  gate: _gate,
-                  prefsKey: widget.db.id,
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    DbEnvBar(gate: _gate),
+                    Expanded(
+                      child: MongoWorkspace(
+                        key: _mongoKey,
+                        engine: session.mongo!,
+                        gate: _gate,
+                        prefsKey: widget.db.id,
+                      ),
+                    ),
+                  ],
                 )
               : _redisUi
               ? RedisWorkspace(
