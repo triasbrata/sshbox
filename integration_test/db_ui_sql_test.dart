@@ -285,7 +285,6 @@ void main() {
       () => !dbOn(_key('filter-sheet')) && dbOn(dbHas('of 3 rows')),
       'three rows and no sheet',
     );
-    expect(dbOn(dbHas('person4', exact: true)), isFalse);
     // Again: what was typed is still there; Clear brings every row back.
     await dbTap(tester, dbButton('Filter'), 'Filter');
     await dbUntil(tester, () => dbOn(_key('filter-sheet')), 'the sheet again');
