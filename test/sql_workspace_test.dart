@@ -282,6 +282,89 @@ void main() {
     expect(e.runs.length, before);
   });
 
+  group('on a phone the filter is a bottom sheet', () {
+    Future<void> phone(WidgetTester tester, _Engine e) async {
+      await _open(tester, e);
+      tester.view.physicalSize = const Size(400, 800);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('Filter opens a sheet, not an inline bar; desktop stays '
+        'inline', (tester) async {
+      final e = _Engine(total: 5);
+      await _open(tester, e);
+      await tester.tap(_btn('Filter'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('filter-sheet')), findsNothing);
+      expect(find.text('OPERATOR'), findsOneWidget);
+
+      final p = _Engine(total: 5);
+      await phone(tester, p);
+      expect(find.text('OPERATOR'), findsNothing);
+      await tester.tap(_btn('Filter'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('filter-sheet')), findsOneWidget);
+      expect(find.text('COLUMN'), findsOneWidget);
+      expect(find.text('OPERATOR'), findsOneWidget);
+      expect(find.text('BUILDER'), findsOneWidget);
+      expect(find.text('RAW'), findsOneWidget);
+    });
+
+    testWidgets('column, operator and value apply and close the sheet; '
+        'it comes back with the state kept', (tester) async {
+      final e = _Engine(total: 5);
+      await phone(tester, e);
+      await tester.tap(_btn('Filter'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Column'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('name').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'Value 1'), 'n2');
+      await tester.tap(_btn('Apply'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('filter-sheet')), findsNothing);
+      expect(e.runs.last, contains('''WHERE "name" = E'n2' '''));
+
+      await tester.tap(_btn('Filter'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TextField>(find.widgetWithText(TextField, 'Value 1'))
+            .controller!
+            .text,
+        'n2',
+      );
+      await tester.tap(_btn('Clear'));
+      await tester.pumpAndSettle();
+      expect(e.runs.last, isNot(contains('WHERE')));
+    });
+
+    testWidgets('Raw works in the sheet, and a second statement is refused', (
+      tester,
+    ) async {
+      final e = _Engine(total: 5);
+      await phone(tester, e);
+      await tester.tap(_btn('Filter'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('RAW'));
+      await tester.pumpAndSettle();
+      expect(find.text('OPERATOR'), findsNothing);
+      await tester.enterText(
+        find.byKey(const ValueKey('raw-filter')),
+        'id > 1; drop table people',
+      );
+      final before = e.runs.length;
+      await tester.tap(_btn('Apply'));
+      await tester.pumpAndSettle();
+      expect(e.runs.length, before);
+      expect(
+        find.textContaining('Raw filter: one expression only'),
+        findsOneWidget,
+      );
+    });
+  });
+
   group('the Raw filter', () {
     Future<void> raw(WidgetTester tester, _Engine e) async {
       await _open(tester, e);
