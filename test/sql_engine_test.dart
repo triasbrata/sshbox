@@ -79,8 +79,9 @@ void main() {
     'PostgreSQL engine: metadata, run, transaction, explain, cancel',
     () async {
       final tunnel = await _dial(_pgPort);
-      if (tunnel == null)
+      if (tunnel == null) {
         return printOnFailure('skipped: no server on $_pgPort');
+      }
       final client = await PostgresClient.connect(
         tunnel,
         user: 'postgres',
