@@ -102,7 +102,9 @@ class PostgresClient {
             );
           }
           // PostgreSQL takes the name from the startup, not from here.
-          final first = utf8.encode((scram = Scram(sha256, '', password)).first);
+          final first = utf8.encode(
+            (scram = Scram(sha256, '', password)).first,
+          );
           _send('p', [
             ...utf8.encode('SCRAM-SHA-256'),
             0,
@@ -271,6 +273,8 @@ class PostgresClient {
       '${fields['S'] ?? 'ERROR'}: ${fields['M'] ?? 'unknown error'}',
       ?fields['D'],
       if (fields['H'] case final hint?) 'Hint: $hint',
+      // Where in the statement it broke, 1-based: the SQL editor marks it.
+      if (fields['P'] case final position?) 'Position: $position',
     ].join('\n');
   }
 }

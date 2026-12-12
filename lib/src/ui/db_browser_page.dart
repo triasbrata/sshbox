@@ -411,11 +411,19 @@ class DbBrowserPageState extends State<DbBrowserPage> {
                   ],
                 )
               : _redisUi
-              ? RedisWorkspace(
-                  key: ValueKey(session),
-                  ops: session.redis!,
-                  gate: _gate,
-                  history: _history,
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    DbEnvBar(gate: _gate),
+                    Expanded(
+                      child: RedisWorkspace(
+                        key: ValueKey(session),
+                        ops: session.redis!,
+                        gate: _gate,
+                        history: _history,
+                      ),
+                    ),
+                  ],
                 )
               : wide
               ? Row(
