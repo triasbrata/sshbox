@@ -147,8 +147,8 @@ void main() {
       )).single;
       expect(rows.columns, ['id', 'name', 'id', 'n', 'b']);
       expect(rows.rows, [
-        ['1', 'ann', '1', null, "x'dead'"],
-        ['2', 'it\'s\nmultiline, "q" \\ ü', '2', null, "x'dead'"],
+        ['1', 'ann', '1', null, "X'dead'"],
+        ['2', 'it\'s\nmultiline, "q" \\ ü', '2', null, "X'dead'"],
       ]);
       final capped = (await w.run('SELECT * FROM owner', maxRows: 1)).single;
       expect((capped.rows.length, capped.truncated), (1, true));

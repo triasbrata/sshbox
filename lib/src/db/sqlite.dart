@@ -10,7 +10,7 @@ typedef SqliteProcess = ({Future<String> output, void Function() cancel});
 typedef SqliteExec = Future<SqliteProcess> Function(String command);
 
 /// One value of a `.mode quote` row: null for NULL, otherwise its text.
-/// A BLOB is its `x'..'` literal as written.
+/// A BLOB is its `X'..'` literal, hex in lower case.
 typedef _Cell = String?;
 
 /// SQLite through the `sqlite3` command-line shell on the host, which
@@ -96,6 +96,10 @@ class SqliteEngine implements SqlEngine {
         'sqlite3 $version on the host is too old: this needs 3.16 or newer.',
       );
     }
+    // Some sqlite3 builds open a file only when the first statement reads it:
+    // read the schema once, so a file that is no database, or one that is
+    // not there, is refused here and not at the first table.
+    await engine.run('SELECT count(*) FROM sqlite_master');
     return engine;
   }
 
@@ -260,7 +264,10 @@ cat "$d/e"
     if ((s.startsWith("x'", i) || s.startsWith("X'", i))) {
       final end = s.indexOf("'", i + 2);
       final stop = end < 0 ? s.length : end + 1;
-      return (s.substring(i, stop), stop);
+      // One spelling whatever the CLI's version: SQLite's own X'..', its hex
+      // in lower case.
+      final lit = s.substring(i, stop);
+      return ("X'${lit.substring(2, lit.length - 1).toLowerCase()}'", stop);
     }
     var j = i;
     while (j < s.length && s[j] != ',' && s[j] != '\n') {
