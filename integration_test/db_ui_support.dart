@@ -144,10 +144,12 @@ Future<void> dbLaunchWith(
   if (!openCard) return;
   await dbTap(tester, dbHas(open), 'the card $open');
   // The first connection of a run asks to trust the host key.
-  await dbUntil(tester, () {
+  await dbUntil(tester, () async {
     final trust = dbHas('Trust', exact: true);
     if (dbOn(trust)) {
-      tester.tap(trust.first);
+      // The dialog slides in: tapped mid-way it is below the window.
+      await tester.pump(const Duration(milliseconds: 600));
+      if (dbOn(trust)) await tester.tap(trust.first);
       return false;
     }
     return dbOn(find.text('Connecting…')) == false;
