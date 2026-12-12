@@ -211,13 +211,11 @@ Future<String> _xdoWindows(List<String> a) async {
 final _aX = Platform.isWindows ? '10' : (Platform.isMacOS ? '10' : '20');
 final _aY = Platform.isWindows ? '10' : (Platform.isMacOS ? '60' : '20');
 final _aW = Platform.isWindows ? '490' : (Platform.isMacOS ? '490' : '600');
-// Tall enough for the pane menu, which has grown past 450 and then clips an
-// item (Move to window…) under the window's bottom edge.
-final _aH = Platform.isMacOS || Platform.isWindows ? '650' : '450';
+final _aH = '450';
 final _bX = Platform.isWindows ? '520' : (Platform.isMacOS ? '520' : '650');
 final _bY = Platform.isWindows ? '10' : (Platform.isMacOS ? '60' : '40');
 final _bW = Platform.isWindows ? '490' : (Platform.isMacOS ? '490' : '600');
-final _bH = Platform.isMacOS || Platform.isWindows ? '650' : '450';
+final _bH = '450';
 
 /// The Windows windows in the order they were first seen.
 final _winOrder = <String>[];
@@ -2402,6 +2400,12 @@ Future<void> _mvMenu(
   }
   final at = (_in(_mvText(item), view).first.renderObject! as RenderBox)
       .localToGlobal(Offset.zero);
+  final scrolls = [
+    for (final e in _in(find.byType(SingleChildScrollView), view))
+      (e.renderObject! as RenderBox).localToGlobal(Offset.zero) &
+          (e.renderObject! as RenderBox).size,
+  ];
+  _trace('mv: scroll views in view $view: $scrolls; item at $at');
   final pv = PlatformDispatcher.instance.view(id: view)!;
   final size = pv.physicalSize / pv.devicePixelRatio;
   _trace(
