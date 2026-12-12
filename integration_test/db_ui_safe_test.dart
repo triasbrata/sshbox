@@ -457,31 +457,28 @@ s.docs_copy.drop();
     await dbTap(tester, dbButton('keep read-only'), 'Keep read-only');
     await gone(tester, dbButton('keep read-only'), 'it closing');
     expect(await hasCollection('users'), isTrue);
-    // and a read still runs, with no question (the refusal's toast first
-    // goes, since it lies over the box)
-    await tester.pump(const Duration(seconds: 6));
-    final box = field('Command on shop');
-    await tester.enterText(box, '{ping: 1}');
+    // and a read still runs, with no question: a Find on the Documents tab
+    await dbTap(tester, dbButton('Documents'), 'the Documents tab');
+    await dbUntil(tester, () => dbOn(field('Filter')), 'the query bar');
+    await tester.enterText(field('Filter'), '{status: "pending"}');
     await tester.pump(const Duration(milliseconds: 300));
-    expect(tester.widget<TextField>(box.first).controller!.text, '{ping: 1}');
-    await dbTap(
-      tester,
-      find.byKey(const ValueKey('mongo-run-command')),
-      'Run a read',
-    );
+    await dbTap(tester, find.byKey(const ValueKey('mongo-find')), 'Find');
     await dbUntil(
       tester,
       () =>
-          dbOn(find.byKey(const ValueKey('mongo-result-note'))) ||
+          (dbOn(find.byKey(const ValueKey('mongo-range'))) &&
+              (find.byKey(const ValueKey('mongo-range')).evaluate().first.widget
+                      as Text)
+                  .data!
+                  .startsWith('1–5 of 5')) ||
           dbOn(dbButton('keep read-only')),
-      'the read result',
+      'the five pending documents',
     );
     expect(
       dbOn(dbButton('keep read-only')),
       isFalse,
       reason: 'a read is not offered "allow writes"',
     );
-    expect(dbOn(find.byKey(const ValueKey('mongo-result-note'))), isTrue);
   });
 
   // ---- Mongo: indexes ------------------------------------------------------
