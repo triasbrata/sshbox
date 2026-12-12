@@ -537,6 +537,10 @@ s.docs_copy.drop();
     await tester.pump(const Duration(milliseconds: 200));
     expect(enabled(tester, dialogDrop), isTrue);
     await dbTap(tester, dialogDrop, 'drop');
+    // dropping is destructive, so the gate confirms once more, naming it
+    await dbUntil(tester, () => dbOn(dbButton('run it')), 'the confirmation');
+    expect(dbOn(dbHas('dropIndexes on shop.docs_safe')), isTrue);
+    await dbTap(tester, dbButton('run it'), 'run it');
     await gone(tester, card, 'the index going');
     expect(
       await mongosh(
@@ -565,6 +569,7 @@ s.docs_copy.drop();
     String from,
     String to,
   ) async {
+    await dbUntil(tester, () => dbOn(dbHas(from, exact: true)), 'the row');
     await dbEditCell(tester, from, to);
     await dbTap(tester, dbButton('Save'), 'Save');
     await dbUntil(tester, () => dbOn(find.byType(TuiDialog)), 'the question');
@@ -586,6 +591,7 @@ s.docs_copy.drop();
     await trustForSession(tester, 'person5', 'trusted1');
     expect(await dbPsql('select name from people where id = 5'), 'trusted1');
     expect(dbOn(dbHas('TRUSTED', exact: true)), isTrue);
+    await dbUntil(tester, () => dbOn(dbHas('person6', exact: true)), 'the row');
     await dbEditCell(tester, 'person6', 'trusted2');
     await dbTap(tester, dbButton('Save'), 'Save');
     var asked = false;
@@ -686,6 +692,7 @@ s.docs_copy.drop();
     await dbTap(tester, dbButton('close'), 'close');
     await gone(tester, find.byType(TuiDialog), 'the list closing');
     expect(dbOn(dbHas('TRUSTED', exact: true)), isFalse);
+    await dbUntil(tester, () => dbOn(dbHas('person6', exact: true)), 'the row');
     await dbEditCell(tester, 'person6', 'trusted2');
     await dbTap(tester, dbButton('Save'), 'Save');
     await dbUntil(tester, () => dbOn(find.byType(TuiDialog)), 'the question');
