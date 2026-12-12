@@ -7117,6 +7117,10 @@ touch '${done.path}'
         timeout: const Duration(seconds: 60),
       );
       expect(_label('Trust'), findsNothing);
+      // The sheet scrolls, and its button can lie below a 720 px window when
+      // the fingerprints wrap.
+      await tester.ensureVisible(_label('Cancel'));
+      await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(_label('Cancel'));
       await tester.pump(const Duration(seconds: 1));
       await _closeTabs(tester);
