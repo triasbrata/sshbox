@@ -260,6 +260,43 @@ void main() {
     );
   });
 
+  // ---- phone filter sheet ----------------------------------------------------
+  dbTest('phone: the filter is a bottom sheet with Builder and Raw, which '
+      'applies, closes and keeps its state', (tester) async {
+    await dbOpenPeople(tester);
+    // Wide: the bar is inline, no sheet.
+    await dbTap(tester, dbButton('Filter'), 'Filter');
+    expect(dbOn(_key('filter-sheet')), isFalse);
+    expect(dbOn(find.text('OPERATOR')), isTrue);
+    await dbTap(tester, dbButton('Filter'), 'Filter off');
+
+    tester.view.physicalSize = const Size(400, 800);
+    await tester.pumpAndSettle(dbStep);
+    await dbUntil(tester, () => dbOn(_key('row-cards')), 'the cards');
+    await dbTap(tester, dbButton('Filter'), 'Filter');
+    await dbUntil(tester, () => dbOn(_key('filter-sheet')), 'the sheet');
+    await dbTap(tester, dbButton('Raw'), 'Raw');
+    await dbUntil(tester, () => dbOn(_key('raw-filter')), 'the raw box');
+    await tester.enterText(_key('raw-filter'), 'id <= 3');
+    await dbTap(tester, dbButton('Apply'), 'Apply');
+    // The sheet gives way to the three rows.
+    await dbUntil(
+      tester,
+      () => !dbOn(_key('filter-sheet')) && dbOn(dbHas('of 3 rows')),
+      'three rows and no sheet',
+    );
+    // Again: what was typed is still there; Clear brings every row back.
+    await dbTap(tester, dbButton('Filter'), 'Filter');
+    await dbUntil(tester, () => dbOn(_key('filter-sheet')), 'the sheet again');
+    expect(
+      tester.widget<TextField>(_key('raw-filter')).controller!.text,
+      'id <= 3',
+    );
+    await dbTap(tester, dbButton('Clear'), 'Clear');
+    await dbUntil(tester, () => dbOn(dbHas('1–100 of')), 'all rows');
+    expect(dbOn(dbHas('of 3 rows')), isFalse);
+  });
+
   // ---- default order ---------------------------------------------------------
   dbTest('order: with no sort the rows come in key order, an updated row '
       'stays in place, and two pages share no row', (tester) async {

@@ -60,6 +60,8 @@ enum _Tab { data, structure }
 class SqlWorkspaceState extends State<SqlWorkspace> {
   SqlDialect get _d => widget.engine.dialect;
 
+  bool get _isPhone => MediaQuery.sizeOf(context).width < _phone;
+
   SqlTableView? _view;
   var _size = sqlDefaultPageSize;
   var _index = 0;
@@ -365,6 +367,45 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     await _load(index: 0);
   }
 
+  /// The sheet that holds the filter on a phone, to be rebuilt with it.
+  StateSetter? _sheetSet;
+
+  /// A change to the filter's state: the page, and the sheet over it.
+  void _upd(VoidCallback f) {
+    setState(f);
+    _sheetSet?.call(() {});
+  }
+
+  /// Apply from the filter bar; on a phone the sheet gives way to the rows.
+  Future<void> _applyFilter() async {
+    if (_sheetSet != null) Navigator.of(context).maybePop();
+    await _apply();
+  }
+
+  /// A phone's filter is a bottom sheet over the table: column, operator,
+  /// value, Builder or Raw, Apply and Clear. What is in it is the page's
+  /// own state, so it is there again when the sheet is.
+  Future<void> _filterSheet() async {
+    final view = _view;
+    if (view == null) return;
+    final p = TermulThemeData.of(context).palette;
+    await showTuiSheet<void>(
+      context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) {
+          _sheetSet = set;
+          return Flexible(
+            child: SingleChildScrollView(
+              key: const ValueKey('filter-sheet'),
+              child: _filterBar(_view ?? view, p, stacked: true),
+            ),
+          );
+        },
+      ),
+    );
+    _sheetSet = null;
+  }
+
   Future<void> _apply() async {
     final view = _view;
     if (view == null || !await mayDrop()) return;
@@ -617,7 +658,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _toolbar(view, p),
-            if (_filterOpen) _filterBar(view, p),
+            if (_filterOpen && !_isPhone) _filterBar(view, p),
             if (_running)
               const TuiProgressBar()
             else
@@ -687,10 +728,16 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
           TuiButton(
             label: 'Filter',
             logName: 'Filter',
-            variant: _filterOpen
+            variant: (_filterOpen && !_isPhone) || (_isPhone && view.filtered)
                 ? TuiButtonVariant.primary
                 : TuiButtonVariant.ghost,
-            onPressed: () => setState(() => _filterOpen = !_filterOpen),
+            onPressed: () {
+              if (_isPhone) {
+                unawaited(_filterSheet());
+              } else {
+                setState(() => _filterOpen = !_filterOpen);
+              }
+            },
           ),
           TuiButton(
             label: 'Export',
@@ -741,7 +788,98 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     );
   }
 
-  Widget _filterBar(SqlTableView view, TermulPalette p) {
+  /// One condition: its tick, column, operator and value. Stacked in a
+  /// phone's sheet, where a row of three would be too narrow.
+  Widget _condition(
+    int i,
+    _Cond c,
+    List<String> columns,
+    TextStyle mono,
+    bool stacked,
+  ) {
+    final tick = TuiCheckbox(
+      value: c.on,
+      onChanged: (on) => _upd(() => c.on = on ?? true),
+    );
+    final column = TuiDropdown<String>(
+      label: 'Column',
+      value: c.column.isEmpty ? null : c.column,
+      hint: 'Column',
+      options: [for (final n in columns) TuiDropdownOption(value: n, label: n)],
+      onChanged: (n) => _upd(() => c.column = n ?? ''),
+    );
+    final op = TuiDropdown<SqlOp>(
+      label: 'Operator',
+      value: c.op,
+      options: [
+        for (final o in SqlOp.values)
+          TuiDropdownOption(value: o, label: o.label),
+      ],
+      onChanged: (o) => _upd(() => c.op = o ?? SqlOp.eq),
+    );
+    final value = c.op.needsValue
+        ? TextField(
+            controller: c.value,
+            style: mono,
+            autocorrect: false,
+            enableSuggestions: false,
+            onSubmitted: (_) => _applyFilter(),
+            decoration: InputDecoration(
+              labelText: 'Value ${i + 1}',
+              hintText: switch (c.op) {
+                SqlOp.inList || SqlOp.notInList => 'a, b, c',
+                SqlOp.between => 'low, high',
+                _ => null,
+              },
+              isDense: true,
+              border: const OutlineInputBorder(),
+            ),
+          )
+        : const SizedBox();
+    final remove = IconButton(
+      tooltip: 'Remove condition ${i + 1}',
+      onPressed: _conds.length == 1
+          ? null
+          : () => _upd(() => _conds.removeAt(i).dispose()),
+      icon: const Icon(Icons.remove_circle_outline),
+    );
+    if (stacked) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 6,
+        children: [
+          Row(
+            children: [
+              tick,
+              const SizedBox(width: 8),
+              Expanded(child: column),
+              remove,
+            ],
+          ),
+          op,
+          value,
+        ],
+      );
+    }
+    return Row(
+      children: [
+        tick,
+        const SizedBox(width: 8),
+        Expanded(flex: 3, child: column),
+        const SizedBox(width: 8),
+        Expanded(flex: 3, child: op),
+        const SizedBox(width: 8),
+        Expanded(flex: 4, child: value),
+        remove,
+      ],
+    );
+  }
+
+  Widget _filterBar(
+    SqlTableView view,
+    TermulPalette p, {
+    bool stacked = false,
+  }) {
     final columns = [
       ...?_result?.columns,
       for (final c in _conds)
@@ -763,7 +901,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                   key: const ValueKey('filter-mode'),
                   options: const [(false, 'Builder'), (true, 'Raw')],
                   value: _raw,
-                  onChanged: (raw) => setState(() => _raw = raw),
+                  onChanged: (raw) => _upd(() => _raw = raw),
                 ),
               ],
             ),
@@ -774,79 +912,14 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
             for (final (i, c) in _conds.indexed)
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
-                child: Row(
-                  children: [
-                    TuiCheckbox(
-                      value: c.on,
-                      onChanged: (on) => setState(() => c.on = on ?? true),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      flex: 3,
-                      child: TuiDropdown<String>(
-                        label: 'Column',
-                        value: c.column.isEmpty ? null : c.column,
-                        hint: 'Column',
-                        options: [
-                          for (final n in columns)
-                            TuiDropdownOption(value: n, label: n),
-                        ],
-                        onChanged: (n) => setState(() => c.column = n ?? ''),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      flex: 3,
-                      child: TuiDropdown<SqlOp>(
-                        label: 'Operator',
-                        value: c.op,
-                        options: [
-                          for (final op in SqlOp.values)
-                            TuiDropdownOption(value: op, label: op.label),
-                        ],
-                        onChanged: (op) =>
-                            setState(() => c.op = op ?? SqlOp.eq),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      flex: 4,
-                      child: c.op.needsValue
-                          ? TextField(
-                              controller: c.value,
-                              style: mono,
-                              autocorrect: false,
-                              enableSuggestions: false,
-                              onSubmitted: (_) => _apply(),
-                              decoration: InputDecoration(
-                                labelText: 'Value ${i + 1}',
-                                hintText:
-                                    c.op == SqlOp.inList ||
-                                        c.op == SqlOp.notInList
-                                    ? 'a, b, c'
-                                    : null,
-                                isDense: true,
-                                border: const OutlineInputBorder(),
-                              ),
-                            )
-                          : const SizedBox(),
-                    ),
-                    IconButton(
-                      tooltip: 'Remove condition ${i + 1}',
-                      onPressed: _conds.length == 1
-                          ? null
-                          : () => setState(() => _conds.removeAt(i).dispose()),
-                      icon: const Icon(Icons.remove_circle_outline),
-                    ),
-                  ],
-                ),
+                child: _condition(i, c, columns, mono, stacked),
               ),
           Row(
             children: [
               TuiButton(
                 label: 'Apply',
                 logName: 'Apply',
-                onPressed: _running ? null : _apply,
+                onPressed: _running ? null : _applyFilter,
               ),
               const SizedBox(width: 8),
               if (!_raw)
@@ -855,14 +928,14 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                   logName: 'Add condition',
                   prefix: '+',
                   variant: TuiButtonVariant.ghost,
-                  onPressed: () => setState(() => _conds.add(_Cond())),
+                  onPressed: () => _upd(() => _conds.add(_Cond())),
                 ),
               if (!_raw && _conds.length > 1) ...[
                 const SizedBox(width: 8),
                 TuiSelect<bool>(
                   options: const [(false, 'AND'), (true, 'OR')],
                   value: _any,
-                  onChanged: (any) => setState(() => _any = any),
+                  onChanged: (any) => _upd(() => _any = any),
                 ),
               ],
               const Spacer(),
@@ -902,7 +975,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
         selection: TextSelection.collapsed(offset: word.start + h.length),
       );
       _rawFocus.requestFocus();
-      setState(() {});
+      _upd(() {});
     }
 
     return [
@@ -917,7 +990,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
           maxLines: 5,
           autocorrect: false,
           enableSuggestions: false,
-          onChanged: (_) => setState(() {}),
+          onChanged: (_) => _upd(() {}),
           decoration: const InputDecoration(
             labelText: 'WHERE',
             hintText: "age > 30 AND city = 'Oslo'",
