@@ -200,6 +200,7 @@ class SqlEditorState extends State<SqlEditor> {
         confirmLabel: 'Run anyway',
         cancelLabel: 'Cancel',
       );
+      if (mounted) _focus.requestFocus();
       if (!go || !mounted) return;
     }
     if (gate != null) {
@@ -207,6 +208,8 @@ class SqlEditorState extends State<SqlEditor> {
         for (final t in texts) PlannedCommand.sql(t, dialect: _riskDialect),
       ]);
       if (!mounted) return;
+      // Whatever the gate asked, the user goes on typing in the box.
+      _focus.requestFocus();
       if (!result.allowed) {
         if (result.message.isNotEmpty) {
           showToast(context, result.message, type: TuiToastType.warning);

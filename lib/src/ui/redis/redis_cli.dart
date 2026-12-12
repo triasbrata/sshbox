@@ -170,6 +170,7 @@ class _RedisCliState extends State<RedisCli> {
             'which scans in steps. Run it anyway?',
         confirm: 'Run KEYS',
       );
+      if (mounted) _focus.requestFocus();
       if (!go || !mounted) {
         _print(false, '(not run)');
         return;
@@ -177,6 +178,8 @@ class _RedisCliState extends State<RedisCli> {
     }
     if (risk != CommandRisk.read && widget.gate != null) {
       final result = await widget.gate!.check([PlannedCommand.redis(text)]);
+      // Whatever the gate asked, the user goes on typing in the box.
+      if (mounted) _focus.requestFocus();
       if (!result.allowed) {
         if (mounted) _print(false, '(not run) ${result.message}');
         return;

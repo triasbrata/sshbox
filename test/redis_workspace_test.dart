@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +10,9 @@ import 'package:sshbox/src/db/history/query_history.dart';
 import 'package:sshbox/src/db/redis.dart';
 import 'package:sshbox/src/db/redis_ops.dart';
 import 'package:sshbox/src/db/safety/safety_gate.dart' hide SqlDialect;
+import 'package:sshbox/src/security/app_lock.dart'
+    show BiometricAuth, BiometricResult;
+import 'package:sshbox/src/ui/db_safety_dialogs.dart';
 import 'package:sshbox/src/ui/redis/redis_workspace.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
@@ -131,6 +135,14 @@ class _Ops extends RedisOps {
     unlinked.addAll(keys);
     return keys.length;
   }
+}
+
+class _Bio implements BiometricAuth {
+  @override
+  Future<bool> available() async => false;
+  @override
+  Future<BiometricResult> authenticate(String reason) async =>
+      BiometricResult.unavailable;
 }
 
 class _NoClient implements RedisClient {
@@ -376,6 +388,66 @@ void main() {
     await tester.tap(findTuiButton('Run KEYS'));
     await tester.pumpAndSettle();
     expect(ops.cliRan, contains('KEYS *'));
+  });
+
+  testWidgets('the CLI box takes typing again, with no tap, after a gate '
+      'dialog is refused and after it is allowed', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    try {
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final ops = _Ops();
+      late BuildContext ctx;
+      final gate = SafetyGate(
+        connection: const DbConnection(
+          id: 'c',
+          kind: DbKind.redis,
+          hostId: 'h',
+          port: 6379,
+          safety: DbSafety(env: DbEnvironment.staging, level: 3),
+        ),
+        label: 'Redis',
+        prompter: DialogGatePrompter(() => ctx),
+        biometrics: _Bio(),
+        biometricsEnabled: () async => true,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (c) {
+              ctx = c;
+              return Scaffold(
+                body: RedisWorkspace(ops: ops, gate: gate),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('CLI'));
+      await tester.pumpAndSettle();
+      final box = find.byType(TextField).last;
+      await tester.enterText(box, 'SET a b');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+      await tester.tap(findTuiButton('cancel'));
+      await tester.pumpAndSettle();
+      expect(ops.cliRan, isEmpty);
+      tester.testTextInput.enterText('SET a c');
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(box).controller!.text, 'SET a c');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+      await tester.tap(findTuiButton('send'));
+      await tester.pumpAndSettle();
+      expect(ops.cliRan, ['SET a c']);
+      tester.testTextInput.enterText('GET a');
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(box).controller!.text, 'GET a');
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 
   testWidgets('delete by pattern counts first, goes through the gate with the '

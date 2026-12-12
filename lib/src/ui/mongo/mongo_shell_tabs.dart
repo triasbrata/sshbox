@@ -33,10 +33,14 @@ Future<MongoCommandResult?> _gatedRun(
   MongoEngine engine,
   DbSafetyGate? gate,
   String db,
-  Map<String, Object?> command,
-) async {
+  Map<String, Object?> command, {
+  VoidCallback? onChecked,
+}) async {
   if (gate != null) {
     final r = await gate.check([PlannedCommand.mongo(jsonEncode(command))]);
+    // Whatever the gate asked and however it was answered, the box that ran
+    // the command is where the user goes on typing.
+    onChecked?.call();
     if (!r.allowed) {
       if (context.mounted && r.message.isNotEmpty) {
         showToast(
@@ -115,6 +119,10 @@ class MongoAggregate extends StatefulWidget {
 
 class _MongoAggregateState extends State<MongoAggregate> {
   final _stages = <TextEditingController>[];
+  final _focuses = <FocusNode>[];
+
+  /// The stage typed in last: where focus goes back to after a run.
+  var _lastEdited = 0;
   MongoCommandResult? _result;
   String? _error;
   var _running = false;
@@ -123,6 +131,9 @@ class _MongoAggregateState extends State<MongoAggregate> {
   void dispose() {
     for (final c in _stages) {
       c.dispose();
+    }
+    for (final f in _focuses) {
+      f.dispose();
     }
     super.dispose();
   }
@@ -171,13 +182,20 @@ class _MongoAggregateState extends State<MongoAggregate> {
         widget.gate,
         widget.db,
         command,
+        onChecked: _refocus,
       );
       if (mounted) setState(() => _result = r ?? _result);
     } on DbException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } finally {
       if (mounted) setState(() => _running = false);
+      _refocus();
     }
+  }
+
+  void _refocus() {
+    if (!mounted || _focuses.isEmpty) return;
+    _focuses[_lastEdited.clamp(0, _focuses.length - 1)].requestFocus();
   }
 
   @override
@@ -223,13 +241,15 @@ class _MongoAggregateState extends State<MongoAggregate> {
                               TuiField(
                                 label: 'Stage ${i + 1}',
                                 controller: c,
+                                focusNode: _focuses[i],
                                 hint: r'{"$match": {}}',
                                 minLines: 2,
                                 maxLines: 5,
                                 autocorrect: false,
                                 enableSuggestions: false,
                                 errorText: read.problems[i]?.toString(),
-                                onChanged: (_) => setState(() {}),
+                                onChanged: (_) =>
+                                    setState(() => _lastEdited = i),
                               ),
                               if (read.problems[i] != null &&
                                   c.text.trim().isNotEmpty)
@@ -246,8 +266,10 @@ class _MongoAggregateState extends State<MongoAggregate> {
                             label: '✕',
                             logName: 'Remove stage',
                             variant: TuiButtonVariant.ghost,
-                            onPressed: () =>
-                                setState(() => _stages.removeAt(i).dispose()),
+                            onPressed: () => setState(() {
+                              _stages.removeAt(i).dispose();
+                              _focuses.removeAt(i).dispose();
+                            }),
                           ),
                         ),
                       ],
@@ -284,10 +306,11 @@ class _MongoAggregateState extends State<MongoAggregate> {
                       ],
                     );
                     if (template != null) {
-                      setState(
-                        () =>
-                            _stages.add(TextEditingController(text: template)),
-                      );
+                      setState(() {
+                        _stages.add(TextEditingController(text: template));
+                        _focuses.add(FocusNode());
+                        _lastEdited = _stages.length - 1;
+                      });
                     }
                   },
                 ),
@@ -335,6 +358,7 @@ class MongoCommand extends StatefulWidget {
 
 class _MongoCommandState extends State<MongoCommand> {
   final _text = TextEditingController();
+  final _focus = FocusNode();
   MongoCommandResult? _result;
   String? _error;
   var _running = false;
@@ -342,6 +366,7 @@ class _MongoCommandState extends State<MongoCommand> {
   @override
   void dispose() {
     _text.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -381,12 +406,18 @@ class _MongoCommandState extends State<MongoCommand> {
         widget.gate,
         full[r'$db'] as String,
         full,
+        onChecked: () {
+          if (mounted) _focus.requestFocus();
+        },
       );
       if (mounted) setState(() => _result = r ?? _result);
     } on DbException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } finally {
-      if (mounted) setState(() => _running = false);
+      if (mounted) {
+        setState(() => _running = false);
+        _focus.requestFocus();
+      }
     }
   }
 
@@ -405,6 +436,7 @@ class _MongoCommandState extends State<MongoCommand> {
               TuiField(
                 label: 'Command on ${widget.db}',
                 controller: _text,
+                focusNode: _focus,
                 hint:
                     'A database command, as JSON: {"find": "users", '
                     '"filter": {}, "limit": 10}',

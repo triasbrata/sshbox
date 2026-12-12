@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,9 +10,12 @@ import 'package:sshbox/src/db/history/query_history.dart';
 import 'package:sshbox/src/db/safety/safety_gate.dart' hide SqlDialect;
 import 'package:sshbox/src/db/sql_engine.dart';
 import 'package:sshbox/src/db/wire.dart' show DbException;
+import 'package:sshbox/src/ui/db_safety_dialogs.dart';
 import 'package:sshbox/src/ui/sql/sql_editor.dart';
 import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/tui.dart';
+
+import 'db_safety/fakes.dart' show FakeBiometrics;
 
 /// Answers each statement with one row naming it, refuses any holding FORM,
 /// and keeps what it was asked.
@@ -186,6 +190,58 @@ void main() {
     await tester.tap(find.text('✓ 1'));
     await tester.pumpAndSettle();
     expect(find.text('SELECT 1'), findsWidgets);
+  });
+
+  testWidgets('after a gate dialog is answered, typing goes into the box with '
+      'no tap (refused, then allowed)', (tester) async {
+    // A desktop: a tap outside a text field takes its focus, as in the app.
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    try {
+      final e = _Engine();
+      final gate = SafetyGate(
+        connection: const DbConnection(
+          id: 'db',
+          kind: DbKind.postgres,
+          hostId: 'h',
+          port: 5432,
+          safety: DbSafety(env: DbEnvironment.staging, level: 3),
+        ),
+        label: 'Db',
+        prompter: DialogGatePrompter(() => _key.currentContext!),
+        biometrics: FakeBiometrics(),
+        biometricsEnabled: () async => true,
+      );
+      await _open(
+        tester,
+        e,
+        gate: gate,
+        text: 'UPDATE t SET a = 1 WHERE id = 1',
+      );
+      String boxText() => tester
+          .widget<TextField>(find.byKey(const ValueKey('sql-box')))
+          .controller!
+          .text;
+      // Run asks; Cancel refuses; the user goes on typing.
+      await tester.tap(_btn('Run'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TuiButton, 'CANCEL'));
+      await tester.pumpAndSettle();
+      expect(e.runs, isEmpty);
+      tester.testTextInput.enterText('UPDATE t SET a = 2 WHERE id = 2');
+      await tester.pumpAndSettle();
+      expect(boxText(), 'UPDATE t SET a = 2 WHERE id = 2');
+      // Run asks; Send allows; and again the box takes the typing.
+      await tester.tap(_btn('Run'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TuiButton, 'SEND'));
+      await tester.pumpAndSettle();
+      expect(e.runs, ['UPDATE t SET a = 2 WHERE id = 2']);
+      tester.testTextInput.enterText('SELECT 9');
+      await tester.pumpAndSettle();
+      expect(boxText(), 'SELECT 9');
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 
   testWidgets('a gate that says no runs nothing and says why', (tester) async {
