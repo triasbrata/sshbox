@@ -158,6 +158,16 @@ void main() {
           await Future<void>.delayed(const Duration(milliseconds: 200));
           await tester.pump();
         }
+        if (!_hasShell(await _theirs())) {
+          debugPrint('keychain: no shell for $what; their processes: ${await _theirs()}');
+          final log = await Process.run('sudo', [
+            'tail', '-n', '30', '/private/tmp/e2e_sshd/sshd.log',
+          ]);
+          debugPrint('sshd.log: ${log.stdout}${log.stderr}');
+          debugPrint(
+            'on screen: ${find.byType(Text).evaluate().map((e) => (e.widget as Text).data).whereType<String>().toList()}',
+          );
+        }
         expect(_hasShell(await _theirs()), isTrue, reason: '$what: a shell');
         expect(_reconnect.evaluate(), isEmpty, reason: '$what: not ended');
       }

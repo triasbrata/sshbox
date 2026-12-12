@@ -211,11 +211,13 @@ Future<String> _xdoWindows(List<String> a) async {
 final _aX = Platform.isWindows ? '10' : (Platform.isMacOS ? '10' : '20');
 final _aY = Platform.isWindows ? '10' : (Platform.isMacOS ? '60' : '20');
 final _aW = Platform.isWindows ? '490' : (Platform.isMacOS ? '490' : '600');
-final _aH = '450';
+// Tall enough for the pane menu, which has grown past 450 and then clips an
+// item (Move to window…) under the window's bottom edge.
+final _aH = Platform.isMacOS || Platform.isWindows ? '650' : '450';
 final _bX = Platform.isWindows ? '520' : (Platform.isMacOS ? '520' : '650');
 final _bY = Platform.isWindows ? '10' : (Platform.isMacOS ? '60' : '40');
 final _bW = Platform.isWindows ? '490' : (Platform.isMacOS ? '490' : '600');
-final _bH = '450';
+final _bH = Platform.isMacOS || Platform.isWindows ? '650' : '450';
 
 /// The Windows windows in the order they were first seen.
 final _winOrder = <String>[];
@@ -382,9 +384,7 @@ Future<void> _click(
     }
   }
 
-  if (Platform.isWindows) {
-    GestureBinding.instance.pointerRouter.addGlobalRoute(heard);
-  }
+  GestureBinding.instance.pointerRouter.addGlobalRoute(heard);
   try {
     await _xdo(['windowfocus', xid]);
     await Future<void>.delayed(const Duration(milliseconds: 300));
@@ -400,6 +400,12 @@ Future<void> _click(
       '$button',
     ]);
     await tester.pump(const Duration(milliseconds: 400));
+    if (Platform.isMacOS) {
+      _trace(
+        'click: aimed at ${at.dx.round()},${at.dy.round()} in view $viewId of '
+        'window $xid (ratio $ratio, button $button); the app saw $seen',
+      );
+    }
     if (Platform.isWindows) {
       _trace(
         'click: aimed at ${at.dx.round()},${at.dy.round()} in view $viewId of '
@@ -409,9 +415,7 @@ Future<void> _click(
     }
   } finally {
     binding.shouldPropagateDevicePointerEvents = Platform.isMacOS;
-    if (Platform.isWindows) {
-      GestureBinding.instance.pointerRouter.removeGlobalRoute(heard);
-    }
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(heard);
   }
 }
 
@@ -2388,6 +2392,9 @@ Future<void> _mvMenu(
     unawaited(
       Scrollable.ensureVisible(
         shown,
+        // Mid-view: at the bottom edge of a small window the item's centre is
+        // too near the window's own edge for a click to reach it.
+        alignment: 0.5,
         duration: const Duration(milliseconds: 100),
       ),
     );
@@ -2564,6 +2571,16 @@ Future<void> _mvTabsAre(
 /// A second Local shell in [view], from the first one's Duplicate session.
 Future<void> _mvDuplicate(WidgetTester tester, String xid, int view) async {
   await _mvMenu(tester, xid, view, 'Duplicate session');
+  // A shell running a program asks first (#469): the folder alone is what
+  // this wants, a second shell, not the program run again.
+  final ask = _mvText('Just open the folder');
+  for (var i = 0; i < 40 && _in(ask, view).isEmpty; i++) {
+    await tester.pump(const Duration(milliseconds: 250));
+  }
+  if (_in(ask, view).isNotEmpty) {
+    await tester.pump(const Duration(milliseconds: 600));
+    await _click(tester, xid, view, _in(ask, view).first);
+  }
   await _mvTabsAre(tester, view, 2, 'a second shell tab');
   await tester.pump(const Duration(seconds: 2));
 }
