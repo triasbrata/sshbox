@@ -95,7 +95,12 @@ TextField _box(WidgetTester tester) =>
     tester.widget<TextField>(_key('sql-box'));
 
 Future<void> _type(WidgetTester tester, String sql) async {
-  await tester.enterText(_key('sql-box'), sql);
+  // The box's own controller: a typed line would go where the focus is, and
+  // a button just pressed holds it.
+  _box(tester).controller!.value = TextEditingValue(
+    text: sql,
+    selection: TextSelection.collapsed(offset: sql.length),
+  );
   await tester.pump(const Duration(milliseconds: 300));
 }
 
@@ -151,6 +156,8 @@ void main() {
   dbTest('rows: Duplicate and Delete wait as pending, then save in one go; '
       'Discard sends nothing', (tester) async {
     await dbOpenPeople(tester);
+    // Editable once the table's key is known: the Row button shows then.
+    await dbUntil(tester, () => dbOn(dbButton('Row')), 'an editable table');
     await tester.longPress(dbHas('person3', exact: true).first);
     await tester.pumpAndSettle(dbStep);
     await dbTap(tester, dbHas('Duplicate row', exact: true), 'Duplicate row');
@@ -244,18 +251,24 @@ void main() {
     // A phone: cards, and the detail a drawer over them with a scrim.
     tester.view.physicalSize = const Size(400, 800);
     await tester.pumpAndSettle(dbStep);
-    await dbTap(tester, dbHas('people', exact: true), 'people on the phone');
     await dbUntil(tester, () => dbOn(_key('row-cards')), 'the cards');
     expect(dbOn(find.byType(TuiDataGrid)), isFalse);
-    await dbTap(tester, _key('row-card-0'), 'the first card');
+    // The detail is still open: now as the drawer, never beside the cards.
     await dbUntil(tester, () => dbOn(_key('detail-drawer')), 'the drawer');
+    expect(dbOn(_key('detail-slot')), isFalse);
     expect(dbOn(_key('detail-scrim')), isTrue);
     expect(tester.getSize(_key('detail-drawer')).width, lessThan(400));
-    expect(dbOn(_key('row-cards')), isTrue);
+    expect(tester.getRect(_key('row-cards')).width, greaterThanOrEqualTo(390));
     await tester.tapAt(const Offset(4, 400));
     await tester.pumpAndSettle(dbStep);
     expect(dbOn(_key('detail-drawer')), isFalse);
     expect(dbOn(_key('row-cards')), isTrue);
+    await dbTap(tester, _key('row-card-0'), 'the first card');
+    await dbUntil(
+      tester,
+      () => dbOn(_key('detail-drawer')),
+      'the drawer again',
+    );
   });
 
   dbTest('a foreign key jumps to the row it points at, filtered; a column '
