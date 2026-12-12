@@ -227,7 +227,7 @@ class MongoPending {
   ) {
     final d = diffDocuments(was, now);
     final q = <String, Object?>{'_id': was['_id']};
-    for (final k in [...d.set.keys, ...d.unset]) {
+    for (final k in <String>[]) {
       q[k] = was.containsKey(k) ? was[k] : <String, Object?>{r'$exists': false};
     }
     return {
