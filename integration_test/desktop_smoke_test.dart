@@ -5721,7 +5721,7 @@ touch '${done.path}'
       await choose(modeChip, 'plan');
       await _until(tester, () => mode() == 'Plan', 'the chip to say Plan');
       expect(await controls(), contains('"mode":"plan"'));
-      expect(await meta(), contains('"permission_mode":"plan"'));
+      expect(await meta(), matches(RegExp(r'"permission_mode":\s*"plan"')));
 
       // The model and the effort, from the info chip's details.
       await choose(infoChip, 'haiku', row: 'Model');
@@ -5732,8 +5732,8 @@ touch '${done.path}'
         'the effort on the chip',
       );
       final kept = await meta();
-      expect(kept, contains('"model":"haiku"'));
-      expect(kept, contains('"effort":"high"'));
+      expect(kept, matches(RegExp(r'"model":\s*"haiku"')));
+      expect(kept, matches(RegExp(r'"effort":\s*"high"')));
       expect(await controls(), contains('"effortLevel":"high"'));
 
       // Bypass: Cancel changes nothing and sends nothing.
@@ -5751,7 +5751,7 @@ touch '${done.path}'
       await tester.pump(const Duration(milliseconds: 500));
       expect(mode(), 'Plan');
       expect((await controls()).trim().split('\n').length, before);
-      expect(await meta(), contains('"permission_mode":"plan"'));
+      expect(await meta(), matches(RegExp(r'"permission_mode":\s*"plan"')));
 
       // And turning it on restarts Claude with the flag, on the same session.
       await adeSh('rm -f $adeState/args.txt');
