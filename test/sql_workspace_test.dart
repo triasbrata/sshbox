@@ -179,7 +179,10 @@ void main() {
   ) async {
     final e = _Engine();
     await _open(tester, e);
-    expect(e.runs.single, 'SELECT * FROM "public"."people" LIMIT 101');
+    expect(
+      e.runs.single,
+      'SELECT * FROM "public"."people" ORDER BY "id" LIMIT 101',
+    );
     expect(find.text('n1'), findsOneWidget);
     expect(find.text('n101'), findsNothing);
     expect(_label(tester), startsWith('1–100 of ≈ 250 rows'));
@@ -189,7 +192,10 @@ void main() {
     );
     await tester.tap(find.byTooltip('Next page'));
     await tester.pumpAndSettle();
-    expect(e.runs.last, 'SELECT * FROM "public"."people" LIMIT 101 OFFSET 100');
+    expect(
+      e.runs.last,
+      'SELECT * FROM "public"."people" ORDER BY "id" LIMIT 101 OFFSET 100',
+    );
     expect(find.text('n101'), findsOneWidget);
     expect(find.text('n1'), findsNothing);
   });
@@ -221,7 +227,10 @@ void main() {
     expect(find.byKey(const ValueKey('sort-desc')), findsOneWidget);
     await tester.tap(find.text('id'));
     await tester.pumpAndSettle();
-    expect(e.runs.last, isNot(contains('ORDER BY')));
+    // Back to no chosen sort: the key's order, never none.
+    expect(e.runs.last, contains('ORDER BY "id" LIMIT'));
+    expect(e.runs.last, isNot(contains('ASC')));
+    expect(e.runs.last, isNot(contains('DESC')));
     expect(find.byKey(const ValueKey('sort-asc')), findsNothing);
     expect(find.byKey(const ValueKey('sort-desc')), findsNothing);
   });
@@ -245,7 +254,10 @@ void main() {
     await tester.enterText(find.widgetWithText(TextField, 'Value 1'), "o'k");
     await tester.tap(_btn('Apply'));
     await tester.pumpAndSettle();
-    expect(e.runs.last, contains('''WHERE "name" = E'o''k' LIMIT'''));
+    expect(
+      e.runs.last,
+      contains('''WHERE "name" = E'o''k' ORDER BY "id" LIMIT'''),
+    );
 
     await tester.tap(_btn('Clear'));
     await tester.pumpAndSettle();
@@ -541,7 +553,7 @@ INSERT INTO "public"."people" DEFAULT VALUES;''');
       await tester.pumpAndSettle();
       expect(
         e.runs.last,
-        '''SELECT * FROM "public"."tags" WHERE "name" = E'n1' LIMIT 101'''
+        '''SELECT * FROM "public"."tags" WHERE "name" = E'n1' ORDER BY "id" LIMIT 101'''
             .replaceAll('"name"', '"id"'),
       );
       // The filter bar shows what was asked.

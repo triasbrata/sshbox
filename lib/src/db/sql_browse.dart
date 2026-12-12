@@ -72,6 +72,7 @@ class SqlTableView {
     this.filters = const [],
     this.any = false,
     this.sort,
+    this.key = const [],
   });
 
   final SqlDialect dialect;
@@ -83,6 +84,15 @@ class SqlTableView {
   final bool any;
   final SqlSort? sort;
 
+  /// The primary key's columns: with no sort chosen the rows are read in
+  /// this order, so a page boundary and a saved row stay where they were.
+  final List<String> key;
+
+  /// Whether a read with no sort has no order to stand on: no key, and no
+  /// rowid to fall back on.
+  bool get unordered =>
+      sort == null && key.isEmpty && dialect != SqlDialect.sqlite;
+
   /// Whether any ticked, filled-in row narrows what is read: the estimate
   /// of the whole table is no longer the size of this view.
   bool get filtered => filters.any((f) => !_idle(f));
@@ -91,6 +101,7 @@ class SqlTableView {
     List<SqlFilter>? filters,
     bool? any,
     SqlSort? Function()? sort,
+    List<String>? key,
   }) => SqlTableView(
     dialect: dialect,
     schema: schema,
@@ -98,6 +109,7 @@ class SqlTableView {
     filters: filters ?? this.filters,
     any: any ?? this.any,
     sort: sort == null ? this.sort : sort(),
+    key: key ?? this.key,
   );
 
   String get qualified => dialect.qualified(schema, table);
@@ -116,10 +128,14 @@ class SqlTableView {
     if (table.isEmpty) {
       throw const DbException('Tap a table in the list to read it.');
     }
-    final order = sort == null
-        ? ''
-        : ' ORDER BY ${dialect.quote(sort!.column)} '
-              '${sort!.desc ? 'DESC' : 'ASC'}';
+    final order = sort != null
+        ? ' ORDER BY ${dialect.quote(sort!.column)} '
+              '${sort!.desc ? 'DESC' : 'ASC'}'
+        : key.isNotEmpty
+        ? ' ORDER BY ${key.map(dialect.quote).join(', ')}'
+        : dialect == SqlDialect.sqlite
+        ? ' ORDER BY rowid'
+        : '';
     return dialect.page(
       'SELECT * FROM $qualified$_where$order',
       limit: page.size + 1,
