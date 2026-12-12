@@ -16,6 +16,10 @@ import 'tui.dart';
 /// Below this width the pickers and the details are bottom sheets.
 const composerSheetBelow = 600.0;
 
+/// Whether the mode chip keeps its name below [composerSheetBelow] (true), or
+/// shows its icon alone there (false). One switch for the phone design choice.
+const composerPhoneModeLabel = true;
+
 /// What the info chip and its popover show. Each field is null or empty when
 /// Claude did not report it.
 class ComposerInfo {
@@ -442,12 +446,16 @@ class ModeChip extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(modeIcon(mode), size: 14, color: color),
-                    const SizedBox(width: 6),
-                    TuiText(
-                      mode.label,
-                      size: 12,
-                      tone: danger ? TuiTextTone.red : TuiTextTone.normal,
-                    ),
+                    if (composerPhoneModeLabel ||
+                        MediaQuery.sizeOf(context).width >=
+                            composerSheetBelow) ...[
+                      const SizedBox(width: 6),
+                      TuiText(
+                        mode.label,
+                        size: 12,
+                        tone: danger ? TuiTextTone.red : TuiTextTone.normal,
+                      ),
+                    ],
                     if (enabled) ...[
                       const SizedBox(width: 4),
                       Icon(Icons.expand_more, size: 14, color: p.dim),
