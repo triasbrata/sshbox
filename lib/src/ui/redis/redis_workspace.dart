@@ -235,7 +235,7 @@ class RedisWorkspaceState extends State<RedisWorkspace> {
           : sample,
       confirmLabel: 'Continue',
     );
-    if (!go || !mounted) return;
+    if (!mounted) return;
     final result = await widget.gate?.check([
       PlannedCommand.redis(
         'UNLINK ${redisQuote(pattern)}',
