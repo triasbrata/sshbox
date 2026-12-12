@@ -33,55 +33,59 @@ env:
 - extendedWaitUntil:
     visible: "Start a new chat…"
     timeout: 20000
-- assertVisible: "Effort"
-- assertNotVisible: "Effort high"
+- tapOn: "Session:.*Details"
+- extendedWaitUntil:
+    visible: "Effort"
+    timeout: 5000
+- assertNotVisible: "high"
+- back
 - tapOn: "Start a new chat…"
 - inputText: "hello default"
 - tapOn: "Send"
 - extendedWaitUntil:
-    visible: "Model Opus 5.5.*"
+    visible: "Session: Opus 5.5.*"
     timeout: 60000
-- assertVisible: "Effort"
 - takeScreenshot: chat-effort-default
 
-# Positive: another new chat, on high. The chip offers Default and the five,
-# and the runner finds --effort high in the second `claude --bg`.
+# Positive: another new chat, on high. The details' Effort row offers the
+# five, and the runner finds --effort high in the second `claude --bg`.
 - tapOn: "Chat settings"
 - tapOn: "New chat"
 - extendedWaitUntil:
     visible: "Start a new chat…"
     timeout: 10000
-- tapOn: "Effort.*"
+- tapOn: "Session:.*Details"
+- tapOn: "Effort"
 - extendedWaitUntil:
-    visible: "xhigh"
+    visible: "xhigh.*"
     timeout: 5000
-- assertVisible: "(?s)\\W*Default.*"
-- assertVisible: "low"
-- assertVisible: "medium"
-- assertVisible: "max"
-- tapOn: "high"
+- assertVisible: "low.*"
+- assertVisible: "medium.*"
+- assertVisible: "max.*"
+- tapOn: "high.*"
 - extendedWaitUntil:
-    visible: "Effort high"
+    visible: "Session: .*high.*"
     timeout: 5000
 - takeScreenshot: chat-effort-high
 - tapOn: "Start a new chat…"
 - inputText: "hello effort"
 - tapOn: "Send"
 - extendedWaitUntil:
-    visible: "Model Opus 5.5.*"
+    visible: "Session: Opus 5.5.*"
     timeout: 60000
 
 # Chat's own Claude: low is sent as apply_flag_settings, and the chip reads it
 # once the stand-in has answered with success.
-- tapOn: "Effort.*"
+- tapOn: "Session:.*Details"
+- tapOn: "Effort"
 - extendedWaitUntil:
-    visible: "low"
+    visible: "low.*"
     timeout: 5000
-- tapOn: "low"
+- tapOn: "low.*"
 - extendedWaitUntil:
-    visible: "Effort low"
+    visible: "Session: .*low.*"
     timeout: 20000
-- assertNotVisible: "Effort high"
+- assertNotVisible: "Session: .*high.*"
 - takeScreenshot: chat-effort-own
 
 # A session watched live in its tmux pane: max is typed into it as
@@ -95,15 +99,18 @@ env:
 - extendedWaitUntil:
     visible: "(?s).*in tmux pane.*"
     timeout: 20000
-- assertVisible: "(?s)Effort\\W*Typed as /effort.*"
-- assertNotVisible: "(?s)Effort low.*"
-- tapOn: "(?s)Effort.*"
+- assertNotVisible: "Session: .*low.*"
+- tapOn: "Session:.*Details"
 - extendedWaitUntil:
-    visible: "max"
+    visible: "(?s).*Typed as /effort into the session.*"
     timeout: 5000
-- tapOn: "max"
+- tapOn: "Effort"
 - extendedWaitUntil:
-    visible: "(?s)Effort max\\W*Typed as /effort.*"
+    visible: "max.*"
+    timeout: 5000
+- tapOn: "max.*"
+- extendedWaitUntil:
+    visible: "Session: .*max.*"
     timeout: 30000
 - assertVisible: "(?s).*Set effort level to max.*"
 # The pick is also the host's default for new sessions, and the chat says so.
@@ -121,14 +128,16 @@ env:
 - extendedWaitUntil:
     visible: "(?s).*read-only: it runs in a terminal outside tmux.*"
     timeout: 20000
-# The chip itself carries the hint. Its toast lasts a second, often gone
-# before Maestro looks, and chat_page_test holds its text.
-- assertVisible: "(?s)Effort\\W*Read-only from here: change its effort in its own terminal with /effort.*"
-- tapOn: "(?s)Effort\\W*Read-only from here.*"
-- assertNotVisible: "xhigh"
-- assertNotVisible: "medium"
-- assertNotVisible: "(?s)Effort max.*"
+# The details carry the hint and no Effort row to pick from.
+- tapOn: "Session:.*Details"
+- extendedWaitUntil:
+    visible: "(?s).*Read-only from here: change its effort in its own terminal with /effort.*"
+    timeout: 5000
+- assertNotVisible: "xhigh.*"
+- assertNotVisible: "medium.*"
+- assertNotVisible: "Session: .*max.*"
 - takeScreenshot: chat-effort-read-only
+- back
 
 - tapOn: "(?s)Close .*Claude.*"
 - tapOn: "Close ${HOST_LABEL}.*"

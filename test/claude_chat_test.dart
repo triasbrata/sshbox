@@ -37,10 +37,12 @@ class _FakeClaude {
 
   Future<void> end() => _output.close();
 
-  /// The messages the app sent, decoded.
+  /// The messages the app sent, decoded: not the probe it makes of the
+  /// session's own settings once it is up.
   List<Map<String, dynamic>> get sent => [
     for (final line in written)
-      jsonDecode(line.trim()) as Map<String, dynamic>,
+      if (!line.contains('"sshbox-settings-'))
+        jsonDecode(line.trim()) as Map<String, dynamic>,
   ];
 }
 

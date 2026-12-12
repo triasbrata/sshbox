@@ -60,7 +60,7 @@ import 'package:sshbox/src/ui/key_bar.dart'
     show KeyBarController, TerminalKeyBar;
 import 'package:sshbox/src/ui/terminal_page.dart' show TerminalPage;
 import 'package:sshbox/src/models/host_profile.dart';
-import 'package:sshbox/src/ui/chat_page.dart' show ChatPage;
+import 'package:sshbox/src/ui/chat_page.dart' show ChatPage, ContextGauge;
 import 'package:sshbox/src/files/transfers.dart'
     show Transfer, TransferState, transfers;
 import 'package:sshbox/src/platform.dart';
@@ -138,17 +138,17 @@ Future<void> _shot(WidgetTester tester, String name) async {
 
 /// The stand-in Claude where the chat's finder looks, taken away after: see
 /// the chat tests, which skip where this machine has a Claude of its own.
-void _standInClaudeFor() {
+void _standInClaudeFor([String script = _standInClaude]) {
   final home = Platform.environment['HOME']!;
   final standIn = File('$home/.local/bin/claude');
   final config = Directory('$home/.claude');
   final hadConfig = config.existsSync();
   final hadBin = standIn.parent.existsSync();
   standIn.parent.createSync(recursive: true);
-  standIn.writeAsStringSync(_standInClaude);
+  standIn.writeAsStringSync(script);
   Process.runSync('chmod', ['755', standIn.path]);
   addTearDown(() {
-    if (standIn.readAsStringSync() == _standInClaude) standIn.deleteSync();
+    if (standIn.readAsStringSync() == script) standIn.deleteSync();
     if (!hadBin) standIn.parent.deleteSync(recursive: true);
     // A chat that never started a session wrote nothing there.
     final ours = hadConfig
@@ -1855,6 +1855,106 @@ print(json.dumps({"type": "user", "message": {"role": "user", "content": sys.arg
       printf '%s\n' "$answer" '{"type":"result","subtype":"success"}'
     done ;;
 esac
+''';
+
+/// A stand-in for the chat's own Claude (`claude -p --resume`) that reports
+/// what the composer shows: the model and the permission mode it was started
+/// with, each reply's usage, a rate_limit_event, a result with its cost; it
+/// answers `set_permission_mode` and `get_settings` as 2.1.346 does, and logs
+/// every start and every line it is given to ~/.e2e-composer-calls. A test
+/// sets what the next reply reports in files beside it (context tokens, the
+/// five-hour utilisation, whether that limit is rejected).
+const _composerStandIn = r'''#!/bin/sh
+# Jeansh e2e stand-in for Claude Code, composer.
+d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+case "$1" in
+  --version) echo "2.1.300 (Claude Code)" ;;
+  agents) cat "$d/e2e-agents.json" ;;
+  -p) exec python3 "$HOME/.e2e-composer.py" "$@" ;;
+esac
+''';
+
+const _composerStandInPy = r'''import json, os, sys, time
+
+home = os.path.expanduser('~')
+
+
+def read(name, default):
+    try:
+        with open(os.path.join(home, name)) as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def log(line):
+    with open(os.path.join(home, '.e2e-composer-calls'), 'a') as f:
+        f.write(line.rstrip('\n') + '\n')
+
+
+def out(event):
+    sys.stdout.write(json.dumps(event) + '\n')
+    sys.stdout.flush()
+
+
+args = sys.argv[1:]
+mode = 'default'
+if '--permission-mode' in args:
+    mode = args[args.index('--permission-mode') + 1]
+log('START ' + ' '.join(args))
+out({'type': 'system', 'subtype': 'init', 'model': 'claude-opus-5-5',
+     'session_id': '0e2e0000-0000-4000-8000-0000000000f1',
+     'permissionMode': mode})
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    log('IN ' + line)
+    event = json.loads(line)
+    if event.get('type') == 'control_request':
+        request = event['request']
+        rid = event['request_id']
+        if request['subtype'] == 'set_permission_mode':
+            mode = request['mode']
+            out({'type': 'control_response', 'response': {
+                'subtype': 'success', 'request_id': rid,
+                'response': {'mode': mode}}})
+            out({'type': 'system', 'subtype': 'status', 'status': None,
+                 'permissionMode': mode})
+        elif request['subtype'] == 'get_settings':
+            out({'type': 'control_response', 'response': {
+                'subtype': 'success', 'request_id': rid, 'response': {
+                    'applied': {'model': 'claude-opus-5-5',
+                                'effort': 'medium'}}}})
+        else:
+            out({'type': 'control_response', 'response': {
+                'subtype': 'success', 'request_id': rid}})
+    elif event.get('type') == 'user':
+        context = int(read('.e2e-composer-ctx', '56000'))
+        five = float(read('.e2e-composer-five', '0.28'))
+        rejected = read('.e2e-composer-rejected', '') == '1'
+        reset = int(time.time()) + 50 * 60 + 30
+        status = 'rejected' if rejected else 'allowed'
+        out({'type': 'assistant', 'message': {
+            'id': 'm%d' % int(time.time() * 1000),
+            'role': 'assistant', 'model': 'claude-opus-5-5',
+            'stop_reason': 'end_turn',
+            'usage': {'input_tokens': 1,
+                      'cache_read_input_tokens': context - 1,
+                      'output_tokens': 0},
+            'content': [{'type': 'text', 'text': 'Echo from the composer'}]}})
+        out({'type': 'rate_limit_event', 'rate_limit_info': {
+            'status': status, 'resetsAt': reset,
+            'rateLimitType': 'five_hour',
+            'unifiedWindows': {
+                'five_hour': {'utilization': five, 'resetsAt': reset,
+                              'status': status},
+                'seven_day': {'utilization': 0.12,
+                              'resetsAt': reset + 3 * 86400,
+                              'status': 'allowed'}}}})
+        out({'type': 'result', 'subtype': 'success', 'total_cost_usd': 0.42,
+             'usage': {'input_tokens': 1, 'output_tokens': 7},
+             'modelUsage': {'claude-opus-5-5': {'contextWindow': 200000}}})
 ''';
 
 /// A stand-in for a Claude Code whose `--bg` session runs on, as a real one
@@ -9815,6 +9915,285 @@ touch '${done.path}'
       await click(find.byTooltip('Expand the sessions'));
       await _until(tester, () => list.evaluate().isNotEmpty, 'the list back');
       expect(find.byTooltip('Expand the sessions'), findsNothing);
+      await _closeTabs(tester);
+    },
+  );
+
+  // #507: the composer's two chips and what Claude reports. A finished
+  // session is picked up, so the chat's own `claude -p --resume` runs: the
+  // stand-in (_composerStandIn) reports the model and the mode it was started
+  // with, a reply's usage, the five-hour and weekly limits and a result with
+  // its cost, and answers `set_permission_mode` as 2.1.346 does. Real X
+  // clicks and keys.
+  _test(
+    'composer: the mode chip, Shift+Tab, Bypass, the context %, a limit dot '
+    'and a limit reached come from what Claude reports',
+    skip: !Platform.isLinux
+        ? 'the keys and clicks go through xdotool on this run\'s Xvfb'
+        : _claudeInstalled()
+        ? 'this machine has a Claude Code of its own, which this would run'
+        : null,
+    (tester) async {
+      _standInClaudeFor(_composerStandIn);
+      final home = Platform.environment['HOME']!;
+      final config = '$home/.claude';
+      const finished = '0e2e0000-0000-4000-8000-0000000000f1';
+      Directory('$config/projects/jeansh-e2e').createSync(recursive: true);
+      File('$config/e2e-agents.json').writeAsStringSync(
+        '[{"id":"e2e0fin1","sessionId":"$finished","name":"old one",'
+        '"cwd":"$home","kind":"background","state":"done","startedAt":1}]',
+      );
+      File('$config/projects/jeansh-e2e/$finished.jsonl').writeAsStringSync(
+        '{"type":"user","message":{"role":"user","content":'
+        '"the finished one said this"}}\n',
+      );
+      final py = File('$home/.e2e-composer.py')
+        ..writeAsStringSync(_composerStandInPy);
+      final calls = File('$home/.e2e-composer-calls');
+      if (calls.existsSync()) calls.deleteSync();
+      final knobs = [
+        for (final k in ['ctx', 'five', 'rejected'])
+          File('$home/.e2e-composer-$k'),
+      ];
+      addTearDown(() {
+        for (final f in [
+          File('$config/e2e-agents.json'),
+          py,
+          calls,
+          ...knobs,
+        ]) {
+          if (f.existsSync()) f.deleteSync();
+        }
+      });
+      void set(String knob, String value) =>
+          File('$home/.e2e-composer-$knob').writeAsStringSync(value);
+      String log() => calls.existsSync() ? calls.readAsStringSync() : '';
+      int count(String needle) => needle.allMatches(log()).length;
+
+      Future<void> click(Finder at) => _realPointer(() async {
+        final c = tester.getCenter(at);
+        await _osMouse(tester, [
+          'move ${c.dx} ${c.dy}',
+          'down',
+          'sleep 40',
+          'up',
+        ]);
+      });
+      Future<void> key(String chord) async {
+        await _xdo(['windowfocus', '--sync', await _window()]);
+        await _xdo(['key', '--clearmodifiers', chord]);
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      final modeChip = find.byKey(const ValueKey('mode-chip'));
+      final infoChip = find.byKey(const ValueKey('info-chip'));
+      String mode() => tester
+          .widget<Text>(
+            find.descendant(of: modeChip, matching: find.byType(Text)),
+          )
+          .data!;
+      Finder limitDot() => find.byKey(const ValueKey('limit-dot'));
+      TextField box() => tester.widget<TextField>(_composer);
+      bool sendable() => tester
+              .widget<IconButton>(
+                find.ancestor(
+                  of: find.byIcon(Icons.send),
+                  matching: find.byType(IconButton),
+                ),
+              )
+              .onPressed !=
+          null;
+      Future<void> say(String text) async {
+        await tester.enterText(_composer, text);
+        await tester.pump();
+        await click(find.byTooltip('Send'));
+      }
+
+      await _launch(tester);
+      await _localShell(tester);
+      await tester.tap(find.byTooltip('Chat with Claude'));
+      await _until(
+        tester,
+        () =>
+            _composer.evaluate().isNotEmpty &&
+            find.text('old one').evaluate().isNotEmpty,
+        'the chat, with its sessions listed',
+      );
+      await click(find.text('old one'));
+      await _until(
+        tester,
+        () =>
+            find.text('the finished one said this').evaluate().isNotEmpty &&
+            find.text('Opus 5.5').evaluate().isNotEmpty,
+        "the session picked up, the stand-in's init read",
+      );
+
+      // The mode as it was started with; nothing else reported yet, so no
+      // ring, no dot, and the effort is the one get_settings answered.
+      expect(mode(), 'Accept edits');
+      expect(find.byType(ContextGauge), findsNothing);
+      expect(limitDot(), findsNothing);
+      await _until(
+        tester,
+        () => find.text('med').evaluate().isNotEmpty,
+        'the effort the session applies, read from get_settings',
+      );
+      expect(count('"get_settings"'), 1);
+
+      // Shift+Tab goes to the next mode as a live request; a plain Tab sends
+      // none.
+      await click(_composer);
+      await key('Tab');
+      expect(count('set_permission_mode'), 0);
+      await key('shift+Tab');
+      await _until(
+        tester,
+        () => mode() == 'Plan',
+        'Shift+Tab to take the chip to Plan',
+      );
+      expect(count('"mode":"plan"'), 1);
+      expect(count('START '), 1, reason: 'no restart for a live change');
+
+      // Bypass asks first: Cancel changes nothing at all.
+      await click(modeChip);
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('choice-bypass')).evaluate().isNotEmpty,
+        'the mode list',
+      );
+      await click(find.byKey(const ValueKey('choice-bypass')));
+      await _until(
+        tester,
+        () => find.text('TURN ON BYPASS?').evaluate().isNotEmpty,
+        'the Bypass confirm',
+      );
+      await click(find.text('CANCEL'));
+      await _until(
+        tester,
+        () => find.text('TURN ON BYPASS?').evaluate().isEmpty,
+        'the confirm to close',
+      );
+      expect(mode(), 'Plan');
+      expect(count('bypassPermissions'), 0);
+      expect(count('START '), 1);
+
+      // And turning it on restarts Claude with the flag, resuming.
+      await click(modeChip);
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('choice-bypass')).evaluate().isNotEmpty,
+        'the mode list again',
+      );
+      await click(find.byKey(const ValueKey('choice-bypass')));
+      await _until(
+        tester,
+        () => find.text('TURN ON BYPASS').evaluate().isNotEmpty,
+        'the Bypass confirm again',
+      );
+      await click(find.text('TURN ON BYPASS'));
+      await _until(
+        tester,
+        () => mode() == 'Bypass',
+        'the restarted Claude to report Bypass',
+      );
+      expect(count('START '), 2);
+      expect(
+        RegExp(
+          r'START .*--permission-mode bypassPermissions',
+        ).hasMatch(log()),
+        isTrue,
+        reason: log(),
+      );
+
+      // A reply whose usage is 56,000 of 200,000: 28%, no dot.
+      set('ctx', '56000');
+      set('five', '0.28');
+      await say('first');
+      await _until(
+        tester,
+        () => find.text('28%').evaluate().isNotEmpty,
+        'the context percentage from the reply\'s usage',
+      );
+      expect(limitDot(), findsNothing);
+      expect(find.byKey(const ValueKey('context-full-bar')), findsNothing);
+      // Open, and Send goes with some text in it.
+      expect(box().enabled, isTrue);
+      await tester.enterText(_composer, 'probe');
+      await tester.pump();
+      expect(sendable(), isTrue);
+      await tester.enterText(_composer, '');
+      await tester.pump();
+
+      // 170,000 and the five-hour limit at 90%: the ring warns, a bar offers
+      // Compact and a red dot shows.
+      set('ctx', '170000');
+      set('five', '0.9');
+      await say('second');
+      await _until(
+        tester,
+        () => find.text('85%').evaluate().isNotEmpty,
+        '85% of the window',
+      );
+      await _until(
+        tester,
+        () => limitDot().evaluate().isNotEmpty,
+        'the limit dot at 90%',
+      );
+      final p = TermulThemeData.of(tester.element(infoChip)).palette;
+      expect(
+        (tester.widget<Container>(limitDot()).decoration! as BoxDecoration)
+            .color,
+        p.red,
+      );
+      expect(
+        find.text('Context 85% full · Compact frees space'),
+        findsOneWidget,
+      );
+      // The details give the window with its reset in red.
+      await click(infoChip);
+      await _until(
+        tester,
+        () => find.text('5-hour limit').evaluate().isNotEmpty,
+        'the details',
+      );
+      expect(find.text('90%'), findsOneWidget);
+      expect(find.text(r'$0.42'), findsOneWidget);
+      await _escape(tester);
+      await _until(
+        tester,
+        () => find.text('5-hour limit').evaluate().isEmpty,
+        'the details to close',
+      );
+      // Compact sends /compact to Claude.
+      await click(find.text('COMPACT'));
+      await _until(
+        tester,
+        () => log().contains('/compact'),
+        '/compact to reach Claude',
+      );
+
+      // A limit reached shuts the box and says when it lifts.
+      set('ctx', '56000');
+      set('rejected', '1');
+      set('five', '1.0');
+      await say('third');
+      await _until(
+        tester,
+        () => find
+            .byWidgetPredicate(
+              (w) =>
+                  w is TextField &&
+                  !(w.enabled ?? true) &&
+                  RegExp(
+                    r'^Limit resets in \d+m$',
+                  ).hasMatch(w.decoration?.hintText ?? ''),
+            )
+            .evaluate()
+            .isNotEmpty,
+        'the box shut with "Limit resets in …"',
+      );
+      expect(box().enabled, isFalse);
+      expect(find.textContaining('limit reached. Limit resets in'), findsOneWidget);
       await _closeTabs(tester);
     },
   );

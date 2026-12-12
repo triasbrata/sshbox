@@ -11,6 +11,7 @@ import '../../agent/workspace.dart';
 import '../../chat/claude_chat.dart';
 import '../../session/session_manager.dart';
 import '../chat_ask_card.dart';
+import '../composer_chips.dart';
 import '../chat_page.dart' show drawAgentEntry;
 import '../terminal_page.dart' show openUrl;
 import '../toast.dart';
@@ -326,7 +327,37 @@ class _AgentTabViewState extends State<AgentTabView> {
                 ),
               ),
               const SizedBox(width: 8),
-              TuiBadge(label: t.tab.model ?? 'default model'),
+              if (chat.permission != null) ...[
+                // Claude's mode, as it reports it. The relay gives this tab
+                // no way to change it, so the chip only says it.
+                ModeChip(
+                  mode: chat.permission!,
+                  enabled: false,
+                  disabledHint: 'Change the mode in the agent\'s terminal '
+                      'with Shift+Tab.',
+                  onPick: (_) {},
+                ),
+                const SizedBox(width: 8),
+              ],
+              InfoChip(
+                listenable: chat,
+                info: () {
+                  final id = chat.modelId ?? t.tab.model;
+                  return ComposerInfo(
+                    modelId: id,
+                    modelName: ChatModel.shortName(id),
+                    contextTokens: chat.context?.recounting ?? false
+                        ? null
+                        : chat.context?.tokens,
+                    contextWindow: chat.context?.window,
+                    tokensIn: chat.tokensIn,
+                    tokensOut: chat.tokensOut,
+                    costUsd: chat.costUsd,
+                    limits: chat.quota?.windows ?? const [],
+                    title: t.tab.name,
+                  );
+                },
+              ),
               const SizedBox(width: 8),
               TuiButton(label: 'Send', logName: 'Agent send', onPressed: _send),
             ],
