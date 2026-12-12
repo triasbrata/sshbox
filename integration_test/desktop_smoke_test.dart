@@ -10209,16 +10209,8 @@ touch '${done.path}'
       await click(_composer);
       await tester.enterText(_composer, 'third');
       await tester.pump();
-      debugPrint(
-        'composer before Send: text="${box().controller?.text}" '
-        'enabled=${box().enabled} sendable=${sendable()}',
-      );
       await click(find.byTooltip('Send'));
       await tester.pump(const Duration(seconds: 2));
-      debugPrint(
-        'composer after Send: text="${box().controller?.text}" '
-        'enabled=${box().enabled} calls: ${log()}',
-      );
       await _until(
         tester,
         () => find
