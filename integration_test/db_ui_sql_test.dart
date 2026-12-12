@@ -172,7 +172,7 @@ void main() {
 
     // A second condition, joined by AND: no city is both.
     await dbTap(tester, dbButton('Condition'), 'Condition');
-    await _pick(tester, 'Column', 'city');
+    await _pick(tester, 'Column', 'city', nth: 1);
     await tester.enterText(_field('Value 2'), 'Lima');
     await dbTap(tester, dbButton('Apply'), 'Apply');
     await dbUntil(
@@ -189,18 +189,12 @@ void main() {
     expect(dbOn(dbHas('person2', exact: true)), isTrue);
 
     // A condition with no value says which, and is not sent as `= ''`.
-    await tester.enterText(_field('Value 2'), '');
-    await tester.pump(const Duration(seconds: 1));
-    await dbUntil(
-      tester,
-      () =>
-          (tester.widget(dbButton('Apply').first) as dynamic).onPressed != null,
-      'Apply to be ready',
-    );
+    await dbTap(tester, dbButton('Condition'), 'Condition');
+    await _pick(tester, 'Column', 'city', nth: 2);
     await dbTap(tester, dbButton('Apply'), 'Apply');
     await dbUntil(
       tester,
-      () => dbOn(dbHas('Condition 2')) && dbOn(dbHas('has no value')),
+      () => dbOn(dbHas('Condition 3')) && dbOn(dbHas('has no value')),
       'the refusal of the empty condition',
     );
     expect(dbOn(dbHas('person2', exact: true)), isFalse);
