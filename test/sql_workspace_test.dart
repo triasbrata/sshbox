@@ -282,6 +282,116 @@ void main() {
     expect(e.runs.length, before);
   });
 
+  group('the Raw filter', () {
+    Future<void> raw(WidgetTester tester, _Engine e) async {
+      await _open(tester, e);
+      await tester.tap(_btn('Filter'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('RAW'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a switch shows the box in place of the rows', (tester) async {
+      final e = _Engine(total: 5);
+      await _open(tester, e);
+      await tester.tap(_btn('Filter'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('raw-filter')), findsNothing);
+      expect(find.text('OPERATOR'), findsOneWidget);
+      await tester.tap(find.text('RAW'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('raw-filter')), findsOneWidget);
+      expect(find.text('OPERATOR'), findsNothing);
+      await tester.tap(find.text('BUILDER'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('raw-filter')), findsNothing);
+    });
+
+    testWidgets('Apply sends the expression through the paging path; '
+        'Clear takes it away', (tester) async {
+      final e = _Engine(total: 5);
+      await raw(tester, e);
+      await tester.enterText(
+        find.byKey(const ValueKey('raw-filter')),
+        "id > 1 AND name = 'x'",
+      );
+      await tester.tap(_btn('Apply'));
+      await tester.pumpAndSettle();
+      expect(
+        e.runs.last,
+        '''SELECT * FROM "public"."people" WHERE (id > 1 AND name = 'x') '''
+        'ORDER BY "id" LIMIT 101',
+      );
+      await tester.tap(_btn('Clear'));
+      await tester.pumpAndSettle();
+      expect(e.runs.last, isNot(contains('WHERE')));
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('raw-filter')))
+            .controller!
+            .text,
+        isEmpty,
+      );
+    });
+
+    testWidgets('a second statement is refused and nothing is sent', (
+      tester,
+    ) async {
+      final e = _Engine(total: 5);
+      await raw(tester, e);
+      final before = e.runs.length;
+      await tester.enterText(
+        find.byKey(const ValueKey('raw-filter')),
+        '1=1; DROP TABLE people',
+      );
+      await tester.tap(_btn('Apply'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Raw filter: one expression only'),
+        findsOneWidget,
+      );
+      expect(e.runs.length, before);
+    });
+
+    testWidgets('a word offers the columns that start with it', (tester) async {
+      final e = _Engine(total: 5);
+      await raw(tester, e);
+      await tester.enterText(find.byKey(const ValueKey('raw-filter')), 'na');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('raw-hint-name')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('raw-hint-name')));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('raw-filter')))
+            .controller!
+            .text,
+        'name',
+      );
+    });
+  });
+
+  testWidgets('the operator list has every comparison, between included', (
+    tester,
+  ) async {
+    final e = _Engine(total: 5);
+    await _open(tester, e);
+    await tester.tap(_btn('Filter'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('='));
+    await tester.pumpAndSettle();
+    for (final label in ['≠', '>', '<', '≥', '≤', 'contains']) {
+      expect(find.text(label), findsWidgets, reason: label);
+    }
+    // The rest is further down the list: scroll to it.
+    await tester.dragUntilVisible(
+      find.text('between'),
+      find.byType(ListView).last,
+      const Offset(0, -80),
+    );
+    expect(find.text('between'), findsOneWidget);
+  });
+
   group('pending changes', () {
     testWidgets('an edit waits: marked, previewed as exact SQL, not sent', (
       tester,

@@ -10,6 +10,7 @@ import '../../db/row_json.dart';
 import '../../db/safety/risk.dart' as risk show SqlDialect;
 import '../../db/safety/safety_gate.dart' hide SqlDialect;
 import '../../db/sql_browse.dart';
+import '../../db/sql_complete.dart' show sqlKeywords, wordAt;
 import '../../db/sql_engine.dart';
 import '../../telemetry/app_log.dart';
 import '../db_cell_editor.dart';
@@ -93,6 +94,12 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
   final _conds = <_Cond>[_Cond()];
   var _any = false;
 
+  /// The Raw filter: a WHERE expression typed as it is, in place of the
+  /// builder's rows.
+  var _raw = false;
+  final _rawText = TextEditingController();
+  final _rawFocus = FocusNode();
+
   /// Bumped by every load, so a slow one that finishes after another has
   /// begun is dropped.
   var _attempt = 0;
@@ -120,6 +127,8 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     for (final c in _conds) {
       c.dispose();
     }
+    _rawText.dispose();
+    _rawFocus.dispose();
     super.dispose();
   }
 
@@ -174,6 +183,8 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
       _conds
         ..clear()
         ..add(_Cond());
+      _raw = false;
+      _rawText.clear();
       if (filter != null) {
         _conds.first
           ..column = filter.column
@@ -276,8 +287,9 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
       _error = null;
     });
     final watch = Stopwatch()..start();
+    String? sent;
     try {
-      final sql = view.pageQuery((size: _size, index: at));
+      final sql = sent = view.pageQuery((size: _size, index: at));
       // One more row than a page, so the next page is known to be there.
       final sets = await widget.engine.run(sql, maxRows: _size + 1);
       if (!mounted || attempt != _attempt) return;
@@ -308,7 +320,9 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
       setState(() {
         _result = null;
         _changes = null;
-        _error = '$error';
+        _error = sent != null && view.raw.trim().isNotEmpty
+            ? rawErrorNote('$error', sent, view.raw)
+            : '$error';
       });
     } finally {
       if (mounted && attempt == _attempt) setState(() => _running = false);
@@ -356,10 +370,13 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     if (view == null || !await mayDrop()) return;
     appLog.add('action database filter');
     setState(() {
-      _view = view.copyWith(
-        filters: [for (final c in _conds) c.filter],
-        any: _any,
-      );
+      _view = _raw
+          ? view.copyWith(filters: const [], raw: _rawText.text)
+          : view.copyWith(
+              filters: [for (final c in _conds) c.filter],
+              any: _any,
+              raw: '',
+            );
       _total = const SqlTotal.unknown();
     });
     await _load(index: 0);
@@ -375,7 +392,8 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
       _conds
         ..clear()
         ..add(_Cond());
-      _view = view.copyWith(filters: const []);
+      _rawText.clear();
+      _view = view.copyWith(filters: const [], raw: '');
       _total = const SqlTotal.unknown();
     });
     await _load(index: 0);
@@ -737,75 +755,92 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final (i, c) in _conds.indexed)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Row(
-                children: [
-                  TuiCheckbox(
-                    value: c.on,
-                    onChanged: (on) => setState(() => c.on = on ?? true),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    flex: 3,
-                    child: TuiDropdown<String>(
-                      label: 'Column',
-                      value: c.column.isEmpty ? null : c.column,
-                      hint: 'Column',
-                      options: [
-                        for (final n in columns)
-                          TuiDropdownOption(value: n, label: n),
-                      ],
-                      onChanged: (n) => setState(() => c.column = n ?? ''),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    flex: 3,
-                    child: TuiDropdown<SqlOp>(
-                      label: 'Operator',
-                      value: c.op,
-                      options: [
-                        for (final op in SqlOp.values)
-                          TuiDropdownOption(value: op, label: op.label),
-                      ],
-                      onChanged: (op) => setState(() => c.op = op ?? SqlOp.eq),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    flex: 4,
-                    child: c.op.needsValue
-                        ? TextField(
-                            controller: c.value,
-                            style: mono,
-                            autocorrect: false,
-                            enableSuggestions: false,
-                            onSubmitted: (_) => _apply(),
-                            decoration: InputDecoration(
-                              labelText: 'Value ${i + 1}',
-                              hintText:
-                                  c.op == SqlOp.inList ||
-                                      c.op == SqlOp.notInList
-                                  ? 'a, b, c'
-                                  : null,
-                              isDense: true,
-                              border: const OutlineInputBorder(),
-                            ),
-                          )
-                        : const SizedBox(),
-                  ),
-                  IconButton(
-                    tooltip: 'Remove condition ${i + 1}',
-                    onPressed: _conds.length == 1
-                        ? null
-                        : () => setState(() => _conds.removeAt(i).dispose()),
-                    icon: const Icon(Icons.remove_circle_outline),
-                  ),
-                ],
-              ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Row(
+              children: [
+                TuiSelect<bool>(
+                  key: const ValueKey('filter-mode'),
+                  options: const [(false, 'Builder'), (true, 'Raw')],
+                  value: _raw,
+                  onChanged: (raw) => setState(() => _raw = raw),
+                ),
+              ],
             ),
+          ),
+          if (_raw)
+            ..._rawFilter(columns, mono)
+          else
+            for (final (i, c) in _conds.indexed)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  children: [
+                    TuiCheckbox(
+                      value: c.on,
+                      onChanged: (on) => setState(() => c.on = on ?? true),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 3,
+                      child: TuiDropdown<String>(
+                        label: 'Column',
+                        value: c.column.isEmpty ? null : c.column,
+                        hint: 'Column',
+                        options: [
+                          for (final n in columns)
+                            TuiDropdownOption(value: n, label: n),
+                        ],
+                        onChanged: (n) => setState(() => c.column = n ?? ''),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 3,
+                      child: TuiDropdown<SqlOp>(
+                        label: 'Operator',
+                        value: c.op,
+                        options: [
+                          for (final op in SqlOp.values)
+                            TuiDropdownOption(value: op, label: op.label),
+                        ],
+                        onChanged: (op) =>
+                            setState(() => c.op = op ?? SqlOp.eq),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 4,
+                      child: c.op.needsValue
+                          ? TextField(
+                              controller: c.value,
+                              style: mono,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              onSubmitted: (_) => _apply(),
+                              decoration: InputDecoration(
+                                labelText: 'Value ${i + 1}',
+                                hintText:
+                                    c.op == SqlOp.inList ||
+                                        c.op == SqlOp.notInList
+                                    ? 'a, b, c'
+                                    : null,
+                                isDense: true,
+                                border: const OutlineInputBorder(),
+                              ),
+                            )
+                          : const SizedBox(),
+                    ),
+                    IconButton(
+                      tooltip: 'Remove condition ${i + 1}',
+                      onPressed: _conds.length == 1
+                          ? null
+                          : () => setState(() => _conds.removeAt(i).dispose()),
+                      icon: const Icon(Icons.remove_circle_outline),
+                    ),
+                  ],
+                ),
+              ),
           Row(
             children: [
               TuiButton(
@@ -814,14 +849,15 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                 onPressed: _running ? null : _apply,
               ),
               const SizedBox(width: 8),
-              TuiButton(
-                label: 'Condition',
-                logName: 'Add condition',
-                prefix: '+',
-                variant: TuiButtonVariant.ghost,
-                onPressed: () => setState(() => _conds.add(_Cond())),
-              ),
-              if (_conds.length > 1) ...[
+              if (!_raw)
+                TuiButton(
+                  label: 'Condition',
+                  logName: 'Add condition',
+                  prefix: '+',
+                  variant: TuiButtonVariant.ghost,
+                  onPressed: () => setState(() => _conds.add(_Cond())),
+                ),
+              if (!_raw && _conds.length > 1) ...[
                 const SizedBox(width: 8),
                 TuiSelect<bool>(
                   options: const [(false, 'AND'), (true, 'OR')],
@@ -841,6 +877,78 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
         ],
       ),
     );
+  }
+
+  /// The Raw filter's box, and the columns and keywords that complete the
+  /// word at the end of what is typed.
+  List<Widget> _rawFilter(List<String> columns, TextStyle mono) {
+    final text = _rawText.text;
+    final offset = _rawText.selection.isValid
+        ? _rawText.selection.end.clamp(0, text.length)
+        : text.length;
+    final word = wordAt(text, offset);
+    final hints = word.word.isEmpty
+        ? const <String>[]
+        : [
+            for (final n in [...columns, ...sqlKeywords])
+              if (n.toLowerCase().startsWith(word.word.toLowerCase()) &&
+                  n.toLowerCase() != word.word.toLowerCase())
+                n,
+          ].take(8).toList();
+    void accept(String h) {
+      final next = text.replaceRange(word.start, offset, h);
+      _rawText.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: word.start + h.length),
+      );
+      _rawFocus.requestFocus();
+      setState(() {});
+    }
+
+    return [
+      Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: TextField(
+          key: const ValueKey('raw-filter'),
+          controller: _rawText,
+          focusNode: _rawFocus,
+          style: mono,
+          minLines: 2,
+          maxLines: 5,
+          autocorrect: false,
+          enableSuggestions: false,
+          onChanged: (_) => setState(() {}),
+          decoration: const InputDecoration(
+            labelText: 'WHERE',
+            hintText: "age > 30 AND city = 'Oslo'",
+            helperText: 'One expression: no ";" and no comments.',
+            isDense: true,
+            border: OutlineInputBorder(),
+          ),
+        ),
+      ),
+      if (hints.isNotEmpty)
+        SizedBox(
+          height: 36,
+          child: ListView(
+            key: const ValueKey('raw-hints'),
+            scrollDirection: Axis.horizontal,
+            children: [
+              for (final h in hints)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: TuiButton(
+                    key: ValueKey('raw-hint-$h'),
+                    label: h,
+                    logName: 'Complete',
+                    variant: TuiButtonVariant.ghost,
+                    onPressed: () => accept(h),
+                  ),
+                ),
+            ],
+          ),
+        ),
+    ];
   }
 
   Widget _dataArea(SqlTableView view, TermulPalette p) {

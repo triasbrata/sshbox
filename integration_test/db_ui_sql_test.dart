@@ -200,6 +200,59 @@ void main() {
     expect(dbOn(dbHas('person2', exact: true)), isFalse);
   });
 
+  // ---- raw filter -----------------------------------------------------------
+  dbTest('raw filter: an expression is read through the same paging and '
+      'count; a second statement is refused and the table is intact', (
+    tester,
+  ) async {
+    final want = await dbPsql(
+      "select count(*) from people where age > 30 and city = 'Oslo'",
+    );
+    await dbOpenPeople(tester);
+    await dbTap(tester, dbButton('Filter'), 'Filter');
+    await dbTap(tester, dbButton('Raw'), 'Raw');
+    await dbUntil(tester, () => dbOn(_key('raw-filter')), 'the raw box');
+    // The Builder's rows are gone while Raw shows.
+    expect(dbOn(find.text('OPERATOR')), isFalse);
+
+    await tester.enterText(_key('raw-filter'), "age > 30 AND city = 'Oslo'");
+    await dbTap(tester, dbButton('Apply'), 'Apply');
+    await dbUntil(
+      tester,
+      () => dbOn(dbHas('of $want rows')),
+      'the exact count of $want rows',
+    );
+    // Only Oslo rows (even ids) are there: person1 is Lima.
+    expect(dbOn(dbHas('person1', exact: true)), isFalse);
+
+    // A second statement: refused, with a word, and nothing is dropped.
+    await tester.enterText(_key('raw-filter'), '1=1; drop table people');
+    await dbTap(tester, dbButton('Apply'), 'Apply');
+    await dbUntil(
+      tester,
+      () => dbOn(dbHas('Raw filter: one expression only')),
+      'the refusal',
+    );
+    expect(await dbPsql('select count(*) from people'), '250');
+
+    // A mistake in the expression says where.
+    await tester.enterText(_key('raw-filter'), 'age >\n  nope_col');
+    await dbTap(tester, dbButton('Apply'), 'Apply');
+    await dbUntil(
+      tester,
+      () => dbOn(dbHas('Error at line 2, column 3')),
+      'the error position',
+    );
+
+    // Clear brings every row back.
+    await dbTap(tester, dbButton('Clear'), 'Clear');
+    await dbUntil(
+      tester,
+      () => dbOn(dbHas('person1', exact: true)),
+      'every row again',
+    );
+  });
+
   // ---- default order ---------------------------------------------------------
   dbTest('order: with no sort the rows come in key order, an updated row '
       'stays in place, and two pages share no row', (tester) async {
