@@ -5768,7 +5768,7 @@ touch '${done.path}'
         timeout: const Duration(seconds: 2),
       );
       await adeSend(tester, 'RECALL');
-      await adeAnswer(tester, 'memory: remember pineapple');
+      await adeAnswer(tester, 'remember pineapple | RECALL');
       final args = await adeSh('cat $adeState/args.txt');
       expect(args, matches(RegExp(r'--permission-mode\nbypassPermissions')));
       expect(args, contains('--resume'));
