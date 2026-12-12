@@ -90,6 +90,13 @@ final _fallback = Expando<(TuiToastController, TuiToastController)>();
   }();
 }
 
+/// The last few messages [showToast] was given, for a test to ask whether one
+/// was said when its card was gone before a frame could see it: a toast lasts
+/// a second, and a stalled frame can step over it. Kept in memory only, never
+/// logged.
+@visibleForTesting
+final List<String> shownToasts = [];
+
 /// Says something in passing: termul's [TuiToastCard], sliding in at the top
 /// of the screen with the time it has left running out along its bottom. It
 /// goes by itself after [duration]: a second, or termul's five for an error.
@@ -125,6 +132,8 @@ void showToast(
     logAs == null ? 'toast ${type.name}' : 'toast ${type.name}: $logAs',
     level: type == TuiToastType.error ? 'E' : 'I',
   );
+  shownToasts.add(message);
+  if (shownToasts.length > 30) shownToasts.removeAt(0);
   final (top, bottom) = _stacksFor(context);
   final [title, ...rest] = message.split('\n');
   (low ? bottom : top).show(
