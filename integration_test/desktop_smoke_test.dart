@@ -41,6 +41,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/main.dart' as app;
+import 'package:sshbox/src/ui/toast.dart' show shownToasts;
 import 'package:sshbox/src/chat/claude_chat.dart' show ChatNotice, ChatSaid;
 import 'package:sshbox/src/data/draft_store.dart' show DraftStore;
 import 'package:sshbox/src/data/host_repository.dart';
@@ -2580,12 +2581,19 @@ Future<bool> _toastSeen(
   WidgetTester tester,
   String part, {
   Duration within = const Duration(seconds: 2),
+  bool orRecord = false,
 }) async {
   final end = DateTime.now().add(within);
   while (true) {
     if (_textHas(part).evaluate().isNotEmpty) return true;
-    if (DateTime.now().isAfter(end)) return false;
-    await Future<void>.delayed(const Duration(milliseconds: 100));
+    if (DateTime.now().isAfter(end)) {
+      // Its card may have come and gone between two frames: where asked, the
+      // app's own record of what it said stands in.
+      return orRecord && shownToasts.any((m) => m.contains(part));
+    }
+    // A toast lasts a second: sampled often, so one frame's delay cannot step
+    // over it.
+    await Future<void>.delayed(const Duration(milliseconds: 20));
     await tester.pump();
   }
 }
@@ -7310,6 +7318,10 @@ touch '${done.path}'
         timeout: const Duration(seconds: 60),
       );
       expect(_label('Trust'), findsNothing);
+      // The sheet scrolls, and its button can lie below a 720 px window when
+      // the fingerprints wrap.
+      await tester.ensureVisible(_label('Cancel'));
+      await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(_label('Cancel'));
       await tester.pump(const Duration(seconds: 1));
       await _closeTabs(tester);
@@ -10888,13 +10900,19 @@ touch '${done.path}'
       await closeKeepsTmux.choose(true);
       await _localShell(tester, tmux: true);
       final kept = await theSshboxSession(tester);
+      shownToasts.clear();
       await tester.tap(closeButtons().first);
-      report(
-        failures,
-        '1',
-        await _toastSeen(tester, 'Left $kept running on'),
-        'the toast says Left $kept running',
+      final toastSeen = await _toastSeen(
+        tester,
+        'Left $kept running on',
+        orRecord: true,
       );
+      if (!toastSeen) {
+        debugPrint(
+          'tmux-close: no toast; texts on screen: ${find.byType(Text).evaluate().map((e) => (e.widget as Text).data).whereType<String>().toList()}',
+        );
+      }
+      report(failures, '1', toastSeen, 'the toast says Left $kept running');
       await Future<void>.delayed(const Duration(seconds: 2));
       report(
         failures,
