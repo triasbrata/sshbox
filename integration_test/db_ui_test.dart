@@ -553,11 +553,14 @@ void main() {
     await dbUntil(tester, () => dbOn(dbHas('Last used e2e')), 'the card');
     final before = dbHas('last used').evaluate().length;
     await dbTap(tester, dbHas('Last used e2e'), 'the card');
-    await dbUntil(
-      tester,
-      () => dbOn(dbHas('people', exact: true)),
-      'the tables',
-    );
+    await dbUntil(tester, () {
+      final trust = dbHas('Trust', exact: true);
+      if (dbOn(trust)) {
+        tester.tap(trust.first);
+        return false;
+      }
+      return dbOn(dbHas('people', exact: true));
+    }, 'the tables');
     await dbTap(tester, dbHas('Home', exact: true), 'the Home tab');
     await dbUntil(
       tester,
