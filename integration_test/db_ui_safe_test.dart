@@ -457,9 +457,11 @@ s.docs_copy.drop();
     await dbTap(tester, dbButton('keep read-only'), 'Keep read-only');
     await gone(tester, dbButton('keep read-only'), 'it closing');
     expect(await hasCollection('users'), isTrue);
-    // and a read still runs
-    await tester.enterText(field('Command on shop'), '{ping: 1}');
+    // and a read still runs, with no question
+    final box = field('Command on shop');
+    await tester.enterText(box, '{ping: 1}');
     await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.widget<TextField>(box.first).controller!.text, '{ping: 1}');
     await dbTap(
       tester,
       find.byKey(const ValueKey('mongo-run-command')),
@@ -467,9 +469,17 @@ s.docs_copy.drop();
     );
     await dbUntil(
       tester,
-      () => dbOn(find.byKey(const ValueKey('mongo-result-note'))),
+      () =>
+          dbOn(find.byKey(const ValueKey('mongo-result-note'))) ||
+          dbOn(dbButton('keep read-only')),
       'the read result',
     );
+    expect(
+      dbOn(dbButton('keep read-only')),
+      isFalse,
+      reason: 'a read is not offered "allow writes"',
+    );
+    expect(dbOn(find.byKey(const ValueKey('mongo-result-note'))), isTrue);
   });
 
   // ---- Mongo: indexes ------------------------------------------------------
@@ -558,7 +568,7 @@ s.docs_copy.drop();
   );
 
   Future<void> restorePeople() => dbPsql(
-    "update people set name = 'person' || id where id in (3, 4, 5, 6) "
+    "update people set name = 'person' || id where id in (4, 5, 6, 7, 8, 9) "
     "and name <> 'person' || id",
   );
 
@@ -617,7 +627,7 @@ s.docs_copy.drop();
     await scratch();
     addTearDown(() => dbPsql('drop table if exists safe_scratch'));
     await dbOpenPeople(tester, name: 'PG trust2', safety: staging3);
-    await trustForSession(tester, 'person5', 'trusted1');
+    await trustForSession(tester, 'person7', 'trusted1');
     await dbTap(tester, dbHas('SQL', exact: true), 'the SQL tab');
     // DELETE FROM with no WHERE
     await sqlRun(tester, 'DELETE FROM safe_scratch');
@@ -676,7 +686,7 @@ s.docs_copy.drop();
     tester,
   ) async {
     await dbOpenPeople(tester, name: 'PG trust3', safety: staging3);
-    await trustForSession(tester, 'person5', 'trusted1');
+    await trustForSession(tester, 'person8', 'trusted1');
     expect(dbOn(dbHas('TRUSTED', exact: true)), isTrue);
     await dbTap(
       tester,
@@ -692,14 +702,14 @@ s.docs_copy.drop();
     await dbTap(tester, dbButton('close'), 'close');
     await gone(tester, find.byType(TuiDialog), 'the list closing');
     expect(dbOn(dbHas('TRUSTED', exact: true)), isFalse);
-    await dbUntil(tester, () => dbOn(dbHas('person6', exact: true)), 'the row');
-    await dbEditCell(tester, 'person6', 'trusted2');
+    await dbUntil(tester, () => dbOn(dbHas('person9', exact: true)), 'the row');
+    await dbEditCell(tester, 'person9', 'trusted2');
     await dbTap(tester, dbButton('Save'), 'Save');
     await dbUntil(tester, () => dbOn(find.byType(TuiDialog)), 'the question');
     expect(dbOn(dbHas('UPDATE "public"."people"')), isTrue);
     await dbTap(tester, dbButton('cancel'), 'cancel');
     await gone(tester, find.byType(TuiDialog), 'the dialog going');
-    expect(await dbPsql('select name from people where id = 6'), 'person6');
+    expect(await dbPsql('select name from people where id = 9'), 'person9');
     await restorePeople();
   });
 

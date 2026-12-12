@@ -1175,6 +1175,40 @@ void main() {
       expect(fake.data['shop']!.containsKey('users'), isTrue);
     });
 
+    testWidgets('after a refused write on a read-only tab, a read still runs', (
+      t,
+    ) async {
+      final fake = seeded();
+      final prompter = ScriptedPrompter();
+      final rig = Rig(
+        t,
+        fake,
+        gate: gateAt(3, readOnly: true, prompter: prompter),
+      );
+      await rig.open();
+      await t.tap(btn('Command'));
+      await t.pumpAndSettle();
+      final box = find.descendant(
+        of: _field('Command on shop'),
+        matching: find.byType(TextField),
+      );
+      await t.enterText(box, '{drop: "users"}');
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('mongo-run-command')));
+      await t.pumpAndSettle();
+      expect(prompter.blocks, hasLength(1));
+      expect(fake.data['shop']!.containsKey('users'), isTrue);
+      await t.enterText(box, '{ping: 1}');
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('mongo-run-command')));
+      await t.pumpAndSettle();
+      expect(
+        prompter.blocks,
+        hasLength(1),
+      ); // a read is not offered "allow writes"
+      expect(find.byKey(const ValueKey('mongo-result-note')), findsOneWidget);
+    });
+
     testWidgets('what was typed is still there after a look at Documents', (
       t,
     ) async {
@@ -1222,9 +1256,7 @@ void main() {
     });
   });
 
-  testWidgets('a document copies as JSON from its card', (
-    t,
-  ) async {
+  testWidgets('a document copies as JSON from its card', (t) async {
     final copied = _captureClipboard(t);
     final rig = Rig(t, seeded());
     await rig.open();

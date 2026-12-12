@@ -27,6 +27,8 @@ class FakeMongo {
     List<Map<String, Object?>> docs() =>
         (data[db] ??= {})[coll as String] ??= [];
     switch (name) {
+      case 'ping':
+        return {'ok': 1};
       case 'listDatabases':
         if (denyListDatabases) throw const DbException('not authorized');
         return {
