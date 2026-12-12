@@ -188,7 +188,12 @@ class DbEnvBar extends StatelessWidget {
               name: 'db-level-chip',
               onTap: () => _pickLevel(context, gate),
             ),
-            if (gate.trusted.isNotEmpty) chip('TRUSTED'),
+            if (gate.trusted.isNotEmpty)
+              chip(
+                'TRUSTED',
+                name: 'db-trusted-chip',
+                onTap: () => _revokeTrust(context, gate),
+              ),
           ],
         ),
       );
@@ -219,6 +224,53 @@ Future<void> _pickLevel(BuildContext context, DbSafetyGate gate) =>
             Navigator.of(ctx).pop();
             await gate.setLevel(l);
           },
+        ),
+      ),
+    );
+
+/// What this tab trusts, each kind with a way to take the trust back: the
+/// session's and the one saved with the connection.
+Future<void> _revokeTrust(BuildContext context, DbSafetyGate gate) =>
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => ListenableBuilder(
+        listenable: gate,
+        builder: (ctx, _) => TuiDialog(
+          title: 'Trusted',
+          message: gate.trusted.isEmpty
+              ? 'Nothing is trusted now.'
+              : 'Changes of these kinds go without asking.',
+          detail:
+              'Destructive commands still ask, and read-only still refuses.',
+          actions: [
+            TuiButton(
+              label: 'close',
+              variant: TuiButtonVariant.ghost,
+              onPressed: () => Navigator.of(ctx).pop(),
+            ),
+          ],
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final k in gate.trusted)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(
+                      children: [
+                        Expanded(child: Text(trustLabel(k))),
+                        TuiButton(
+                          label: 'revoke ${trustLabel(k)}',
+                          variant: TuiButtonVariant.ghost,
+                          onPressed: () => gate.revoke(k),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );

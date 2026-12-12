@@ -274,6 +274,37 @@ void main() {
       expect(find.text('SAFE 2'), findsOneWidget);
     });
 
+    testWidgets('the TRUSTED chip opens a list where each trust is revoked', (
+      t,
+    ) async {
+      final gate = gateFor(
+        const DbSafety(
+          env: DbEnvironment.staging,
+          level: 3,
+          alwaysTrusted: {TrustKind.data, TrustKind.ddl},
+        ),
+      );
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: DbEnvBar(gate: gate)),
+        ),
+      );
+      await t.tap(find.byKey(const ValueKey('db-trusted-chip')));
+      await t.pumpAndSettle();
+      expect(find.text('data changes'), findsOneWidget);
+      await t.tap(find.widgetWithText(TuiButton, 'REVOKE DATA CHANGES'));
+      await t.pumpAndSettle();
+      expect(gate.trusted, {TrustKind.ddl});
+      expect(find.text('data changes'), findsNothing);
+      await t.tap(find.widgetWithText(TuiButton, 'REVOKE STRUCTURE CHANGES'));
+      await t.pumpAndSettle();
+      expect(gate.trusted, isEmpty);
+      expect(
+        find.text('Nothing is trusted now.'),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('a trusted tab wears the badge, until the trust is revoked', (
       t,
     ) async {
