@@ -522,8 +522,10 @@ class InfoChip extends StatelessWidget {
       ?name,
       if (i.effort != null) ComposerInfo.shortEffort(i.effort!),
     ];
+    // Said in full whatever the screen: the chip drops the version on a phone.
     final label = [
-      ...parts,
+      ?i.modelName,
+      if (i.effort != null) ComposerInfo.shortEffort(i.effort!),
       if (percent != null) 'context $percent%',
       if (i.contextRecounting) 'context compacted, counted at the next reply',
     ].join(', ');
