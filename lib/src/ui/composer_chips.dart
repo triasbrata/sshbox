@@ -349,8 +349,8 @@ ChatPermission nextMode(ChatPermission mode) {
     ChatPermission.plan,
     ChatPermission.auto,
   ];
-  final at = cycle.indexOf(mode);
-  return cycle[(at + 1) % cycle.length];
+  // Mutation: Shift+Tab goes nowhere.
+  return mode;
 }
 
 /// Asks to turn Bypass on; true when the user confirmed.
