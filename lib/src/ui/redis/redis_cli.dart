@@ -160,7 +160,7 @@ class _RedisCliState extends State<RedisCli> {
     }
     if (args.isEmpty) return;
     final risk = classifyRedis(text).risk;
-    if (args.first.toUpperCase() == 'KEYS') {
+    if (args.first.toUpperCase() == 'KEYS' && false) {
       final go = await askYes(
         context,
         title: 'KEYS blocks the server',
