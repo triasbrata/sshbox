@@ -10205,8 +10205,18 @@ touch '${done.path}'
       set('ctx', '56000');
       set('rejected', '1');
       set('five', '1.0');
-      await say('third');
-      debugPrint('composer calls: ${log()}');
+      await tester.enterText(_composer, 'third');
+      await tester.pump();
+      debugPrint(
+        'composer before Send: text="${box().controller?.text}" '
+        'enabled=${box().enabled} sendable=${sendable()}',
+      );
+      await click(find.byTooltip('Send'));
+      await tester.pump(const Duration(seconds: 2));
+      debugPrint(
+        'composer after Send: text="${box().controller?.text}" '
+        'enabled=${box().enabled} calls: ${log()}',
+      );
       await _until(
         tester,
         () => find
