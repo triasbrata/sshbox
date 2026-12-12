@@ -2481,7 +2481,9 @@ Future<bool> _toastSeen(
   while (true) {
     if (_textHas(part).evaluate().isNotEmpty) return true;
     if (DateTime.now().isAfter(end)) return false;
-    await Future<void>.delayed(const Duration(milliseconds: 100));
+    // A toast lasts a second: sampled often, so one frame's delay cannot step
+    // over it.
+    await Future<void>.delayed(const Duration(milliseconds: 20));
     await tester.pump();
   }
 }

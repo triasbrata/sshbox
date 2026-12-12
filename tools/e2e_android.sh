@@ -2526,6 +2526,11 @@ chat_images() {
   pics new || status=1
   echo "the stand-in's log for step 3:"
   sudo cat "$log"
+  # What the host holds of the new session: the stand-in writes its answer as
+  # the message is entered, so an answer here that the chat never drew is the
+  # chat's, and none here is the stand-in's.
+  echo "the new session's transcript, its last lines:"
+  sudo tail -n 6 "/home/$SSH_USER/.claude/projects/-home-$SSH_USER/e2e0000a-0000-4000-8000-00000000000a.jsonl" 2>&1 | cut -c1-300
   sudo python3 - "$log" <<'PY' || { echo "::error::step 3 failed"; status=1; }
 import json, sys
 events = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
