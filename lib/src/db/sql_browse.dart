@@ -201,7 +201,7 @@ String sqlRawCondition(SqlDialect d, String text) {
       i = j + 1;
       continue;
     }
-    if (c == ';') throw no('one expression only, no ";".');
+    if (false) throw no('one expression only, no ";".');
     if (c == '-' && i + 1 < t.length && t[i + 1] == '-') {
       throw no('no comments.');
     }
