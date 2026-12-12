@@ -150,6 +150,27 @@ class TuiBrand {
     mark: 'Pg',
     glyph: 0xe76e,
   );
+  static const mysql = TuiBrand(
+    id: 'mysql',
+    label: 'MySQL',
+    color: Color(0xFF00758F),
+    mark: 'My',
+    glyph: 0xe704,
+  );
+  static const mariadb = TuiBrand(
+    id: 'mariadb',
+    label: 'MariaDB',
+    color: Color(0xFF003545),
+    mark: 'Ma',
+    glyph: 0xf1c0,
+  );
+  static const sqlite = TuiBrand(
+    id: 'sqlite',
+    label: 'SQLite',
+    color: Color(0xFF044A64),
+    mark: 'Sq',
+    glyph: 0xe706,
+  );
   static const mongo = TuiBrand(
     id: 'mongo',
     label: 'MongoDB',
@@ -190,6 +211,9 @@ class TuiBrand {
     windows,
     linux,
     postgres,
+    mysql,
+    mariadb,
+    sqlite,
     mongo,
     redis,
   ];
