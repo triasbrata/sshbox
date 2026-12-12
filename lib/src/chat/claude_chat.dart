@@ -1580,6 +1580,20 @@ class ClaudeChat extends ChangeNotifier {
   String? _settingsAsk;
   int _settingsRequests = 0;
 
+  bool _settingsProbed = false;
+
+  /// Asks this chat's own Claude, once for each process, which effort it
+  /// applies: when the details are first opened, so a process is not written
+  /// to for a chip nobody looks into. A session watched, or not yet running,
+  /// is not asked.
+  void probeSettings() {
+    if (_settingsProbed || _watching != null || !_ready || _channel == null) {
+      return;
+    }
+    _settingsProbed = true;
+    _askSettings();
+  }
+
   /// Asks the session which effort it applies.
   void _askSettings() {
     final id = 'sshbox-settings-${++_settingsRequests}';
@@ -2470,6 +2484,7 @@ class ClaudeChat extends ChangeNotifier {
       }
       _retarget();
       _channel = channel;
+      _settingsProbed = false;
       _ready = true;
       _lines = utf8.decoder
           .bind(channel.output)
@@ -3335,6 +3350,7 @@ class ClaudeChat extends ChangeNotifier {
     _modelAsks.clear();
     _modeAsks.clear();
     _appliedEffort = null;
+    _settingsProbed = false;
     if (permission != null) _permission = permission;
     // Watching runs no Claude of its own to restart: follow it afresh.
     final watching = _watching;
@@ -3742,6 +3758,7 @@ class ClaudeChat extends ChangeNotifier {
     _tokensIn = null;
     _tokensOut = null;
     _appliedEffort = null;
+    _settingsProbed = false;
     _sessionCwd = null;
     _model = null;
     // A model picked was for the chat left, not for the next session.
@@ -5568,7 +5585,6 @@ class ClaudeChat extends ChangeNotifier {
             ChatPermission.reported(event['permissionMode']) ?? _permission;
         notifyListeners();
         unawaited(_readTasks());
-        _askSettings();
       case 'system' when event['subtype'] == 'status':
         final mode = ChatPermission.reported(event['permissionMode']);
         if (mode != null && mode != _permission) {

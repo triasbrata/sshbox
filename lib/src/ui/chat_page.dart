@@ -2208,7 +2208,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                 onPickEffort: (level) =>
                                     unawaited(chat.setEffort(level)),
                                 onCompact: () => unawaited(chat.compact()),
-                                onOpen: () => unawaited(chat.refreshQuota()),
+                                onOpen: () {
+                                  chat.probeSettings();
+                                  unawaited(chat.refreshQuota());
+                                },
                               ),
                             ),
                           ],

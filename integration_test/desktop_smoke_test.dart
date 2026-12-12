@@ -10029,16 +10029,27 @@ touch '${done.path}'
       );
 
       // The mode as it was started with; nothing else reported yet, so no
-      // ring, no dot, and the effort is the one get_settings answered.
+      // ring, no dot and no effort, and nothing asked of Claude for a chip
+      // nobody has opened.
       expect(mode(), 'Accept edits');
       expect(find.byType(ContextGauge), findsNothing);
       expect(limitDot(), findsNothing);
+      expect(find.text('med'), findsNothing);
+      expect(count('get_settings'), 0);
+      // Opening the details asks which effort the session applies, once.
+      await click(infoChip);
       await _until(
         tester,
         () => find.text('med').evaluate().isNotEmpty,
         'the effort the session applies, read from get_settings',
       );
-      expect(count('"get_settings"'), 1);
+      expect(count('get_settings'), 1);
+      await _escape(tester);
+      await _until(
+        tester,
+        () => find.text('claude-opus-5-5').evaluate().isEmpty,
+        'the details to close',
+      );
 
       // Shift+Tab goes to the next mode as a live request; a plain Tab sends
       // none.
@@ -10174,11 +10185,24 @@ touch '${done.path}'
         '/compact to reach Claude',
       );
 
+      // Its reply in, so the next knobs are for the next message alone.
+      await _until(
+        tester,
+        () =>
+            find
+                .textContaining('Echo from the composer', findRichText: true)
+                .evaluate()
+                .length ==
+            3,
+        "the stand-in's answer to /compact",
+      );
+
       // A limit reached shuts the box and says when it lifts.
       set('ctx', '56000');
       set('rejected', '1');
       set('five', '1.0');
       await say('third');
+      debugPrint('composer calls: ${log()}');
       await _until(
         tester,
         () => find

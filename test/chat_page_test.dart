@@ -9505,9 +9505,19 @@ void main() {
       final shell = await own(tester);
       init(shell);
       await tester.pump();
-      // Asked once the process is up, and answered with what applies.
+      // Nothing is asked of the process for a chip nobody has looked into.
+      expect(shell.written, isEmpty);
+      expect(find.text('med'), findsNothing);
+      // Asked when the details open, and answered with what applies.
+      await tester.tap(find.byKey(const ValueKey('info-chip')));
+      await tester.pump();
+      await _frames(tester);
       final ask = lastRequest(shell);
       expect((ask['request'] as Map)['subtype'], 'get_settings');
+      expect(
+        shell.written.where((l) => l.contains('get_settings')),
+        hasLength(1),
+      );
       shell.event({
         'type': 'control_response',
         'response': {
@@ -9518,6 +9528,9 @@ void main() {
           },
         },
       });
+      await tester.pump();
+      await _frames(tester);
+      await tester.tapAt(const Offset(5, 5));
       await tester.pump();
       await _frames(tester);
       expect(find.text('med'), findsOneWidget);
